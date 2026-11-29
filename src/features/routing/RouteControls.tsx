@@ -6,8 +6,9 @@ import { OwnedMessage } from '../../i18n/WidgetLocale';
 import { useWidgetLocale, WidgetLocaleContext } from '../../i18n/WidgetLocale';
 import { React, jsx } from 'jimu-core';
 import ReactDOM from 'react-dom';
+import { widgetThemeStyles } from '../../styles/appearance';
 import type { InfoBoxProps } from '../../components/types';
-import { routeControlsStyle, routeChoiceRowStyle, routeChoiceLabelStyle, getRouteEngineSelectStyle, routeOptionStyle, routeModeGroupStyle, getRouteModeSelectStyle, routeDraftStyle, routePointButtonsStyle, getRouteStartButtonStyle, getRouteEndButtonStyle, routeClearPointsStyle, routeBudgetStyle, routeBudgetLabelStyle, getRouteGenerateStyle, getRouteProgressStyle, routeGenerateLabelStyle, routeResultStyle, routeResultHeaderStyle, routeResultDurationStyle, routeResultDistanceStyle, routeUsefulCoverageStyle, routeMetricLabelStyle, routeUsefulDistanceStyle, routeRealizationStyle, routeMutedLabelStyle, routeMetricValueStyle, routeBreakdownStyle, routeMissingStyle, routeMissingLabelStyle, routeBreakdownValueStyle, routeStaleStyle, routeStaleLabelStyle, routeExtraTimeStyle, routeExtraTimeLabelStyle, getRouteExtraTimeValueStyle, routeResultActionsStyle, routeGpxStyle, routeResetStyle, routePointsCardStyle, routePointsHeadingStyle, routePointsRowStyle, getRoutePointAStyle, getRoutePointBStyle, routePointsClearStyle } from '../../styles/routing';
+import { routeControlsStyle, routeTimingActionsStyle, routeFocusCss, routeHeadingStyle, routeChoiceRowStyle, routeChoiceLabelStyle, getRouteEngineSelectStyle, routeOptionStyle, routeModeGroupStyle, getRouteModeSelectStyle, routeDraftStyle, routePointButtonsStyle, getRouteStartButtonStyle, getRouteEndButtonStyle, routeClearPointsStyle, routeBudgetStyle, routeBudgetLabelStyle, getRouteProgressStyle, routeGenerateLabelStyle, routeResultStyle, routeResultHeaderStyle, routeResultDurationStyle, routeResultDistanceStyle, routeUsefulCoverageStyle, routeMetricLabelStyle, routeUsefulDistanceStyle, routeRealizationStyle, routeMutedLabelStyle, routeMetricValueStyle, routeBreakdownStyle, routeMissingStyle, routeMissingLabelStyle, routeBreakdownValueStyle, routeStaleStyle, routeStaleLabelStyle, routeExtraTimeStyle, routeExtraTimeLabelStyle, getRouteExtraTimeValueStyle, routeResultActionsStyle, routeGpxStyle, routeResetStyle, routePointsCardStyle, routePointsHeadingStyle, routePointsRowStyle, getRoutePointAStyle, getRoutePointBStyle, routePointsClearStyle } from '../../styles/routing';
 
 interface ExtraTimePickerProps {
   value: number;
@@ -66,22 +67,23 @@ class ExtraTimePicker extends React.PureComponent<ExtraTimePickerProps, { open: 
   }
   render() {
     const { value, disabled, onChange } = this.props;
-    const stepStyle: React.CSSProperties = { background: "none", border: "none", color: "white", fontSize: "8px", padding: "2px 3px", cursor: disabled ? "default" : "pointer" };
-    return <div style={{ display: "flex", alignItems: "center", gap: "2px", minWidth: 0 }}>
-      <button type="button" aria-label={this.context.t('uiDecreaseExtraTimeBy5Minutes')} disabled={disabled || value <= 5} onClick={() => onChange?.(Math.max(5, value - 5))} style={{ ...stepStyle, opacity: disabled || value <= 5 ? 0.4 : 1 }}>−</button>
-      <button className="mly-text-action" type="button" ref={this.trigger} aria-haspopup="dialog" aria-expanded={this.state.open && !disabled} aria-label={this.context.t('uiExtraPreset',{minutes:value})} title={this.context.t('uiAddedTravelTimeBeyondTheDirectAB')} disabled={disabled}
+    const theme = this.state.open && this.trigger.current ? getComputedStyle(this.trigger.current) : undefined;
+    const portalTheme = theme && Object.fromEntries(Object.keys(widgetThemeStyles.green).map(key => [key, theme.getPropertyValue(key)]));
+    return <div style={routeTimingActionsStyle}>
+      <button className="mly-route-action mly-route-step" type="button" aria-label={this.context.t('uiDecreaseExtraTimeBy5Minutes')} disabled={disabled || value <= 5} onClick={() => onChange?.(Math.max(5, value - 5))}>−</button>
+      <button className="mly-route-action mly-route-preset" type="button" ref={this.trigger} aria-haspopup="dialog" aria-expanded={this.state.open && !disabled} aria-label={this.context.t('uiExtraPreset',{minutes:value})} title={this.context.t('uiAddedTravelTimeBeyondTheDirectAB')} disabled={disabled}
         onClick={() => this.setState({ open: !this.state.open }, () => { if (this.state.open) (this.menu.current?.querySelector<HTMLButtonElement>("button[aria-pressed='true']") || this.menu.current?.querySelector<HTMLButtonElement>("button[data-preset]"))?.focus(); })}
-        style={{ background: "rgba(243,156,18,0.09)", border: "1px solid rgba(243,156,18,0.3)", borderRadius: "3px", color: "#f39c12", fontSize: "6.5px", fontWeight: 700, whiteSpace: "nowrap", padding: "2px 3px", cursor: disabled ? "default" : "pointer" }}>{value}  {this.context.t('uiMin')} </button>
-      <button type="button" aria-label={this.context.t('uiIncreaseExtraTimeBy5Minutes')} disabled={disabled || value >= 120} onClick={() => onChange?.(Math.min(120, value + 5))} style={{ ...stepStyle, opacity: disabled || value >= 120 ? 0.4 : 1 }}>+</button>
+        >{value}  {this.context.t('uiMin')} </button>
+      <button className="mly-route-action mly-route-step" type="button" aria-label={this.context.t('uiIncreaseExtraTimeBy5Minutes')} disabled={disabled || value >= 120} onClick={() => onChange?.(Math.min(120, value + 5))}>+</button>
       {this.state.open && !disabled && ReactDOM.createPortal(
-        <div ref={this.menu} role="dialog" aria-label={this.context.t('uiChooseExtraRouteTime')} style={{ ...this.position(), background: "#142126", color: "#fff", border: "1px solid rgba(243,156,18,0.3)", borderRadius: "8px", padding: "8px", boxShadow: "0 6px 24px rgba(0,0,0,0.45)", fontFamily: "'Segoe UI', system-ui, sans-serif" }}>
+        <div ref={this.menu} className="mly-route-extra-time-dialog" dir={this.context.direction} role="dialog" aria-label={this.context.t('uiChooseExtraRouteTime')} style={{ ...this.position(), ...portalTheme, background: "var(--mly-theme-panel, #10231c)", color: "var(--mly-theme-text, #effaf4)", border: "1px solid var(--mly-theme-border, #5d8871)", borderRadius: "8px", padding: "8px", boxShadow: "0 6px 24px rgba(0,0,0,0.45)", fontFamily: "'Segoe UI', system-ui, sans-serif" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "4px" }}>
             <span style={{ fontSize: "11px", fontWeight: 600 }}> {this.context.t('uiExtraTime')} {value}  {this.context.t('uiMin')} </span>
-            <button type="button" aria-label={this.context.t('uiCloseExtraTimePresets')} onClick={() => this.close(true)} style={{ background: "none", border: "none", color: "#bac7cb", width: "28px", height: "28px", cursor: "pointer", fontSize: "18px" }}>×</button>
+            <button type="button" aria-label={this.context.t('uiCloseExtraTimePresets')} onClick={() => this.close(true)} style={{ background: "none", border: "none", color: "var(--mly-theme-muted, #b5d7c6)", width: "28px", height: "28px", cursor: "pointer", fontSize: "18px" }}>×</button>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "4px" }}>
             {[15, 30, 45, 60, 90, 120].map(minutes => <button className="mly-text-action" key={minutes} type="button" data-preset aria-pressed={value === minutes} disabled={disabled} onClick={() => { onChange?.(minutes); this.close(true); }}
-              style={{ minHeight: "44px", padding: "4px", borderRadius: "5px", border: `1px solid ${value === minutes ? "#f39c12" : "rgba(255,255,255,0.14)"}`, background: value === minutes ? "rgba(243,156,18,0.16)" : "rgba(255,255,255,0.04)", color: value === minutes ? "#f6bc58" : "#e3eaed", fontSize: "12px", fontWeight: value === minutes ? 700 : 500, cursor: "pointer" }}>{minutes}  {this.context.t('uiMin')} </button>)}
+              style={{ minHeight: "44px", padding: "4px", borderRadius: "5px", border: "1px solid var(--mly-theme-border, #5d8871)", background: value === minutes ? "var(--mly-theme-selected, #1b4936)" : "var(--mly-theme-control, #18382b)", color: "var(--mly-theme-text, #effaf4)", fontSize: "12px", fontWeight: value === minutes ? 700 : 500, cursor: "pointer" }}>{minutes}  {this.context.t('uiMin')} </button>)}
           </div>
         </div>, document.fullscreenElement || document.body)}
     </div>;
@@ -93,11 +95,13 @@ export type RouteControlsProps = Pick<InfoBoxProps, 'routePreviewHost' | 'runtim
 
 /** Render route drafting/progress/results and forward original callbacks; no requests or route calculation occur here. */
 export const RouteControls: React.FC<RouteControlsProps> = props => {
- const { t, locale , owned} = useWidgetLocale();
+ const { t, owned } = useWidgetLocale();
 
   const { runtimeRoutingEngine, isGeneratingRoute, onChangeRuntimeRoutingEngine, runtimeTravelMode, onChangeRuntimeTravelMode, travelModeAvailability, routeData, routePickMode, onSetRoutePickMode, routeStartPoint, routeEndPoint, onResetRoutePoints, routeSpareMinutes, onChangeSpareMinutes, onGenerateRoute, routeGenerationProgress, onDownloadRouteGPX } = props;
   return (
     <div className="mly-route-controls" style={routeControlsStyle}>
+      <style>{routeFocusCss}</style>
+      <h3 style={routeHeadingStyle}>{owned('Plan a route')}</h3>
       {/* Runtime Routing Engine */}
       {runtimeRoutingEngine && (
         <div
@@ -109,6 +113,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
              {t('uiEngine')} </span>
 
           <select
+            aria-label={t('uiEngine')}
             value={runtimeRoutingEngine}
             disabled={isGeneratingRoute}
             onChange={(e) => {
@@ -140,6 +145,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
             style={routeModeGroupStyle}
           >
             <select
+              aria-label={t('uiMode')}
               value={runtimeTravelMode}
               disabled={isGeneratingRoute}
               onChange={(e) => {
@@ -167,20 +173,22 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
         <div style={routeDraftStyle}>
           {/* Point A and B Selection Buttons */}
           <div className="mly-route-pick-buttons" style={routePointButtonsStyle}>
-            <button className="mly-text-action"
+            <button className="mly-route-action"
               onClick={() => onSetRoutePickMode?.(routePickMode === "start" ? null : "start")}
+              type="button" aria-label={t('uiSelectStartPointAOnMap')} aria-pressed={routePickMode === "start"}
               title={t('uiSelectStartPointAOnMap')}
               style={getRouteStartButtonStyle(routePickMode, !!routeStartPoint)}
             >
-              {routePickMode === "start" ? t('uiClick') : routeStartPoint ? t('uiA') : t('uiAPick')}
+              {owned('Start (A)')}{routePickMode === "start" ? <> <br/>{t('uiClick')}</> : routeStartPoint ? " ✓" : ""}
             </button>
 
-            <button className="mly-text-action"
+            <button className="mly-route-action"
               onClick={() => onSetRoutePickMode?.(routePickMode === "end" ? null : "end")}
+              type="button" aria-label={t('uiSelectDestinationPointBOnMap')} aria-pressed={routePickMode === "end"}
               title={t('uiSelectDestinationPointBOnMap')}
               style={getRouteEndButtonStyle(routePickMode, !!routeEndPoint)}
             >
-              {routePickMode === "end" ? t('uiClick') : routeEndPoint ? t('uiB') : t('uiBPick')}
+              {owned('End (B)')}{routePickMode === "end" ? <> <br/>{t('uiClick')}</> : routeEndPoint ? " ✓" : ""}
             </button>
           </div>
 
@@ -196,15 +204,14 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
 
           {/* Extra time beyond the direct A to B route */}
           <div title={t('uiAddedTravelTimeBeyondTheDirectAB')} style={routeBudgetStyle}>
-            <span style={routeBudgetLabelStyle} title={t('uiExtraTime2')}> {t('uiEt')} </span>
+            <span style={routeBudgetLabelStyle} title={t('uiExtraTime2')}> {t('uiExtraTime3')} </span>
             <ExtraTimePicker value={routeSpareMinutes ?? 15} disabled={!!isGeneratingRoute} onChange={onChangeSpareMinutes} />
           </div>
 
           {/* Generate Route Button with Progress Bar */}
-          <button className="mly-text-action mly-route-generate" type="button" aria-busy={!!isGeneratingRoute}
+          <button className="mly-coverage-action mly-route-generate" type="button" aria-busy={!!isGeneratingRoute}
             onClick={onGenerateRoute}
             disabled={isGeneratingRoute || !routeStartPoint || !routeEndPoint}
-            style={getRouteGenerateStyle(isGeneratingRoute, !!routeStartPoint, !!routeEndPoint)}
           >
             {isGeneratingRoute && routeGenerationProgress && (
               <span aria-hidden="true" style={getRouteProgressStyle(routeGenerationProgress)} />
@@ -223,31 +230,13 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
         <div
           style={routeResultStyle}
         >
-          {/*
-           * --------------------------------------------------------
-           * HEADER
-           * --------------------------------------------------------
-           */}
-          <div
-            className="mly-route-metric-row" style={routeResultHeaderStyle}
-          >
-            <span> {t('uiABCapture')} </span>
-
-            <span
-              style={routeResultDurationStyle}
-            >
-              {Math.round(routeData.duration / 60)}  {t('uiMin')} </span>
+          <div style={routeResultHeaderStyle}>
+            <span>{t('uiABCapture')}</span>
+            <div style={routeResultDurationStyle}>
+              <span>{Math.round(routeData.duration / 60)} {t('uiMin')}</span>
+              <span style={routeResultDistanceStyle}>{(routeData.distance / 1000).toFixed(1)} {t('uiKm')}</span>
+            </div>
           </div>
-
-          {/*
-           * --------------------------------------------------------
-           * ROUTE DISTANCE
-           * --------------------------------------------------------
-           */}
-          <div
-            style={routeResultDistanceStyle}
-          >
-            {(routeData.distance / 1000).toFixed(1)}  {t('uiKm')} </div>
 
           {/*
            * --------------------------------------------------------
@@ -267,8 +256,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
               <div
                 style={routeUsefulDistanceStyle}
               >
-                +{(routeData.usefulCoverageMeters / 1000).toFixed(2)}
-                {" km"}
+                +{(routeData.usefulCoverageMeters / 1000).toFixed(2)} {t('uiKm')}
               </div>
             </div>
           )}
@@ -316,8 +304,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
                 <div
                   style={routeBreakdownValueStyle}
                 >
-                  {(routeData.incrementalNoneMeters / 1000).toFixed(2)}
-                  {" km"}
+                  {(routeData.incrementalNoneMeters / 1000).toFixed(2)} {t('uiKm')}
                 </div>
               </div>
             )}
@@ -335,8 +322,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
                 <div
                   style={routeBreakdownValueStyle}
                 >
-                  {(routeData.incrementalStaleMeters / 1000).toFixed(2)}
-                  {" km"}
+                  {(routeData.incrementalStaleMeters / 1000).toFixed(2)} {t('uiKm')}
                 </div>
               </div>
             )}
@@ -361,8 +347,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
               >
                 {routeData.extraDurationMinutes.toFixed(0)}
                 {" / "}
-                {routeData.requestedExtraMinutes.toFixed(0)}
-                {<OwnedMessage source={"min"}/>}
+                {routeData.requestedExtraMinutes.toFixed(0)} {t('uiMin')}
               </span>
             </div>
           )}

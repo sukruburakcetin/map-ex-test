@@ -103,6 +103,9 @@ export interface Config {
   /** Optional HTTPS ArcGIS polyline layer or Overpass interpreter for coverage analysis. */
   coverageRoadEndpoint?: string;
 
+  /** Use the public Overture STAC index and Parquet files when no custom endpoint is configured. */
+  coverageOvertureInBrowser?: boolean;
+
   /**
    * If true, Turbo Mode coverage points are coloured by their capture year
    * when the widget first loads (pre-enables the "Color by Date" toggle).

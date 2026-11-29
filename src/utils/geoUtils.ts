@@ -409,7 +409,7 @@ export function createCoverageClassifier() {
     highwayThresholds: Record<string, number> = {},
     pointTimestamps: (number | null)[] = [],
     analysisTime = Date.now(),
-  ): { next: () => IteratorResult<number, CoverageAnalysisResult> } {
+  ): { next: () => IteratorResult<number, CoverageAnalysisResult>; tiers: CoverageDisplayTier[] } {
     // Freshness thresholds in ms (2yr and 4yr)
     const FRESH_MS = 2 * 365.25 * 24 * 60 * 60 * 1000;
     const AGING_MS = 4 * 365.25 * 24 * 60 * 60 * 1000;
@@ -435,7 +435,7 @@ export function createCoverageClassifier() {
 
     let pointIndex: CoveragePointIndex | null = null;
     let completed = 0;
-    return { next: (): IteratorResult<number, CoverageAnalysisResult> => {
+    return { tiers: segmentTiers, next: (): IteratorResult<number, CoverageAnalysisResult> => {
       if (segments.length && !pointIndex) { pointIndex = new CoveragePointIndex(points, true); return { done: false, value: 0 }; }
       if (pointIndex && !pointIndex.buildChunk()) return { done: false, value: 0 };
       for (; completed < segments.length;) {
@@ -1306,22 +1306,35 @@ export type CoverageDisplayTier = "fresh" | "aging" | "stale" | "none";
 /** Display-only grouping. Never edits the complete classified dataset used by routing. */
 export async function buildCoverageDisplayPaths(
   segments: RoadSegment[], tiers: CoverageDisplayTier[], covered: boolean[],
-  boxes: [number, number, number, number][], signal: AbortSignal, maxPaths = 30000,
-): Promise<{ groups: Record<CoverageDisplayTier, [number, number][][]>; limited: boolean; visibleCount: number }> {
+  boxes: [number, number, number, number][], signal: AbortSignal, maxPaths = 30000, sampleWhenLimited = false,
+): Promise<{ groups: Record<CoverageDisplayTier, [number, number][][]>; limited: boolean; sampled: boolean; visibleCount: number }> {
   const groups: Record<CoverageDisplayTier, [number, number][][]> = { fresh: [], aging: [], stale: [], none: [] };
-  let visibleCount = 0;
+  const visible: number[] = [];
   for (let i = 0; i < segments.length; i++) {
     if (i % 1000 === 0) { await new Promise(resolve => setTimeout(resolve, 0)); if (signal.aborted) throw new DOMException("Cancelled", "AbortError"); }
     const seg = segments[i];
     const left = Math.min(seg.start[0], seg.end[0]), right = Math.max(seg.start[0], seg.end[0]);
     const bottom = Math.min(seg.start[1], seg.end[1]), top = Math.max(seg.start[1], seg.end[1]);
     if (!boxes.some(box => right >= box[0] && left <= box[2] && top >= box[1] && bottom <= box[3])) continue;
-    if (++visibleCount > maxPaths) return { groups: { fresh: [], aging: [], stale: [], none: [] }, limited: true, visibleCount };
+    visible.push(i);
+    if (!sampleWhenLimited && visible.length > maxPaths) {
+      return { groups, limited: true, sampled: false, visibleCount: visible.length };
+    }
+  }
+  const visibleCount = visible.length;
+  const drawnCount = Math.min(visibleCount, maxPaths);
+  for (let j = 0; j < drawnCount; j++) {
+    if (j % 1000 === 0) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
+    }
+    // Evenly sample the visible segments in their analysis order.
+    const i = visible[Math.floor(j * visibleCount / drawnCount)];
     const tier = tiers[i] ?? (covered[i] ? "fresh" : "none");
-    groups[tier].push([seg.start, seg.end]);
+    groups[tier].push([segments[i].start, segments[i].end]);
   }
   if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-  return { groups, limited: false, visibleCount };
+  return { groups, limited: false, sampled: visibleCount > drawnCount, visibleCount };
 }
 
 /** Abortable delay, including retry backoff; no orphaned timers or listeners. */
@@ -1349,11 +1362,13 @@ self.onmessage = function(event) {
     }
     packed = null; data.packed = null;
     const iterator = factory.classify(points, data.segments, data.threshold, data.minPoints, data.thresholds, dates, data.now);
-    let step, last = 0;
+    let step, last = 0, sent = 0;
     do {
       step = iterator.next();
       if (!step.done && Date.now() - last >= 100) {
-        self.postMessage({ progress: step.value }); last = Date.now();
+        const tiers = data.preview ? iterator.tiers.slice(sent, step.value) : undefined;
+        self.postMessage({ progress: step.value, start: sent, tiers }); last = Date.now();
+        sent = step.value;
       }
     } while (!step.done);
     self.postMessage({ result: step.value });
@@ -1366,7 +1381,7 @@ self.postMessage({ ready: true });`;
 export async function classifyCoverageAsync(
   points: [number, number][], segments: RoadSegment[], threshold: number,
   minPoints: number, thresholds: Record<string, number>, dates: (number | null)[],
-  options: { signal: AbortSignal; onProgress?: (completed: number, total: number) => void; onTransferred?: () => void; useWorker?: boolean; now?: number },
+  options: { signal: AbortSignal; onProgress?: (completed: number, total: number) => void; onTransferred?: () => void; onBatch?: (start: number, tiers: CoverageDisplayTier[]) => void; useWorker?: boolean; now?: number },
 ): Promise<CoverageAnalysisResult> {
   const { signal } = options;
   const now = options.now ?? Date.now();
@@ -1405,11 +1420,18 @@ export async function classifyCoverageAsync(
   if (!worker) {
     check();
     const iterator = createCoverageClassifier().classify(points, segments, threshold, minPoints, thresholds, dates, now);
-    let step;
+    let step, sent = 0, lastBatchAt = 0;
     do {
       await coverageAnalysisDelay(0, signal);
       check(); step = iterator.next();
-      if (!step.done) report(step.value);
+      if (!step.done) {
+        report(step.value);
+        if (options.onBatch && step.value > sent && Date.now() - lastBatchAt >= 100) {
+          options.onBatch(sent, iterator.tiers.slice(sent, step.value));
+          sent = step.value;
+          lastBatchAt = Date.now();
+        }
+      }
     } while (!step.done);
     report(segments.length);
     check();
@@ -1434,13 +1456,16 @@ export async function classifyCoverageAsync(
         try {
           if (event.data.error) { cleanup(); reject(new Error(event.data.error)); }
           else if (event.data.result) { cleanup(); report(segments.length); check(); resolve(event.data.result); }
-          else if (typeof event.data.progress === 'number') report(event.data.progress);
+          else if (typeof event.data.progress === 'number') {
+            report(event.data.progress);
+            if (event.data.tiers?.length) options.onBatch?.(event.data.start, event.data.tiers);
+          }
         } catch (error) { cleanup(); reject(error); }
       };
       worker!.onerror = (event) => { event.preventDefault(); cleanup(); reject(new Error('Background classification failed. Please retry analysis.')); };
       signal.addEventListener('abort', abort, { once: true });
       try {
-        worker!.postMessage({ packed: packed.buffer, segments, threshold, minPoints, thresholds, now }, [packed.buffer]);
+        worker!.postMessage({ packed: packed.buffer, segments, threshold, minPoints, thresholds, now, preview: !!options.onBatch }, [packed.buffer]);
         points = []; dates = []; // Release main-thread references after successful transfer.
         options.onTransferred?.();
       } catch (error) { cleanup(); reject(error); }

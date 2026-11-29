@@ -695,9 +695,15 @@ class Setting extends React.PureComponent<AllWidgetSettingProps<IMConfig>, any> 
             <summary style={{ cursor: "pointer", overflowWrap: "anywhere" }}>
               <strong>{t('builderRoadDataSource')}</strong>
               {" · "}
-              {t(config.coverageRoadEndpoint?.trim() ? 'builderCustomRoadService' : 'builderPublicOverpass')}
+              {config.coverageRoadEndpoint?.trim() ? t('builderCustomRoadService') : config.coverageOvertureInBrowser
+                ? <OwnedMessage source="Overture Maps (browser)"/> : t('builderPublicOverpass')}
             </summary>
             <p style={{ fontSize: 11, marginBlock: "6px 2px" }}><OwnedMessage source="Supplies street geometry for Analyze Coverage."/></p>
+            <SettingRow label={this.context.owned('Query Overture Maps in the browser')}>
+              <Switch checked={config.coverageOvertureInBrowser === true} onChange={event => this.props.onSettingChange({
+                id: this.props.id, config: this.props.config.set("coverageOvertureInBrowser", event.target.checked)
+              })}/>
+            </SettingRow>
             <SettingRow flow="wrap">
               <div className="w-100">
                 <div style={{ marginBottom: 5, fontWeight: 500 }}><OwnedMessage source="Coverage road service URL"/></div>
@@ -706,7 +712,7 @@ class Setting extends React.PureComponent<AllWidgetSettingProps<IMConfig>, any> 
                   onChange={event => this.props.onSettingChange({
                     id: this.props.id, config: this.props.config.set("coverageRoadEndpoint", event.target.value)
                   })}/>
-                <div style={{ marginTop: 4, fontSize: 11 }}><OwnedMessage source="Use an HTTPS ArcGIS FeatureServer polyline layer or Overpass interpreter. Leave blank to use the default public Overpass service."/></div>
+                <div style={{ marginTop: 4, fontSize: 11 }}><OwnedMessage source="Use an HTTPS ArcGIS FeatureServer polyline layer or Overpass interpreter. Leave blank to use the selected public road source."/></div>
               </div>
             </SettingRow>
           </details>

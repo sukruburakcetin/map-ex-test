@@ -1,21 +1,24 @@
 /** @jsx jsx */
 /** Controlled coverage-analysis launch button. Results, cancellation, requests and map updates remain parent-owned. */
-import { useWidgetLocale } from '../../i18n/WidgetLocale';
+import { OwnedMessage, useWidgetLocale } from '../../i18n/WidgetLocale';
+import { useCoverageAnalysisSeconds } from './coverageAnalysisMeter';
 import { React, jsx } from 'jimu-core';
 import type { InfoBoxProps } from '../../components/types';
-import { coverageAnalysisTriggerCss, coverageAnalysisTriggerRowStyle, coverageAnalysisTriggerSpinnerStyle, coverageAnalysisTriggerHoverBackground, getCoverageAnalysisTriggerButtonStyle, getCoverageAnalysisTriggerBackground } from '../../styles/coverageAnalysis';
+import { coverageAnalysisTriggerRowStyle, coverageAnalysisTriggerSpinnerStyle } from '../../styles/coverageAnalysis';
 
-export type CoverageAnalysisTriggerProps = Pick<InfoBoxProps, 'currentZoom' | 'jimuMapViewZoom' | 'turboPointsAvailable' | 'coverageAnalysisLoading' | 'coverageResult' | 'onRunCoverageAnalysis'> & { turboMinZoom: number };
+export type CoverageAnalysisTriggerProps = Pick<InfoBoxProps, 'currentZoom' | 'jimuMapViewZoom' | 'turboPointsAvailable' | 'coverageAnalysisLoading' | 'coverageAnalysisMeter' | 'coverageResult' | 'onRunCoverageAnalysis' | 'coverageAnalysisOfferSmallerArea' | 'onRunSmallerCoverageAnalysis' | 'coverageAnalysisOfferRegion' | 'onRunRegionalCoverageAnalysis'> & { turboMinZoom: number };
 
-/** Preserve zoom/point/loading gates, tooltip priority and hover reset; no state or effects are owned here. */
+/** Preserve zoom/point/loading gates, and tooltip priority. */
 export const CoverageAnalysisTrigger: React.FC<CoverageAnalysisTriggerProps> = props => {
- const { t } = useWidgetLocale();
+ const { t, presentation } = useWidgetLocale();
 
   const { currentZoom, jimuMapViewZoom, turboPointsAvailable, coverageAnalysisLoading, coverageResult, onRunCoverageAnalysis, turboMinZoom } = props;
+  const meter = props.coverageAnalysisMeter;
+  const seconds = useCoverageAnalysisSeconds(meter?.kind === 'cooldown' ? meter : undefined) ?? 0;
   const zoom = currentZoom ?? jimuMapViewZoom ?? 0;
   const belowZoom = zoom < turboMinZoom;
   const noPoints = !turboPointsAvailable;
-  const canRun = !belowZoom && !noPoints && !coverageAnalysisLoading;
+  const canRun = !belowZoom && !noPoints && !coverageAnalysisLoading && seconds === 0;
 
   const tooltip = coverageAnalysisLoading
     ? t('uiAnalysing')
@@ -30,34 +33,43 @@ export const CoverageAnalysisTrigger: React.FC<CoverageAnalysisTriggerProps> = p
     : noPoints ? t('uiWaitingForCoverage')
     : coverageResult ? t('uiRunNewAnalysis') : t('uiAnalyseCoverage');
 
-  const btnBg = getCoverageAnalysisTriggerBackground(canRun, !!coverageResult);
-
   return (
     <React.Fragment>
-      <style>{coverageAnalysisTriggerCss}</style>
       {/* Coverage Analysis button */}
       <div
         className="mly-coverage-analysis-trigger" style={coverageAnalysisTriggerRowStyle}
       >
-        <button className="mly-text-action mly-coverage-single-line"
-          type="button" disabled={!canRun} aria-disabled={!canRun}
+        <button className="mly-coverage-analysis-button mly-coverage-action"
+          type="button" disabled={!canRun} aria-busy={!!coverageAnalysisLoading}
           onClick={onRunCoverageAnalysis}
           aria-label={label}
-          title={canRun ? label : tooltip}
-          style={getCoverageAnalysisTriggerButtonStyle(canRun, btnBg)}
-          onMouseEnter={(e) => {
-            if (canRun) e.currentTarget.style.background = coverageAnalysisTriggerHoverBackground;
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = btnBg;
-          }}
+          title={canRun || seconds > 0 ? label : tooltip}
         >
-          {coverageAnalysisLoading && <div aria-hidden="true" style={coverageAnalysisTriggerSpinnerStyle} />}
+          {coverageAnalysisLoading && <span className="mly-coverage-analysis-spinner" aria-hidden="true" style={coverageAnalysisTriggerSpinnerStyle} />}
           <span className="mly-coverage-analysis-label">{label}</span>
         </button>
       </div>
-      {!canRun && !coverageAnalysisLoading && <div role="status" style={{ fontSize: 8, lineHeight: 1.35, color: "var(--mly-theme-muted, #b5ccbf)", padding: "3px 4px", boxSizing: "border-box" }}>
-        {belowZoom ? t('uiMoveCloserToAnalyseTheseStreets') : t('uiWaitingForCoverageToFinishLoading')}
+      {props.coverageAnalysisOfferSmallerArea && props.onRunSmallerCoverageAnalysis && !coverageAnalysisLoading && (
+        <div className="mly-coverage-retry">
+          <p role="status">
+            {props.coverageAnalysisOfferRegion
+              ? <OwnedMessage source="Too much road data. Try tiles or center the map for a smaller area." />
+              : <OwnedMessage source="Center the map on the streets to analyze." />}
+          </p>
+          {props.coverageAnalysisOfferRegion && props.onRunRegionalCoverageAnalysis && (
+            <button className="mly-coverage-action" type="button" disabled={!canRun} onClick={props.onRunRegionalCoverageAnalysis}>
+              <span><OwnedMessage source="Analyze in Tiles" /></span>
+            </button>
+          )}
+          <button className="mly-coverage-action" type="button" disabled={!canRun} onClick={props.onRunSmallerCoverageAnalysis}>
+            <span><OwnedMessage source="Analyze Smaller Area" /></span>
+          </button>
+        </div>
+      )}
+      {!canRun && !coverageAnalysisLoading && <div role="status" aria-live={seconds > 0 ? "off" : "polite"} style={{ fontSize: 10, lineHeight: 1.35, color: "var(--mly-theme-muted, #b5ccbf)", padding: "3px 4px", boxSizing: "border-box" }}>
+        {seconds > 0
+          ? <OwnedMessage source="Try again in {value0} seconds." values={{ value0: presentation.number(seconds) }} />
+          : belowZoom ? t('uiMoveCloserToAnalyseTheseStreets') : t('uiWaitingForCoverageToFinishLoading')}
       </div>}
     </React.Fragment>
   );

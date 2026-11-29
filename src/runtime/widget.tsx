@@ -94,6 +94,7 @@ import type { PlaceNoteDestination, PlaceNoteOptions, PlaceNoteImageContext, Pla
 import type { PlaceListOrigin } from '../features/places/placeListUtils';
 import { PlacesOverlay } from "../features/places/PlacesOverlay";
 import { Place } from "../features/places/placesModel";
+import { createOvertureRoadReader, fetchOvertureRoads } from "../features/coverage/fetchOvertureRoads";
 import { CoverageAnalysisRun } from "../features/coverage/CoverageAnalysisRun";
 import { widgetSpriteUrls } from '../utils/widgetSpriteUrls';
 import { React, AllWidgetProps, jsx, getAppStore } from "jimu-core";
@@ -220,6 +221,7 @@ import type { DetectionPreviewLoader } from '../features/detections/detectionPre
 import { defaultDetectionExplorer, detectionGroup, showDetection } from '../features/detections/detectionExploration';
 import type { DetectionExplorerOptions, DetectionSummary } from '../features/detections/detectionExploration';
 import "mapillary-js/dist/mapillary.css";
+import { COVERAGE_POSITION_BATCH_SIZE, resolveCoveragePositions } from '../features/coverage/coverageProcessedPositions';
 import { IMAGE_INFORMATION_FIELDS, normalizeImageInformation, viewerImageInformation, imagePosition, type ImagePosition, type InformationViewer, type ImageInformationHost } from '../features/image-information/ImageInformation';
 import { InfoBox } from "../components/InfoBox";
 import { followMapImage2D, shouldRecenterImage } from "../features/imagery/imageFollowPolicy";
@@ -1034,6 +1036,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     username: () => this.state.turboFilterUsername,
     configuredUsername: () => this.props.config.turboCreator,
     roadEndpoint: () => this.props.config.coverageRoadEndpoint?.trim(),
+    regionalRoads: (signal, walking) => createOvertureRoadReader(signal, walking, true),
+    overtureRoads: () => this.props.config.coverageOvertureInBrowser ? fetchOvertureRoads : undefined,
     token: () => this.accessToken,
     turboActive: () => !!this.state.turboModeActive,
     watchExtent: (view, callback) => view.watch("extent", callback),
@@ -1046,11 +1050,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     showCooldown: seconds => this.showToast(
       <OwnedMessage source={"Road server is rate-limited. Try again in {value0} seconds."} values={{ value0: String(seconds) }} />, 5000),
     update: patch => this.setState(patch),
-    publish: (bbox, innerBbox, segments, coverage) => {
+    preview: (bbox, segments, tiers, signal, tiles) => this.previewCoverageBatch(bbox, segments, tiers, signal, tiles),
+    publish: (bbox, innerBbox, segments, coverage, details) => {
       this.stopCoverageRendering();
       this._coverageAnalysisBbox = bbox;
       this.drawCoverageZone(innerBbox);
       this._coverageSegments = segments;
+      this._regionalCoverageDetail = details;
       this._coverageCoveredFlags = coverage.segmentTiers.map(tier => tier !== "none");
       this._coverageSegmentTiers = coverage.segmentTiers;
       const view = this.state.jimuMapView?.view;
@@ -1097,27 +1103,26 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       const south = Math.max(-90, geo.ymin - height * .1), north = Math.min(90, geo.ymax + height * .1);
       const wrap = (lon: number) => ((lon + 180) % 360 + 360) % 360 - 180;
       const boxes: [number, number, number, number][] = width * 1.2 >= 180 ? [[-180, south, 180, north]] : turboFootprintBboxes([{ lon: wrap(geo.xmin - width * .1), lat: south }, { lon: wrap(geo.xmax + width * .1), lat: north }]);
-      const display = await buildCoverageDisplayPaths(this._coverageSegments, this._coverageSegmentTiers, this._coverageCoveredFlags, boxes, controller.signal);
+      const regionalTiles = this.state.coverageResult?.regionalTiles;
+      const visibleTiles = this._regionalCoverageDetail?.filter(tile => boxes.some(box =>
+        tile.bounds[2] >= box[0] && tile.bounds[0] <= box[2] && tile.bounds[3] >= box[1] && tile.bounds[1] <= box[3]));
+      const segments = visibleTiles ? visibleTiles.flatMap(tile => tile.segments) : this._coverageSegments;
+      const tiers = visibleTiles ? visibleTiles.flatMap(tile => tile.segmentTiers) : this._coverageSegmentTiers;
+      const display = await buildCoverageDisplayPaths(segments, tiers, visibleTiles ? [] : this._coverageCoveredFlags, boxes, controller.signal,
+        this.state.coverageResult?.roadSource === "overture" ? 100_000 : undefined, !!regionalTiles);
       if (!current()) return;
       if (display.limited) {
         layer.removeAll();
         if (!this._coverageRenderLimited) this.showToast(this._t('appZoomCloserToDrawClassifiedStreetsFullAreaAnalysis'), 5000);
         this._coverageRenderLimited = true; return;
       }
-      this._coverageRenderLimited = false;
-      const styles = {
-        fresh: { color: [55, 213, 130, .9], width: 2, style: "solid" },
-        aging: { color: [255, 193, 7, .95], width: 2, style: "solid" },
-        stale: { color: [255, 110, 50, 1], width: 3, style: "solid" },
-        none: { color: [220, 50, 50, 1], width: 3, style: "dash" },
-      };
-      const graphics: __esri.Graphic[] = [];
-      for (const tier of ["fresh", "aging", "stale", "none"] as const) {
-        const paths = display.groups[tier];
-        for (let i = 0; i < paths.length; i += 512) graphics.push(new this.ArcGISModules.Graphic({
-          geometry: { type: "polyline", paths: paths.slice(i, i + 512), spatialReference: { wkid: 4326 } },
-          symbol: { type: "simple-line", ...styles[tier] }, attributes: { coverage_tier: tier },
-        }));
+      if (display.sampled && !this._coverageRenderLimited) {
+        this.showToast(this._owned("Showing fewer classified streets at this zoom. Zoom in for more detail."), 5000);
+      }
+      this._coverageRenderLimited = display.sampled;
+      const graphics = this.createCoverageGraphics(display.groups);
+      if (regionalTiles?.some(tile => tile.status !== "complete")) {
+        graphics.push(...this.createRegionalTileGraphics(regionalTiles, view.type === "3d"));
       }
       if (!current()) return;
       // One synchronous commit after preparation; no per-segment layer updates.
@@ -1127,8 +1132,103 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }
   }
 
+  private createCoverageGraphics(groups: Record<import("../components/types").SegmentTier, [number, number][][]>): __esri.Graphic[] {
+    const styles = {
+      fresh: { color: [55, 213, 130, .9], width: 2, style: "solid" },
+      aging: { color: [255, 193, 7, .95], width: 2, style: "solid" },
+      stale: { color: [255, 110, 50, 1], width: 3, style: "solid" },
+      none: { color: [220, 50, 50, 1], width: 3, style: "dash" },
+    };
+    const graphics: __esri.Graphic[] = [];
+    for (const tier of ["fresh", "aging", "stale", "none"] as const) {
+      const paths = groups[tier];
+      for (let i = 0; i < paths.length; i += 512) graphics.push(new this.ArcGISModules.Graphic({
+        geometry: { type: "polyline", paths: paths.slice(i, i + 512), spatialReference: { wkid: 4326 } },
+        symbol: { type: "simple-line", ...styles[tier] }, attributes: { coverage_tier: tier },
+      }));
+    }
+    return graphics;
+  }
+
+  private createRegionalTileGraphics(tiles: import("../features/coverage/regionalCoverage").RegionalCoverageTile[], is3D: boolean) {
+    return tiles.flatMap(({ bbox, status }) => {
+      const properties = coverageZoneProperties(...bbox, is3D);
+      const color = status === "complete" ? [54, 165, 118] : status === "failed" ? [246, 146, 58] : [58, 145, 240];
+      const outline = new this.ArcGISModules.Graphic({
+        ...properties,
+        symbol: {
+          ...properties.symbol, color: [...color, status === "failed" ? 0.14 : 0.025],
+          outline: { ...properties.symbol.outline, color: [...color, 0.9], width: 1.5, style: status === "complete" ? "solid" : "dash" },
+        },
+        attributes: { regional_coverage: status },
+      });
+      if (status === "complete") return [outline];
+      const [west, south, east, north] = bbox;
+      const label = new this.ArcGISModules.Graphic({
+        geometry: { type: "point", longitude: (west + east) / 2, latitude: (south + north) / 2, spatialReference: { wkid: 4326 } },
+        symbol: {
+          type: "text", text: status === "failed" ? this._owned("Tile failed") : this._owned("Tile pending"),
+          color: [35, 34, 32], haloColor: [255, 255, 255], haloSize: 2, font: { size: 11, weight: "bold" },
+        },
+        attributes: { regional_coverage: status },
+      });
+      return [outline, label];
+    });
+  }
+
+  private _coveragePreview?: { signal: AbortSignal; graphics: __esri.Graphic[]; tiles: __esri.Graphic[]; tileCount: number };
+
+  private previewCoverageBatch(
+    bbox: TurboBbox,
+    segments: import("../utils/geoUtils").RoadSegment[],
+    tiers: import("../components/types").SegmentTier[],
+    signal: AbortSignal,
+    tiles?: import("../features/coverage/regionalCoverage").RegionalCoverageTile[],
+  ) {
+    const view = this.state.jimuMapView?.view;
+    if (!view || !this.ArcGISModules || signal.aborted) return;
+    if (this._coveragePreview?.signal !== signal) {
+      const preview = { signal, graphics: [] as __esri.Graphic[], tiles: [] as __esri.Graphic[], tileCount: tiles?.length ?? 0 };
+      this._coveragePreview = preview;
+      const previousLayer = this._coverageSegmentsLayer;
+      const previousZone = this._coverageZoneGraphic;
+      const previousLayerVisible = previousLayer?.visible;
+      const previousZoneVisible = previousZone?.visible;
+      if (previousLayer) previousLayer.visible = false;
+      if (previousZone) previousZone.visible = false;
+      signal.addEventListener("abort", () => {
+        if (this._coveragePreview === preview) this._coveragePreview = undefined;
+        if (!view.destroyed) view.graphics.removeMany([...preview.graphics, ...preview.tiles]);
+        if (previousLayer && this._coverageSegmentsLayer === previousLayer) previousLayer.visible = previousLayerVisible ?? true;
+        if (previousZone && this._coverageZoneGraphic === previousZone) previousZone.visible = previousZoneVisible ?? true;
+      }, { once: true });
+      const boundary = new this.ArcGISModules.Graphic(coverageZoneProperties(...bbox, view.type === "3d"));
+      preview.graphics.push(boundary);
+      view.graphics.add(boundary);
+    }
+    const groups: Record<import("../components/types").SegmentTier, [number, number][][]> =
+      { fresh: [], aging: [], stale: [], none: [] };
+    const preview = this._coveragePreview;
+    if (!preview) return;
+    const count = preview.tileCount ? Math.min(segments.length, Math.floor(100_000 / preview.tileCount)) : segments.length;
+    for (let i = 0; i < count; i++) {
+      const index = Math.floor(i * segments.length / count);
+      const segment = segments[index];
+      groups[tiers[index]].push([segment.start, segment.end]);
+    }
+    const graphics = this.createCoverageGraphics(groups);
+    if (tiles) {
+      view.graphics.removeMany(preview.tiles);
+      preview.tiles = this.createRegionalTileGraphics(tiles, view.type === "3d");
+      view.graphics.addMany(preview.tiles);
+    }
+    for (const graphic of graphics) preview.graphics.push(graphic);
+    view.graphics.addMany(graphics);
+  }
+
   private _coverageSegmentsLayer: __esri.GraphicsLayer | null = null;
   private _coverageZoneGraphic: __esri.Graphic | null = null;
+  private _regionalCoverageDetail?: import("../features/coverage/regionalCoverage").RegionalCoverageDetail[];
   private _coverageSegments: import("../utils/geoUtils").RoadSegment[] = [];
   private _coverageCoveredFlags: boolean[] = [];
   private _coverageSegmentTiers: import("../components/types").SegmentTier[] = [];
@@ -5066,6 +5166,30 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   }
 
   private async visitTurboCoverage(bbox: TurboBbox, filters: TurboFilters, signal: AbortSignal, visit: (point: TurboPoint) => void) {
+    const { clickLon, clickLat, imageId, selectedSequenceId, sequenceId } = this.state;
+    const token = this.accessToken;
+    const selectedSequence = selectedSequenceId || sequenceId;
+    const centerLon = clickLon ?? (bbox[0] + bbox[2]) / 2;
+    const centerLat = clickLat ?? (bbox[1] + bbox[3]) / 2;
+    const lonScale = Math.cos(centerLat * Math.PI / 180);
+    const candidates = new Map<string, { point: TurboPoint; distance: number }>();
+    const collect = (point: TurboPoint) => {
+      const selected = point.imageId === String(imageId);
+      if (!token || (!selected && (!selectedSequence || point.sequenceId !== selectedSequence))) {
+        visit(point);
+        return;
+      }
+      if (candidates.has(point.imageId)) return;
+      const distance = selected ? -1 : Math.hypot((point.lon - centerLon) * lonScale, point.lat - centerLat);
+      candidates.set(point.imageId, { point, distance });
+      if (candidates.size <= COVERAGE_POSITION_BATCH_SIZE) return;
+      let farthest = { point, distance };
+      for (const candidate of candidates.values()) {
+        if (candidate.distance > farthest.distance) farthest = candidate;
+      }
+      candidates.delete(farthest.point.imageId);
+      visit(farthest.point);
+    };
     for (const tileCoordinates of turboTiles(bbox, ZOOM.TILE_FETCH)) {
       if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
       // Serialize one tile at a time across hover, click, legend and analysis.
@@ -5076,11 +5200,18 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (!buffer.byteLength) return;
         const tile = new VectorTile(new Pbf(buffer));
         const imageLayer = tile.layers.image;
-        if (imageLayer) await visitTurboImageLayer(imageLayer, tileCoordinates, bbox, filters, signal, visit);
+        if (imageLayer) await visitTurboImageLayer(imageLayer, tileCoordinates, bbox, filters, signal, collect);
       });
       this._turboDecodeTask = work.then(() => undefined, () => undefined);
       await work;
     }
+    const points = Array.from(candidates.values(), candidate => candidate.point);
+    const resolved = await resolveCoveragePositions(points, signal, (ids, requestSignal) =>
+      this.runSequenceBackground(queuedSignal => this.fetchMapillaryJson(
+        `${GRAPH_API.BASE}/?ids=${encodeURIComponent(ids.join(','))}&fields=id,computed_geometry`, token, queuedSignal,
+      ), requestSignal),
+    );
+    for (const point of resolved) visit(point);
   }
 
   private async visitTurboPickCoverage(bbox: TurboBbox, filters: TurboFilters, signal: AbortSignal, visit: (point: TurboPoint) => void) {
@@ -5924,11 +6055,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   // #region STREET COVERAGE ANALYSIS
 
   private runCoverageAnalysis = () => this._coverageAnalysis.run();
+  private runRegionalCoverageAnalysis = () => this._coverageAnalysis.run(false, true);
+  private retryFailedCoverageTiles = () => this._coverageAnalysis.run(false, true, true);
+  private stopCoverageFromPanel = () => this._coverageAnalysis.cancel(true);
+  private runSmallerCoverageAnalysis = () => this._coverageAnalysis.run(true);
 
   /** Draws road segments on the map using four distinct coverage tiers (fresh, aging, stale, none). */
   private async drawCoverageSegments() {
     const view = this.state.jimuMapView?.view;
-    if (!view || !this._coverageSegments.length) return;
+    if (!view || (!this._coverageSegments.length && !this.state.coverageResult?.regionalTiles)) return;
     this.stopCoverageRendering();
     const revision = this._coverageRenderRevision;
     this.setState({ coverageSegmentsVisible: true });
@@ -5963,6 +6098,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this._coverageCoveredFlags = [];
 
       this._coverageSegments = [];
+      this._regionalCoverageDetail = undefined;
 
       this._coverageAnalysisBbox = null;
 
@@ -6060,6 +6196,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
      * DISCARD ANALYSIS DATA
      */
     this._coverageSegments = [];
+    this._regionalCoverageDetail = undefined;
     this._coverageCoveredFlags = [];
     this._coverageSegmentTiers = [];
     this._coverageAnalysisBbox = null;
@@ -9081,13 +9218,19 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             onSelectAlternateImage={this._handleSelectAlternateImage}
             coverageAnalysisLoading={this.state.coverageAnalysisLoading}
             coverageAnalysisProgress={this.state.coverageAnalysisProgress}
-            onCancelCoverageAnalysis={this.cancelCoverageAnalysis}
+            coverageAnalysisOfferRegion={this.state.coverageAnalysisOfferRegion}
+            coverageAnalysisOfferSmallerArea={this.state.coverageAnalysisOfferSmallerArea}
+            coverageAnalysisMeter={this.state.coverageAnalysisMeter}
+            onCancelCoverageAnalysis={this.stopCoverageFromPanel}
             coverageResult={this.state.coverageResult}
             coverageSegmentsVisible={this.state.coverageSegmentsVisible}
             turboPointsAvailable={!!this.turboCoverageLayer && !this.state.turboLoading}
             turboMinZoom={ZOOM.TURBO_MIN}
             onToggleCoverageSegments={this.toggleCoverageSegments}
             onRunCoverageAnalysis={this.runCoverageAnalysis}
+            onRunRegionalCoverageAnalysis={this.runRegionalCoverageAnalysis}
+            onRetryFailedCoverageTiles={this.retryFailedCoverageTiles}
+            onRunSmallerCoverageAnalysis={this.runSmallerCoverageAnalysis}
             hideCoverageAnalysis={this.props.config.hideCoverageAnalysis}
             onDismissCoverageResult={() => {
               this.clearCoverageSegments(true);

@@ -1,3 +1,4 @@
+import type { CoverageAnalysisMeter } from '../features/coverage/coverageAnalysisMeter';
 import type { CSSProperties } from 'react';
 import type { CategorySelection } from '../features/detections/categorySelection';
 import type { ImageInformationHost, InformationViewer } from '../features/image-information/ImageInformation';
@@ -137,8 +138,11 @@ export interface InfoBoxProps {
   onCloseAlternates: () => void;
   onSelectAlternateImage: (img: AlternateImage) => void;
   // coverage analysis
+  coverageAnalysisOfferRegion?: boolean;
+  coverageAnalysisOfferSmallerArea?: boolean;
   coverageAnalysisLoading?: boolean;
   coverageAnalysisProgress?: string;
+  coverageAnalysisMeter?: CoverageAnalysisMeter;
   onCancelCoverageAnalysis?: () => void;
   coverageResult?: CoverageResult | null;
   coverageSegmentsVisible?: boolean;
@@ -150,6 +154,9 @@ export interface InfoBoxProps {
   hideCoverageAnalysis?: boolean;
   onToggleCoverageSegments: () => void;
   onRunCoverageAnalysis: () => void;
+  onRunRegionalCoverageAnalysis?: () => void;
+  onRetryFailedCoverageTiles?: () => void;
+  onRunSmallerCoverageAnalysis?: () => void;
   onDismissCoverageResult: () => void;
   isSightMode?: boolean;
   sightObserver?: any | null;
@@ -323,6 +330,8 @@ export interface SplashScreenProps {
 export type SegmentTier = 'fresh' | 'aging' | 'stale' | 'none';
  
 export interface CoverageResult {
+  roadSource?: "overture";
+  regionalTiles?: import("../features/coverage/regionalCoverage").RegionalCoverageTile[];
     coveredCount:    number;
     totalCount:      number;
     coveredKm:       number;
@@ -365,6 +374,7 @@ export interface ControlBarProps {
     // coverage analysis
     coverageAnalysisLoading?: boolean;
   coverageAnalysisProgress?: string;
+  coverageAnalysisMeter?: CoverageAnalysisMeter;
   onCancelCoverageAnalysis?: () => void;
     coverageResult?: CoverageResult | null;
     // callbacks

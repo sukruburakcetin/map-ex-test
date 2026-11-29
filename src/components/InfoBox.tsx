@@ -12,6 +12,7 @@ import { ScrollDiscoveryFooter } from './info-box/ScrollDiscoveryFooter';
 import { StatusSummary } from './info-box/StatusSummary';
 
 import { CoverageAnalysisResults } from '../features/coverage/CoverageAnalysisResults';
+import { coverageActionCss } from '../styles/coverageAnalysis';
 import { CoverageAnalysisTrigger } from '../features/coverage/CoverageAnalysisTrigger';
 import { CoverageYearLegend } from '../features/coverage/CoverageYearLegend';
 import { QualityToolsSection } from '../features/coverage/QualityToolsSection';
@@ -154,6 +155,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       onToggleAiTags,
       coverageAnalysisLoading,
       coverageAnalysisProgress,
+      coverageAnalysisMeter,
       onCancelCoverageAnalysis,
       coverageResult,
       coverageSegmentsVisible,
@@ -232,7 +234,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
         dir={this.context.direction}
         style={infoPanelShellStyle(isOverflowing, this.context.direction)}
       >
-        <style>{infoPanelResponsiveCss}{infoDetailsCss}{imageInformationCss}</style>
+        <style>{infoPanelResponsiveCss}{infoDetailsCss}{imageInformationCss}{coverageActionCss}</style>
         <div className="mly-info-header">
         <button ref={this.panelToggleRef} type="button" className="mly-info-toggle"
           aria-expanded={this.state.detailsOpen} aria-label={this.state.detailsOpen ? this.context.t('uiCloseImageDetailsAndTools') : this.context.t('uiOpenImageDetailsAndTools')}
@@ -281,7 +283,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
 
           <details ref={this.toolsDetailsRef} className="mly-info-more" onToggle={event => { const toolsOpen = event.currentTarget.open; if (toolsOpen !== this.state.toolsOpen) this.setState({ toolsOpen }); }}><summary> {this.context.t('uiToolsDetails')} </summary>
               {!hideInfoBox && <div className="info-box"><StatusSummary currentImg={currentImg} currentZoom={currentZoom} jimuMapViewZoom={jimuMapViewZoom} address={null} turboCreator={turboCreator} turboOrganization={turboOrganization} turboOrganizationName={turboOrganizationName} onCopyCoordinates={this.props.onCopyCoordinates} /><ImageInformationSection host={this.props.imageInformationHost} viewer={this.props.imageInformationViewer} mapView={this.props.imageInformationMapView} active={this.state.detailsOpen && this.state.toolsOpen && this.props.imageInformationActive !== false} /></div>}
-              {!hideInfoBox && turboModeActive && !hideCoverageAnalysis && <CoverageAnalysisTrigger currentZoom={currentZoom} jimuMapViewZoom={jimuMapViewZoom} turboPointsAvailable={turboPointsAvailable} coverageAnalysisLoading={coverageAnalysisLoading} coverageResult={coverageResult} onRunCoverageAnalysis={onRunCoverageAnalysis} turboMinZoom={turboMinZoom} />}
+              {!hideInfoBox && turboModeActive && !hideCoverageAnalysis && <CoverageAnalysisTrigger coverageAnalysisOfferRegion={this.props.coverageAnalysisOfferRegion} onRunRegionalCoverageAnalysis={this.props.onRunRegionalCoverageAnalysis} coverageAnalysisOfferSmallerArea={this.props.coverageAnalysisOfferSmallerArea} onRunSmallerCoverageAnalysis={this.props.onRunSmallerCoverageAnalysis} coverageAnalysisMeter={coverageAnalysisMeter} currentZoom={currentZoom} jimuMapViewZoom={jimuMapViewZoom} turboPointsAvailable={turboPointsAvailable} coverageAnalysisLoading={coverageAnalysisLoading} coverageResult={coverageResult} onRunCoverageAnalysis={onRunCoverageAnalysis} turboMinZoom={turboMinZoom} />}
 
           {/* 3D TAPE MEASURE */}
           {pointCloudVisible && (
@@ -380,7 +382,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           </details>
 
           {(coverageAnalysisLoading || coverageResult) && (
-            <CoverageAnalysisResults coverageAnalysisLoading={coverageAnalysisLoading} coverageAnalysisProgress={coverageAnalysisProgress} onCancelCoverageAnalysis={onCancelCoverageAnalysis} coverageResult={coverageResult} coverageSegmentsVisible={coverageSegmentsVisible} onToggleCoverageSegments={onToggleCoverageSegments} onDismissCoverageResult={onDismissCoverageResult}
+            <CoverageAnalysisResults onRetryFailedCoverageTiles={this.props.onRetryFailedCoverageTiles} coverageAnalysisLoading={coverageAnalysisLoading} coverageAnalysisProgress={coverageAnalysisProgress} coverageAnalysisMeter={coverageAnalysisMeter} onCancelCoverageAnalysis={onCancelCoverageAnalysis} coverageResult={coverageResult} coverageSegmentsVisible={coverageSegmentsVisible} onToggleCoverageSegments={onToggleCoverageSegments} onDismissCoverageResult={onDismissCoverageResult}
               renderRoutingControls={() => (coverageSegmentsVisible && (
                         <RouteControls routePreviewHost={this.props.routePreviewHost} runtimeRoutingEngine={runtimeRoutingEngine} isGeneratingRoute={isGeneratingRoute} onChangeRuntimeRoutingEngine={onChangeRuntimeRoutingEngine} runtimeTravelMode={runtimeTravelMode} onChangeRuntimeTravelMode={onChangeRuntimeTravelMode} travelModeAvailability={travelModeAvailability} routeData={routeData} routePickMode={routePickMode} onSetRoutePickMode={onSetRoutePickMode} routeStartPoint={routeStartPoint} routeEndPoint={routeEndPoint} onResetRoutePoints={onResetRoutePoints} routeSpareMinutes={routeSpareMinutes} onChangeSpareMinutes={onChangeSpareMinutes} onGenerateRoute={onGenerateRoute} routeGenerationProgress={routeGenerationProgress} onDownloadRouteGPX={onDownloadRouteGPX} />
                       ))} />

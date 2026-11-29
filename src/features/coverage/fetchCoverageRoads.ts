@@ -1,4 +1,7 @@
 export type RoadCooldownReason = "rate-limit" | "capacity";
+const MAX_AUTOMATIC_COOLDOWN_MS = 15_000;
+const TOTAL_ROAD_BUDGET_MS = 100_000;
+const REPEAT_REQUEST_TIMEOUT_MS = 35_000;
 
 function retryAfterMs(response: Response, now: number): number | undefined {
   const header = response.headers?.get("Retry-After")?.trim();
@@ -13,7 +16,7 @@ export async function fetchCoverageRoads(query: string, signal: AbortSignal, opt
   delay: (ms: number, signal: AbortSignal) => Promise<void>;
   endpoint?: string;
   splitQueries?: readonly [string, string];
-  onRetry: (reason: "timeout" | "network" | "server" | "area-limit") => void;
+  onRetry?: (reason: "timeout" | "network" | "server" | "area-limit", delayMs: number) => void;
   capacityBackoffMs?: number;
   onRateLimit: (retryAt: number, reason: RoadCooldownReason) => void;
 }): Promise<any> {
@@ -24,7 +27,8 @@ export async function fetchCoverageRoads(query: string, signal: AbortSignal, opt
   } catch {
     throw new Error('Enter a valid HTTPS Overpass interpreter URL in Coverage defaults.');
   }
-  const read = async (body: string, canRetry: boolean, timeoutMs = 35_000) => {
+  const startedAt = Date.now();
+  const read = async (body: string, canRetry: boolean, timeoutMs = REPEAT_REQUEST_TIMEOUT_MS) => {
     let reason: "timeout" | "network" | "server" | "area-limit" = "server";
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
     const request = new AbortController();
@@ -74,6 +78,10 @@ export async function fetchCoverageRoads(query: string, signal: AbortSignal, opt
           const rateLimited = response.status === 429;
           const delay = retryAfter ?? (rateLimited ? 60_000 : options.capacityBackoffMs ?? 15_000);
           options.onRateLimit(now + delay, rateLimited ? "rate-limit" : "capacity");
+          if (canRetry && delay <= MAX_AUTOMATIC_COOLDOWN_MS &&
+              now - startedAt + delay + REPEAT_REQUEST_TIMEOUT_MS <= TOTAL_ROAD_BUDGET_MS) {
+            return { reason: "server" as const, retryDelay: delay };
+          }
           const summary = rateLimited ? "Road server is rate-limited (429)." : "Road service is at capacity.";
           throw new Error(`${summary} Try again in ${Math.ceil(delay / 1000)} seconds.`);
         }
@@ -93,11 +101,13 @@ export async function fetchCoverageRoads(query: string, signal: AbortSignal, opt
     return { reason };
   };
 
-  const first = await read(query, true);
+  const first = await read(query, true, 60_000);
   if (!first.reason) return first.data;
   const split = (first.reason === "timeout" || first.reason === "area-limit") && options.splitQueries;
-  options.onRetry(first.reason);
-  if (first.reason !== "area-limit") await options.delay(3000, signal);
+  const retryDelay = first.retryDelay ?? (first.reason === "area-limit" ? 0 : 3000);
+  options.onRetry?.(first.reason, retryDelay);
+  if (retryDelay) await options.delay(retryDelay, signal);
+  if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
   if (!split) return (await read(query, false)).data;
 
   const ways = new Map<number | string, unknown>();

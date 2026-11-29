@@ -122,7 +122,7 @@ export const overrideStyles = `
     earlier utility-panel-fix.css — wrap that :hover block the same way: */
     
     @media (hover: hover) and (pointer: fine) {
-        .glass-image-utility-panel .utility-button:hover {
+        .glass-image-utility-panel:not(.mly-utility-dock) .utility-button:hover {
             transform: scale(1.15) !important;
             background: rgba(255, 255, 255, 0.16) !important;
             box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35),
@@ -415,6 +415,93 @@ export const overrideStyles = `
         .turbo-filter-container { gap: 0 !important; padding: 0 !important; border: none !important; }
         .esri-elevation-profile{ margin-bottom: 0px !important; margin-left: 75px !important; }
         .esri-elevation-profile-legend{ display: none !important }
+    }
+
+    /* Viewer chrome uses one surface and interaction palette across the three groups. */
+    :is(.mly-viewer-workspace, .mly-fullscreen-viewer) {
+        --mly-viewer-edge: 6px;
+        --mly-viewer-chrome-surface: var(--mly-theme-panel, #10231c);
+        --mly-viewer-chrome-border: var(--mly-theme-border, #5d8871);
+        --mly-viewer-chrome-divider: var(--mly-theme-border, #5d8871);
+    }
+    @supports (color: color-mix(in srgb, white, transparent)) {
+        :is(.mly-viewer-workspace, .mly-fullscreen-viewer) {
+            --mly-viewer-chrome-border: color-mix(in srgb, var(--mly-theme-border, #5d8871) 72%, var(--mly-theme-panel, #10231c));
+            --mly-viewer-chrome-divider: color-mix(in srgb, var(--mly-theme-border, #5d8871) 42%, transparent);
+        }
+    }
+    :is(.mly-viewer-workspace, .mly-fullscreen-viewer)
+    :is(.glass-control-panel.mly-control-rail, .mly-info-panel, .glass-image-utility-panel.mly-utility-dock) {
+        background: var(--mly-viewer-chrome-surface) !important;
+        box-shadow: 0 2px 8px #0003 !important;
+        border: 1px solid var(--mly-viewer-chrome-border) !important;
+        border-radius: 9px !important;
+        backdrop-filter: blur(8px);
+        color: var(--mly-theme-text, #effaf4);
+    }
+    .mly-viewer-workspace > :is(.mly-control-rail, .mly-info-panel) { top: var(--mly-viewer-edge) !important; }
+    .mly-viewer-workspace > .mly-control-rail { left: var(--mly-viewer-edge) !important; }
+    .mly-viewer-workspace > .mly-info-panel { inset-inline-end: var(--mly-viewer-edge) !important; }
+    @container mly-viewer-pane (max-width: 280px) {
+        .mly-viewer-workspace:has(> .mly-info-panel:not(.is-open)) .mapillary-sequence-container {
+            top: calc(var(--mly-viewer-edge) + 38px) !important;
+        }
+    }
+    @container mly-viewer-pane (max-width: 280px) and (max-height: 200px) {
+        .mly-viewer-workspace:has(> .mly-info-panel:not(.is-open)) .mapillary-sequence-container {
+            top: calc(var(--mly-viewer-edge) + 46px) !important;
+        }
+    }
+    .mly-viewer-workspace .mly-info-panel :is(.mly-info-header, .mly-info-body) {
+        background: transparent;
+        backdrop-filter: none;
+    }
+    .mly-viewer-workspace .mly-info-panel.is-open .mly-info-header {
+        border-block-end: 1px solid var(--mly-viewer-chrome-divider);
+    }
+    .mly-viewer-workspace .mly-info-panel .mly-info-more { border-color: var(--mly-viewer-chrome-divider); }
+    .mly-viewer-workspace .mly-info-panel .mly-info-width-toggle {
+        border: 0;
+        border-inline-start: 1px solid var(--mly-viewer-chrome-divider);
+    }
+    :is(.mly-viewer-workspace, .mly-fullscreen-viewer)
+    :is(.mly-rail-button, .glass-image-utility-panel.mly-utility-dock .utility-button, .mly-info-panel button, .mly-info-panel summary):focus-visible,
+    .mly-utility-popover :is(button, select):focus-visible {
+        outline: 2px solid var(--mly-theme-accent, #53dc9b);
+        outline-offset: -2px;
+    }
+    :is(.mly-viewer-workspace, .mly-fullscreen-viewer)
+    :is(.mly-rail-button, .glass-image-utility-panel.mly-utility-dock .utility-button, .mly-info-quick button):enabled:is([aria-pressed="true"], [aria-expanded="true"]) {
+        background-color: var(--mly-theme-selected, #1b4936) !important;
+        color: var(--mly-theme-text, #effaf4);
+        box-shadow: inset 0 -2px var(--mly-theme-accent, #53dc9b) !important;
+    }
+    :is(.mly-viewer-workspace, .mly-fullscreen-viewer)
+    :is(.mly-rail-button, .glass-image-utility-panel.mly-utility-dock .utility-button, .mly-info-quick button):disabled {
+        opacity: .5;
+        cursor: default;
+    }
+    @media (hover: hover) {
+        :is(.mly-viewer-workspace, .mly-fullscreen-viewer)
+        :is(.mly-rail-button, .glass-image-utility-panel.mly-utility-dock .utility-button, .mly-info-quick button):enabled:hover {
+            background-color: var(--mly-theme-hover, #24533d) !important;
+        }
+    }
+    /* Portaled menus need their own elevation and carry the widget's theme. */
+    .mly-utility-popover[role="dialog"] {
+        border-radius: 9px;
+        box-shadow: 0 6px 18px #0005;
+    }
+    @media (forced-colors: active) {
+        :is(.mly-viewer-workspace, .mly-fullscreen-viewer)
+        :is(.mly-rail-button, .glass-image-utility-panel.mly-utility-dock .utility-button, .mly-info-quick button):enabled:is([aria-pressed="true"], [aria-expanded="true"]) {
+            border-block-end: 2px solid Highlight;
+        }
+        :is(.mly-viewer-workspace, .mly-fullscreen-viewer)
+        :is(.mly-rail-button, .glass-image-utility-panel.mly-utility-dock .utility-button, .mly-info-panel button, .mly-info-panel summary):focus-visible,
+        .mly-utility-popover :is(button, select):focus-visible {
+            outline-color: Highlight;
+        }
     }
 
     @keyframes spin {

@@ -81,10 +81,10 @@ async function main() {
         const expanded = await panel.boundingBox();
         assert(expanded.height <= height - (width <= 280 ? 64 : 50));
         if (width <= 280) {
-          assert(expanded.width >= 84 && expanded.width < 96);
+          assert(expanded.width >= 92 && expanded.width <= 104);
           assert(expanded.y + expanded.height < tools.y);
           await panel.evaluate(el => el.classList.add('is-wide'));
-          assert.equal((await panel.boundingBox()).width, 144);
+          assert.equal((await panel.boundingBox()).width, 168);
           await panel.evaluate(el => el.classList.remove('is-wide'));
         }
         const scroll = panel.locator('.mly-info-scroll');

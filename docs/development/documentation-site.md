@@ -34,4 +34,4 @@ Use admonitions for operational details readers might miss.
 
 In the destination repository, set **Settings → Pages → Source** to **GitHub Actions**. The [documentation workflow](../../.github/workflows/documentation.yml) builds on pull requests and pushes. It deploys from the repository's default branch using the base URL reported by GitHub Pages.
 
-After deployment, open the Pages URL from the workflow and check navigation, search, theme switching, code copy, and a narrow screen. The workflow publishes documentation independently of the widget build.
+After deployment, open the Pages URL from the workflow and check navigation, search, theme switching, code copy, and a narrow screen. The workflow publishes documentation independently of the widget build. For the exported Experience Builder app, follow the [GitHub Pages demo steps](../publishing.md#publish-an-experience-builder-demo-on-github-pages).

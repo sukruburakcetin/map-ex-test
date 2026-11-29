@@ -5,7 +5,40 @@ const response=(status,data={elements:[]},retry)=>({status,ok:status===200,heade
 function options(statuses){const o={calls:[],waits:[],retries:0,limits:[],async fetch(url,request){o.calls.push(request);return statuses.shift();},async delay(ms,signal){assert(!signal.aborted);o.waits.push(ms);},onRetry(){o.retries++;},onRateLimit(at){o.limits.push(at);}};return o;}
 for(const status of [502,503,504])test(`${status} gets one delayed retry and recovers`,async()=>{const o=options([response(status),response(200)]);assert.deepEqual(await fetchCoverageRoads('roads',new AbortController().signal,o),{elements:[]});assert.equal(o.calls.length,2);assert.deepEqual(o.waits,[3000]);assert.equal(o.retries,1);});
 for(const status of [502,503,504])test(`${status} retry remains bounded on repeated failure`,async()=>{const o=options([response(status),response(status)]);await assert.rejects(fetchCoverageRoads('roads',new AbortController().signal,o),new RegExp(String(status)));assert.equal(o.calls.length,2);});
-test('429 respects Retry-After and never automatically retries',async()=>{const now=Date.now(),o=options([response(429,null,'7')]);await assert.rejects(fetchCoverageRoads('q',new AbortController().signal,o),/429/);assert.equal(o.calls.length,1);assert.equal(o.limits.length,1);assert(o.limits[0]>=now+7000);assert.deepEqual(o.waits,[]);});
+test('only the first road request gets a 60-second deadline', async () => {
+ const timers = [];
+ const module = { exports: {} };
+ const source = fs.readFileSync(path.join(__dirname, '../src/features/coverage/fetchCoverageRoads.ts'), 'utf8');
+ englishFunction('exports', 'setTimeout', 'clearTimeout', compile(source))(
+   module.exports, (_callback, milliseconds) => timers.push(milliseconds), () => {});
+ const readRoads = module.exports.fetchCoverageRoads;
+ const signal = new AbortController().signal;
+ await readRoads('roads', signal, options([response(502), response(200)]));
+ assert.deepEqual(timers.splice(0), [60_000, 35_000]);
+ const split = options([response(504), response(200), response(200)]);
+ split.splitQueries = ['west', 'east'];
+ await readRoads('roads', signal, split);
+ assert.deepEqual(timers, [60_000, 18_000, 18_000]);
+});
+
+test('429 with a long Retry-After waits for an explicit rerun',async()=>{const now=Date.now(),o=options([response(429,null,'45')]);await assert.rejects(fetchCoverageRoads('q',new AbortController().signal,o),/429/);assert.equal(o.calls.length,1);assert.equal(o.limits.length,1);assert(o.limits[0]>=now+45000);assert.deepEqual(o.waits,[]);});
+test('a short server cooldown is respected and retried once in the same run', async () => {
+ for (const status of [429, 502, 503, 504]) {
+   const o = options([response(status, null, '7'), response(200)]);
+   assert.deepEqual(await fetchCoverageRoads('roads', new AbortController().signal, o), {elements: []});
+   assert.deepEqual(o.waits, [7000]);
+   assert.equal(o.calls.length, 2);
+ }
+});
+
+test('a queue with no Retry-After uses the 15-second fallback and never retries twice', async () => {
+ const busy = {...response(503), text: async () => 'All query workers are busy.'};
+ const o = options([busy, busy]);
+ await assert.rejects(fetchCoverageRoads('roads', new AbortController().signal, o), /at capacity/);
+ assert.deepEqual(o.waits, [15000]);
+ assert.equal(o.calls.length, 2);
+});
+
 test('nontransient HTTP errors do not retry',async()=>{const o=options([response(400)]);await assert.rejects(fetchCoverageRoads('q',new AbortController().signal,o),/400/);assert.equal(o.calls.length,1);});
 test('cancellation during retry delay prevents the second HTTP request',async()=>{const c=new AbortController(),o=options([response(502),response(200)]);o.delay=async()=>{c.abort();};await assert.rejects(fetchCoverageRoads('q',c.signal,o),{name:'AbortError'});assert.equal(o.calls.length,1);});
 test('cancellation aborts the active HTTP request',async()=>{const c=new AbortController(),o=options([]);o.fetch=async(url,request)=>new Promise((resolve,reject)=>{request.signal.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')));c.abort();});await assert.rejects(fetchCoverageRoads('q',c.signal,o),{name:'AbortError'});});
@@ -44,6 +77,44 @@ function fixture({classify=async()=>({segmentTiers:['fresh']}), roadRequest}={})
  });
  return {w,view,gate,watchers,classifications,get roadCalls(){return roadCalls;}};
 }
+test('analysis keeps road progress through a retry and reports measured classification until cancelled', async () => {
+ const roads = deferred(), classification = deferred();
+ let request;
+ const f = fixture({
+   roadRequest: (_query, _signal, options) => { request = options; return roads.promise; },
+   classify: () => classification.promise,
+ });
+ const task = f.w.runCoverageAnalysis();
+ const elapsed = f.w.state.coverageAnalysisMeter;
+ assert.equal(elapsed.kind, 'elapsed');
+ request.onRateLimit(Date.now() + 15000, 'capacity');
+ assert.strictEqual(f.w.state.coverageAnalysisMeter, elapsed);
+ assert.match(f.w.state.coverageAnalysisProgress, /Fetching streets/);
+ assert.deepEqual(f.w.toasts, []);
+ roads.resolve({elements: []});
+ await untilClassification(f);
+ const {onProgress} = f.classifications[0].at(-1);
+ onProgress(0, 8);
+ assert.equal(f.w.state.coverageAnalysisMeter, undefined);
+ onProgress(3, 8);
+ assert.deepEqual(f.w.state.coverageAnalysisMeter, {kind: 'classification', percent: 37});
+ f.w._coverageAnalysis.cancel();
+ assert.equal(f.w.state.coverageAnalysisMeter, undefined);
+ classification.resolve({segmentTiers: ['fresh']});
+ await task;
+});
+
+test('a service cooldown remains visible after the loading state ends', async () => {
+ const at = Date.now() + 15000;
+ const f = fixture({roadRequest: async (_query, _signal, options) => {
+   options.onRateLimit(at, 'capacity');
+   throw Error('Road service is at capacity.');
+ }});
+ await f.w.runCoverageAnalysis();
+ assert.equal(f.w.state.coverageAnalysisLoading, false);
+ assert.deepEqual(f.w.state.coverageAnalysisMeter, {kind: 'cooldown', at});
+});
+
 test('ordinary coverage reloads do not cancel a pending road analysis',async()=>{const f=fixture(),task=f.w.runCoverageAnalysis();f.w._turboAbortController.abort();f.w._turboRequestCount++;f.w.checkInputs();assert.equal(f.w._coverageAnalysis.controller.signal.aborted,false);f.gate.resolve({elements:[]});await task;assert.equal(f.w.visits,1);assert.equal(f.w.state.coverageResult.segmentTiers[0],'fresh');assert(f.watchers[0].removed);});
 test('area changes cancel obsolete analysis and explain why',async()=>{const f=fixture(),task=f.w.runCoverageAnalysis(),signal=f.w._coverageAnalysis.controller.signal;f.view.extent={...f.view.extent,xmin:0.1};f.watchers[0].callback();assert(signal.aborted);assert(f.w.toasts.some(s=>s.includes('map area changed')));f.gate.resolve({elements:[]});await task;assert.equal(f.w.visits,0);assert(f.watchers[0].removed);});
 test('filter changes cancel the input snapshot and preserve previous results',async()=>{const f=fixture();f.w.state.coverageResult={old:true};const task=f.w.runCoverageAnalysis(),signal=f.w._coverageAnalysis.controller.signal;f.w.filters={isPano:true};f.w.checkInputs();assert(signal.aborted);f.gate.resolve({elements:[]});await task;assert.deepEqual(f.w.state.coverageResult,{old:true});assert.equal(f.w.visits,0);});
@@ -96,10 +167,10 @@ test('a stalled road request times out, retries once, and recovers', async t => 
   return new Promise((_,reject)=>request.signal.addEventListener('abort',()=>reject(new DOMException('Timed out','AbortError')),{once:true}));
  };
  const pending=fetchCoverageRoads('q',new AbortController().signal,o);
- t.mock.timers.tick(14000);
+ t.mock.timers.tick(45000);
  assert.equal(o.calls.length,1);
  assert.equal(o.calls[0].signal.aborted,false);
- t.mock.timers.tick(21000);
+ t.mock.timers.tick(15000);
  assert.deepEqual(await pending,{elements:[]});
  assert.equal(o.calls.length,2);
  assert.equal(o.retries,1);

@@ -1,43 +1,44 @@
 # Mapillary Explorer 5.0 | Where we left off
 
-Paste or attach this file in a new ChatGPT conversation connected to **sukruburakcetin/map-ex-test**. Resume at **Step 19**. The user prefers one action at a time and reversible `.cjs` installers for changes they apply to their local Windows widget folder.
+Updated 2026-11-29. Attach this file in the next ChatGPT account connected to **sukruburakcetin/map-ex-test**. The user prefers one action at a time and reversible `.cjs` installers for changes applied to the Windows widget copy.
 
-## Start from the pushed candidate
+## Source and deployment state
 
-- Development repository is `sukruburakcetin/map-ex-test`, branch `main`. The user's successful push advanced it from `f66f093` to **`a7d002b`**. This is the 5.0 release candidate checkpoint. [Candidate commit](https://github.com/sukruburakcetin/map-ex-test/commit/a7d002b)
-- Fetch and verify the current remote head before editing. The previous cloud checkout had local edits on top of `f66f093`. If that checkout is reused and still dirty, inspect its status and use a clean checkout of the pushed candidate for new work. Preserve local edits.
-- The user's Git checkout is `C:\Users\BURAK\Desktop\map-ex-test`. The separate Windows test copy is `C:\Users\BURAK\Desktop\arcgis-experience-builder-1.21\client\your-extensions\widgets\mapillary-explorer`. The second folder was updated with installers and copied into the Git checkout before committing. Verify the next build uses the same candidate source.
-- The candidate is on development `main`. Public 5.0 publication and the `v5.0.0` tag are pending. The public repository is `sukruburakcetin/mapillary-explorer`. The release comparison baseline is public `v4.6.0` at `b143e7db9f67dc393c2b9eb85e131f6141aeca9f`.
+- On 2026-11-29, `git ls-remote origin refs/heads/main` confirmed development `main` at **`0558c4cf27845952e25ac3261198521b4a83cda7`**. The earlier `a7d002b` commit is a historical checkpoint. Verify the remote head again before editing. [Verified remote checkpoint](https://github.com/sukruburakcetin/map-ex-test/commit/0558c4cf27845952e25ac3261198521b4a83cda7)
+- The cloud working copy used for the subsequent coverage and UI work is `/workspace/map-ex-test-latest`. It contains local edits and new files beyond that remote commit. Preserve them and review `git status --short` and the diffs before syncing, copying files, or committing. Installers in `/workspace/shared/downloads` were supplied across the chat.
+- The Windows Git checkout is `C:\Users\BURAK\Desktop\map-ex-test`. The separate Windows test copy is `C:\Users\BURAK\Desktop\arcgis-experience-builder-1.21\client\your-extensions\widgets\mapillary-explorer`. The user applies installers to the second copy. Confirm the exact files before assuming every installer is present, since several older installers failed on changes to local patch context.
+- The public widget repository is [mapillary-explorer](https://github.com/sukruburakcetin/mapillary-explorer). The release comparison uses public `v4.6.0` at `b143e7db9f67dc393c2b9eb85e131f6141aeca9f`. Public 5.0 publication and the final tag remain pending in this handoff.
+- The 5.0 app is deployed separately to [map-ex-test-demo](https://sukruburakcetin.github.io/map-ex-test-demo/). The older app at [mapillary-explorer-demo](https://sukruburakcetin.github.io/mapillary-explorer-demo/) is the 4.6 comparison. [The source documentation website](https://sukruburakcetin.github.io/map-ex-test/) publishes separately.
 
-## What passed and what is pending
+## Current Street Coverage behavior
+
+- In Builder, enable **Query Overture Maps in the browser** under **Road data source**, with the custom URL blank. Turning Overture off with the URL blank selects public Overpass. Configured custom endpoints take precedence.
+- Overture uses the `2026-10-21.0` release. On click, a browser worker reads the public STAC file index and selected Parquet byte ranges while the widget gathers imagery for the single-viewport run. This path requires no separate road backend or prepared area extract. **Travel → On foot** uses on-foot imagery and Overture's eligible pedestrian network. Route generation uses the selected routing engine.
+- General Overture analysis switches automatically to regional tiles above `0.20°` per side. Dense views can offer **Analyze in Tiles** after a single-query limit. Regional work uses up to **49 grid tiles**. Relevant limits in the current cloud source are **64 MiB** of road ranges for a single run, **192 MiB** for the regional worker, **45 seconds** per road request, **200,000 segments** per regional tile read, and **500,000 segments** retained per region.
+- Completed tiles are retained and displayed as they finish. Pending and failed tiles have map labels. A partial result shows counts and reasons, with no full-region percentage. **Retry Failed Tiles** preserves completed tiles and can subdivide dense tiles. A region-wide segment limit offers a smaller analysis rather than retrying the same global limit.
+- Dense regional road geometry transfers in batches. Completed tile geometry is retained separately for viewport drawing. At most **100,000 visible Overture road segments** are drawn at once, with sampled detail when the view is too dense. Totals and routing use the full completed result.
+- The compact infobox uses full-width retry buttons, smaller Overture attribution, and side-by-side Missing/Stale metrics. The latest repair for regional limits is `apply-5.0-overture-regional-tile-storage.cjs`, which follows the regional road batching and overlay updates.
+
+## Live evidence and remaining verification
 
 | Check | Evidence |
 | --- | --- |
-| Windows Experience Builder 1.21 production build | `pnpm run build:prod` finished in 22.8 seconds with zero compilation errors and two Webpack asset and entrypoint size warnings. This build predates the MIT manifest change. |
-| Builder Preview | User confirmed capture opening and marker, panorama hover at low and close zoom, preserved panorama direction entering and exiting fullscreen after the camera fix, third capture winning rapid A/B/C selection, and Widget Controller close and reopen. |
-| Builder customization | User confirmed the map-follow button was hidden by the documented setting and the capture still opened. |
-| Widget Controller UI | User approved the compact imagery loading banner and the reduced resize gap with a bottom-right grip cue. Controller corner resize and the viewer fullscreen camera fix are separate changes. The exploratory controller fullscreen overlay installer was backed out and excluded from the candidate. |
-| Git copy validation | 147 Markdown files, 631 local links, zero broken links. Repository layout check reported 1,043 files and zero errors. The staged whitespace check was clean. |
-| Published test app | **Pending.** The user asked to proceed provisionally while unavailable to run it. Keep it pending in the release evidence. |
+| Earlier Windows Experience Builder 1.21 build | `pnpm run build:prod` finished in 22.8 seconds, with zero compilation errors and two Webpack size warnings. This build predates the latest changes. |
+| Earlier Builder Preview | User confirmed imagery opening and marker, panorama hover, fullscreen direction preservation, rapid selection ownership, and Widget Controller close/reopen. |
+| Experience Builder 1.21 app export | User reported that restoring the generated `"esri/": "https://API_URL/esri/"` mapping fixed the `findOAuthInfo is not a function` startup failure after a manual 4.33 override. |
+| Browser Overture prototype | User reported **6.77 seconds**, **349 roads**, **1 of 128 files selected**, and about **6 MiB** in road Parquet reads for the Pittsburgh box. This measured the prototype’s road lookup. |
+| Wider Pittsburgh widget run | User’s screenshot showed **10 of 12 tiles** complete under the former 200,000 regional segment cap. The two failures reported attempted running totals of 208,122 and 213,939. |
+| Latest cloud check | **53 focused tests** passed, including all 12 tiles in a synthetic **216,000-segment** run. Live completion and timing for the latest 500,000-segment patch remain pending. |
 
-## Step 19 | Resume here
+## Resume here
 
-1. From the Windows Experience Builder 1.21 **client** directory, run `pnpm run build:prod` against the final candidate and record the result and source identity.
-2. Publish a **test copy** through the intended host workflow. Open its published URL in a fresh tab. Select a Mapillary capture and confirm the image opens and the marker identifies the same capture.
-3. Record the result in `docs/development/exb-1.21-validation.md`. Run relevant remaining acceptance checks for any optional services and deployment modes in scope. Finalize release scope and notes against that reviewed candidate before public publication or tagging.
+1. Confirm which coverage installers are present in the Windows widget copy and compare it with the intended candidate. If an installer fails, inspect the named local file or obtain its source before choosing a compatible patch.
+2. Build the intended candidate in Experience Builder 1.21 and record its source identity. Export and deploy the test app using the [GitHub Pages publisher guide](docs/publishing.md#publish-an-experience-builder-demo-on-github-pages).
+3. In a fresh session on the published URL, open a capture, run a small Pittsburgh Overture analysis, run the wider 12-tile view, and repeat a small area with **Travel → On foot**. Record time to first colored roads and to completion, plus any failed-tile reason. Verify the overlay stays visible at wide zoom and shows more detail when zoomed in.
+4. Record the live results in the [Experience Builder 1.21 acceptance record](docs/development/exb-1.21-validation.md) before calling the final artifact verified.
 
-The host is on the user's Windows machine. A cloud checkout can validate repository content and run portable checks. The published-app smoke result needs live evidence.
+## Other links
 
-## Maintenance context
-
-- Mapillary Explorer is a React/TypeScript widget hosted by ArcGIS Experience Builder Developer Edition. The runtime wires active ArcGIS map views, Mapillary imagery and optional services to feature owners. Preserve current-image ownership, cancellation on view replacement and close, and explicit note publication.
-- 4.6 already included nearby imagery, filters, Local notes, capture routing and GPX, and point-cloud tools. Use the change inventory to distinguish 5.0 additions from improvements. Optional Places, Enterprise notes and shared workspaces require configuration and deployment-specific checks. The global Places browser-provider investigation remains research. Its canonical page is `docs/development/places-research.md`.
-- The 5.0 source includes the MIT license and matching manifest metadata. Preserve third-party notices. The copied Git guide briefly contained pasted installer code and was repaired before commit. The staged guide was verified against blob `6c87421d0bfb5954a60c593579227ffa9b7663b8`. The local installer scripts were left untracked.
-- The docs now address users, contributors, administrators and publishers. `docs/widget-development.md` covers customizing **Mapillary Explorer**, using real Builder settings and source examples. The old generic starter-widget tutorial was replaced. This handoff is the one optional AI document and stays outside the repository.
-
-## Read next
-
-- [Live acceptance record](https://github.com/sukruburakcetin/map-ex-test/blob/a7d002b/docs/development/exb-1.21-validation.md)
-- [Release preparation](https://github.com/sukruburakcetin/map-ex-test/blob/a7d002b/docs/releases/README.md) · [Change inventory](https://github.com/sukruburakcetin/map-ex-test/blob/a7d002b/docs/releases/5.0-change-inventory.md)
-- [Publisher guide](https://github.com/sukruburakcetin/map-ex-test/blob/a7d002b/docs/publishing.md) · [5.0 migration](https://github.com/sukruburakcetin/map-ex-test/blob/a7d002b/docs/releases/5.0-migration.md)
-- [Documentation index](https://github.com/sukruburakcetin/map-ex-test/blob/a7d002b/docs/README.md) · [Contributing](https://github.com/sukruburakcetin/map-ex-test/blob/a7d002b/CONTRIBUTING.md)
+- [Widget development guide](docs/widget-development.md) and [5.0 migration](docs/releases/5.0-migration.md)
+- [Release notes index](docs/releases/README.md), [5.0 change inventory](docs/releases/5.0-change-inventory.md), and [documentation index](docs/README.md)
+- [Places research](docs/development/places-research.md) and [contributor guide](CONTRIBUTING.md)

@@ -1,3 +1,4 @@
+import type { CoverageAnalysisMeter } from '../features/coverage/coverageAnalysisMeter';
 import type {
   CategoryDisplayMode,
   CategorySelection,
@@ -87,8 +88,11 @@ export interface WidgetState {
   selectionError?: string;
   selectionCanRetry?: boolean;
   featuresLoading?: boolean; // traffic signs / objects tile fetch in progress
+  coverageAnalysisOfferRegion?: boolean;
+  coverageAnalysisOfferSmallerArea?: boolean;
   coverageAnalysisLoading?: boolean;
   coverageAnalysisProgress?: string;
+  coverageAnalysisMeter?: CoverageAnalysisMeter;
   coverageResult?: import("../components/types").CoverageResult | null;
   coverageSegmentsVisible?: boolean;
   turboFilterStartDate?: string; // ISO yyyy-mm-dd

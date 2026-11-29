@@ -2,6 +2,26 @@
 
 This proof of concept queries Overture Transportation GeoParquet by map extent. It uses the road query format already sent by Mapillary Explorer, so the widget needs no new runtime dependencies. Deploy one shared service for the published experience.
 
+## Serve a public demo from a regional extract
+
+Prepare the roads once on a machine with Overture access. For the Atlanta demo, the example extent below covers the reported failing view and gives visitors room to pan. Choose a currently published release and use its exact ID in both commands. Use the same bounds for the download and service.
+
+```sh
+python -m pip install overturemaps
+overturemaps download --release YYYY-MM-DD.0 --bbox=-84.49,33.65,-84.26,33.91 --type=segment -f geoparquet -o atlanta-roads.parquet
+```
+
+Copy the extract to the service host. From the repository root, install the service dependency and launch the server. Substitute the public demo's exact HTTPS origin.
+
+```sh
+python -m pip install -r tools/overture_roads/requirements.txt
+python tools/overture_roads/roads_service.py --release YYYY-MM-DD.0 --origin https://maps.example.org --extract atlanta-roads.parquet --extract-bbox -84.49 33.65 -84.26 33.91
+```
+
+DuckDB needs its spatial extension at startup. After startup, road queries read the local extract. Deploy the service behind the public demo's HTTPS reverse proxy, ideally on the same origin. For example, publish `https://maps.example.org/roads/api/interpreter` and forward it to `http://127.0.0.1:8766/api/interpreter`. Enter the public URL in Builder, open the demo on streets within the extract, and identify the supported demo area to visitors. An analysis extent outside the extract gets a clear message.
+
+Run one cold analysis from the published URL as an anonymous viewer, then pan within the extract and run another. Confirm both known covered and uncovered streets appear. Test outside the region and confirm the widget reports the regional limit. Record latency and follow the published dataset's attribution and licensing. Refresh the extract and its release ID together.
+
 ## Start the service
 
 Extract the service archive on the service host and install Python and DuckDB there. DuckDB needs network access to its extension repository and Overture’s public release bucket.
@@ -11,7 +31,7 @@ python -m pip install -r requirements.txt
 python roads_service.py --release YYYY-MM-DD.0 --origin https://maps.example.org
 ```
 
-When working directly from the repository, use `tools/overture_places/requirements.txt` and `tools/overture_roads/roads_service.py` for those two commands.
+When working directly from the repository, use `tools/overture_roads/requirements.txt` and `tools/overture_roads/roads_service.py` for those two commands.
 
 Choose a published Transportation release and use the exact origin of your Experience Builder app. Repeat `--origin` for multiple approved origins. The process listens on `127.0.0.1:8766`. Expose it through your host’s HTTPS reverse proxy. Forward `/api/interpreter` and, if needed for monitoring, `/health`. Put request limits at the proxy for public deployments. The browser origin allowlist controls browser access and does not authenticate callers.
 

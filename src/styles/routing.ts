@@ -1,22 +1,66 @@
 /** Route controls and result presentation; services, route scoring and waypoint state remain runtime-owned. */
 import type { React } from 'jimu-core';
 import type { InfoBoxProps } from '../components/types';
-export const routeControlsStyle: React.CSSProperties = { marginTop: "4px", borderTop: "1px solid rgba(255,255,255,0.1)", paddingTop: "4px" };
+const text = "var(--mly-theme-text, #effaf4)";
+const muted = "var(--mly-theme-muted, #b5d7c6)";
+const panel = "var(--mly-theme-panel, #10231c)";
+const control = "var(--mly-theme-control, #18382b)";
+const input = "var(--mly-theme-input, #0d2019)";
+const selected = "var(--mly-theme-selected, #1b4936)";
+const border = "var(--mly-theme-border, #5d8871)";
+const accent = "var(--mly-theme-accent, #53dc9b)";
+const danger = "var(--mly-theme-danger, #ffb6a6)";
+export const routeControlsStyle: React.CSSProperties = {
+    marginTop: 3, border: `1px solid ${border}`, borderRadius: 6, padding: 4,
+    background: panel, color: text, colorScheme: "var(--mly-theme-color-scheme, dark)",
+};
+export const routeTimingActionsStyle: React.CSSProperties = {
+    display: "grid", gridTemplateColumns: "24px minmax(0, 1fr) 24px",
+    gap: 2, width: "100%", minWidth: 0,
+};
+export const routeFocusCss = `
+.mly-route-controls .mly-route-action {
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 30px;
+    padding: 3px 2px;
+    border: 1px solid var(--mly-theme-border, #5d8871);
+    border-radius: 5px;
+    background: var(--mly-theme-control, #18382b);
+    color: var(--mly-theme-text, #effaf4);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.25;
+    box-shadow: inset 0 1px #fff2, 0 1px 2px #0004;
+    cursor: pointer;
+}
+.mly-route-controls .mly-route-step { font-size: 14px; }
+.mly-route-controls .mly-route-preset { background: var(--mly-theme-selected, #1b4936); }
+.mly-route-controls .mly-route-action:disabled { opacity: .5; cursor: default; box-shadow: none; }
+.mly-route-controls .mly-route-action:enabled:active { box-shadow: inset 0 2px 3px #0005; }
+@media (hover: hover) {
+    .mly-route-controls .mly-route-action:enabled:hover {
+        background: var(--mly-theme-hover, #24533d);
+    }
+}
+
+.mly-route-controls select:focus-visible,
+.mly-route-extra-time-dialog button:focus-visible {
+    outline: 2px solid var(--mly-theme-accent, #53dc9b);
+    outline-offset: -2px;
+}
+`;
+export const routeHeadingStyle: React.CSSProperties = { fontSize: 11, fontWeight: 700, margin: "0 0 3px", overflowWrap: "anywhere" };
 export const routeChoiceRowStyle: React.CSSProperties = {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "3px",
-    background: "rgba(0,0,0,0.3)",
-    borderRadius: "2px",
-    padding: "2px 3px",
-    marginBottom: "3px",
+    display: "grid",
+    gap: 2,
+    marginBottom: 3,
 };
 export const routeChoiceLabelStyle: React.CSSProperties = {
-    fontSize: "6px",
-    color: "rgba(255,255,255,0.7)",
+    fontSize: 10,
+    color: muted,
 };
-export const routeOptionStyle: React.CSSProperties = { color: "#000" };
+export const routeOptionStyle: React.CSSProperties = { color: text };
 export const routeModeGroupStyle: React.CSSProperties = {
     flex: 1,
     minWidth: 0,
@@ -28,141 +72,137 @@ export const routePointButtonsStyle: React.CSSProperties = { display: "flex", ga
 export const routeClearPointsStyle: React.CSSProperties = {
     width: "100%",
     padding: "2px 0",
-    fontSize: "6px",
+    fontSize: 10,
     fontWeight: 600,
     borderRadius: "2px",
-    border: "1px solid rgba(231, 76, 60, 0.35)",
-    background: "rgba(231, 76, 60, 0.12)",
-    color: "rgba(255,255,255,0.8)",
+    border: `1px solid ${border}`,
+    background: control,
+    color: text,
     cursor: "pointer",
 };
-export const routeBudgetStyle: React.CSSProperties = { display: "flex", alignItems: "center", flexDirection: "column", gap: "1px", background: "rgba(0,0,0,0.3)", borderRadius: "3px", padding: "2px 3px" };
-export const routeBudgetLabelStyle: React.CSSProperties = { fontSize: "6px", color: "rgba(255,255,255,0.7)", whiteSpace: "nowrap" };
+export const routeBudgetStyle: React.CSSProperties = { display: "flex", alignItems: "center", flexDirection: "column", gap: "1px", background: input, borderRadius: "3px", padding: "2px 3px" };
+export const routeBudgetLabelStyle: React.CSSProperties = { fontSize: 10, color: muted, textAlign: "center", overflowWrap: "anywhere" };
 export const routeGenerateLabelStyle: React.CSSProperties = { position: "relative", zIndex: 1, textAlign: "center" };
 export const routeResultStyle: React.CSSProperties = {
-    background: "rgba(168, 85, 247, 0.15)",
+    background: input,
     borderRadius: "4px",
-    padding: "5px",
-    border: "1px solid rgba(168, 85, 247, 0.3)",
+    padding: "3px",
+    border: `1px solid ${border}`,
+    lineHeight: 1.2,
 };
 export const routeResultHeaderStyle: React.CSSProperties = {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    fontSize: "6.5px",
-    color: "#a855f7",
+    display: "grid",
+    gap: 2,
+    fontSize: 10,
+    color: accent,
     fontWeight: 700,
-    marginBottom: "3px",
+    marginBottom: 3,
 };
 export const routeResultDurationStyle: React.CSSProperties = {
-    color: "#fff",
+    display: "flex",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    gap: "1px 4px",
+    color: text,
 };
 export const routeResultDistanceStyle: React.CSSProperties = {
-    fontSize: "8px",
     fontWeight: 800,
-    color: "#fff",
-    textAlign: "center",
-    marginBottom: "4px",
 };
 export const routeUsefulCoverageStyle: React.CSSProperties = {
-    background: "rgba(168, 85, 247, 0.22)",
+    background: selected,
     borderRadius: "3px",
-    padding: "4px 3px",
+    padding: "2px 3px",
     textAlign: "center",
     marginBottom: "3px",
 };
 export const routeMetricLabelStyle: React.CSSProperties = {
-    fontSize: "6px",
-    color: "rgba(255,255,255,0.7)",
+    fontSize: 10,
+    color: muted,
     fontWeight: 600,
 };
 export const routeUsefulDistanceStyle: React.CSSProperties = {
-    fontSize: "9px",
-    color: "#fff",
+    fontSize: 12,
+    color: text,
     fontWeight: 800,
 };
 export const routeRealizationStyle: React.CSSProperties = {
     display: "flex",
     justifyContent: "space-between",
     alignItems: "center",
-    fontSize: "6.5px",
+    fontSize: 10,
     marginBottom: "2px",
 };
 export const routeMutedLabelStyle: React.CSSProperties = {
-    color: "rgba(255,255,255,0.7)",
+    color: muted,
 };
 export const routeMetricValueStyle: React.CSSProperties = {
-    color: "#fff",
+    color: text,
     fontWeight: 700,
 };
 export const routeBreakdownStyle: React.CSSProperties = {
-    display: "flex",
-    gap: "3px",
-    marginTop: "3px",
+    display: "grid",
+    gridAutoFlow: "column",
+    gridAutoColumns: "minmax(0, 1fr)",
+    gap: 2,
 };
 export const routeMissingStyle: React.CSSProperties = {
-    flex: 1,
-    background: "rgba(231, 76, 60, 0.16)",
-    borderRadius: "3px",
-    padding: "3px",
+    minWidth: 0,
+    background: control,
+    borderRadius: 3,
+    padding: "2px 1px",
     textAlign: "center",
+    overflowWrap: "anywhere",
 };
 export const routeMissingLabelStyle: React.CSSProperties = {
-    fontSize: "5.5px",
-    color: "#ff7675",
+    fontSize: 10,
+    color: danger,
     fontWeight: 700,
 };
 export const routeBreakdownValueStyle: React.CSSProperties = {
-    fontSize: "7px",
-    color: "#fff",
+    fontSize: 10,
+    color: text,
     fontWeight: 700,
 };
-export const routeStaleStyle: React.CSSProperties = {
-    flex: 1,
-    background: "rgba(243, 156, 18, 0.16)",
-    borderRadius: "3px",
-    padding: "3px",
-    textAlign: "center",
-};
+export const routeStaleStyle = routeMissingStyle;
 export const routeStaleLabelStyle: React.CSSProperties = {
-    fontSize: "5.5px",
-    color: "#f39c12",
+    fontSize: 10,
+    color: accent,
     fontWeight: 700,
 };
 export const routeExtraTimeStyle: React.CSSProperties = {
     display: "flex",
     justifyContent: "space-between",
     alignItems: "center",
-    marginTop: "4px",
-    paddingTop: "3px",
-    borderTop: "1px solid rgba(255,255,255,0.08)",
-    fontSize: "6.5px",
+    marginTop: "3px",
+    paddingTop: "2px",
+    borderTop: `1px solid ${border}`,
+    fontSize: 10,
 };
 export const routeExtraTimeLabelStyle: React.CSSProperties = {
-    color: "rgba(255,255,255,0.65)",
+    color: muted,
 };
 export const routeResultActionsStyle: React.CSSProperties = {
     display: "flex",
     gap: "3px",
-    marginTop: "4px",
+    marginTop: "3px",
 };
 export const routeGpxStyle: React.CSSProperties = {
     flex: 1,
-    background: "#a855f7",
-    color: "white",
-    border: "none",
+    background: selected,
+    color: text,
+    border: `1px solid ${border}`,
     borderRadius: "2px",
-    fontSize: "6.5px",
+    fontSize: 10,
     fontWeight: "bold",
     cursor: "pointer",
     padding: "2px 0",
 };
 export const routeResetStyle: React.CSSProperties = {
-    background: "rgba(231, 76, 60, 0.4)",
-    color: "white",
+    background: control,
+    color: text,
     border: "none",
     borderRadius: "2px",
-    fontSize: "6.5px",
+    fontSize: 10,
     cursor: "pointer",
     padding: "2px 5px",
 };
@@ -170,13 +210,13 @@ export function getRouteEngineSelectStyle(isGeneratingRoute: boolean | undefined
     return {
         flex: 1,
         minWidth: 0,
-        height: "16px",
+        minHeight: 26,
         borderRadius: "2px",
-        border: "1px solid rgba(255,255,255,0.2)",
-        background: "rgba(255,255,255,0.1)",
-        color: "#fff",
-        fontSize: "6px",
-        padding: "0 2px",
+        border: `1px solid ${border}`,
+        background: control,
+        color: text,
+        fontSize: 10,
+        padding: "2px 3px",
         cursor: isGeneratingRoute ? "wait" : "pointer",
     };
 }
@@ -184,58 +224,28 @@ export function getRouteModeSelectStyle(isGeneratingRoute: boolean | undefined):
     return {
         width: "100%",
         minWidth: 0,
-        height: "16px",
+        minHeight: 26,
         borderRadius: "2px",
-        border: "1px solid rgba(255,255,255,0.2)",
-        background: "rgba(255,255,255,0.1)",
-        color: "#fff",
-        fontSize: "6px",
-        padding: "0 2px",
+        border: `1px solid ${border}`,
+        background: control,
+        color: text,
+        fontSize: 10,
+        padding: "2px 3px",
         cursor: isGeneratingRoute ? "wait" : "pointer",
     };
 }
 export function getRouteStartButtonStyle(routePickMode: InfoBoxProps["routePickMode"], hasPoint: boolean): React.CSSProperties {
     return {
         flex: 1,
-        padding: "2px 0",
-        fontSize: "6.5px",
-        fontWeight: "bold",
-        borderRadius: "2px",
-        border: "1px solid rgba(46, 204, 113, 0.6)",
-        background: routePickMode === "start" ? "rgba(46, 204, 113, 0.8)" : hasPoint ? "rgba(46, 204, 113, 0.3)" : "rgba(255,255,255,0.1)",
-        color: "white",
-        cursor: "pointer",
+        borderInlineStart: "3px solid #2ecc71",
+        background: routePickMode === "start" || hasPoint ? selected : undefined,
     };
 }
 export function getRouteEndButtonStyle(routePickMode: InfoBoxProps["routePickMode"], hasPoint: boolean): React.CSSProperties {
     return {
         flex: 1,
-        padding: "2px 0",
-        fontSize: "6.5px",
-        fontWeight: "bold",
-        borderRadius: "2px",
-        border: "1px solid rgba(231, 76, 60, 0.6)",
-        background: routePickMode === "end" ? "rgba(231, 76, 60, 0.8)" : hasPoint ? "rgba(231, 76, 60, 0.3)" : "rgba(255,255,255,0.1)",
-        color: "white",
-        cursor: "pointer",
-    };
-}
-export function getRouteGenerateStyle(isGeneratingRoute: boolean | undefined, hasStart: boolean, hasEnd: boolean): React.CSSProperties {
-    return {
-        position: "relative",
-        width: "100%",
-        borderRadius: "3px",
-        border: "1px solid var(--mly-theme-border, #648b73)",
-        background: !hasStart || !hasEnd ? "var(--mly-theme-control, #21352b)" : "var(--mly-theme-selected, #31543d)",
-        color: !hasStart || !hasEnd ? "var(--mly-theme-muted, #b5ccbf)" : "var(--mly-theme-text, #edf7f0)",
-        fontSize: "6.5px",
-        fontWeight: 700,
-        cursor: isGeneratingRoute ? "wait" : !hasStart || !hasEnd ? "not-allowed" : "pointer",
-        padding: "3px 0",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        overflow: "hidden",
+        borderInlineStart: "3px solid #e74c3c",
+        background: routePickMode === "end" || hasPoint ? selected : undefined,
     };
 }
 export function getRouteProgressStyle(routeGenerationProgress: NonNullable<InfoBoxProps["routeGenerationProgress"]>): React.CSSProperties {
@@ -245,14 +255,15 @@ export function getRouteProgressStyle(routeGenerationProgress: NonNullable<InfoB
         top: 0,
         bottom: 0,
         width: `${Math.min(100, (routeGenerationProgress.usedMinutes / routeGenerationProgress.budgetMinutes) * 100)}%`,
-        background: "rgba(168, 85, 247, 0.55)",
+        background: accent,
+        opacity: 0.23,
         transition: "width 0.25s ease-out",
         zIndex: 0,
     };
 }
 export function getRouteExtraTimeValueStyle(extraDurationMinutes: number, requestedExtraMinutes: number): React.CSSProperties {
     return {
-        color: extraDurationMinutes > requestedExtraMinutes ? "#ff7675" : "#fff",
+        color: extraDurationMinutes > requestedExtraMinutes ? danger : text,
         fontWeight: 700,
     };
 }
@@ -265,17 +276,17 @@ export const routePointsCardStyle: React.CSSProperties = {
     maxWidth: "100%",
     padding: "4px",
     boxSizing: "border-box",
-    background: "rgba(20, 20, 20, 0.65)",
+    background: panel,
     backdropFilter: "blur(8px)",
     borderRadius: "6px",
-    border: "1px solid rgba(168, 85, 247, 0.3)",
+    border: `1px solid ${border}`,
     boxShadow: "0 4px 12px rgba(0,0,0,0.3)",
     pointerEvents: "auto",
 };
 export const routePointsHeadingStyle: React.CSSProperties = {
-    fontSize: "6px",
+    fontSize: 10,
     fontWeight: 700,
-    color: "rgba(255,255,255,0.65)",
+    color: muted,
     textAlign: "center",
     marginBottom: "3px",
 };
@@ -287,10 +298,10 @@ export const routePointsRowStyle: React.CSSProperties = {
 export const routePointsClearStyle: React.CSSProperties = {
     width: "100%",
     borderRadius: "3px",
-    border: "1px solid rgba(231, 76, 60, 0.4)",
-    background: "rgba(231, 76, 60, 0.15)",
-    color: "#fff",
-    fontSize: "6.5px",
+    border: `1px solid ${border}`,
+    background: control,
+    color: text,
+    fontSize: 10,
     fontWeight: 600,
     padding: "3px 0",
     cursor: "pointer",
@@ -301,9 +312,9 @@ export function getRoutePointAStyle(hasPoint: boolean): React.CSSProperties {
         textAlign: "center",
         padding: "2px 0",
         borderRadius: "2px",
-        background: hasPoint ? "rgba(46, 204, 113, 0.25)" : "rgba(255,255,255,0.06)",
-        color: hasPoint ? "#2ecc71" : "rgba(255,255,255,0.4)",
-        fontSize: "6.5px",
+        background: hasPoint ? selected : control,
+        color: hasPoint ? text : muted,
+        fontSize: 10,
         fontWeight: 700,
     };
 }
@@ -313,9 +324,9 @@ export function getRoutePointBStyle(hasPoint: boolean): React.CSSProperties {
         textAlign: "center",
         padding: "2px 0",
         borderRadius: "2px",
-        background: hasPoint ? "rgba(231, 76, 60, 0.25)" : "rgba(255,255,255,0.06)",
-        color: hasPoint ? "#e74c3c" : "rgba(255,255,255,0.4)",
-        fontSize: "6.5px",
+        background: hasPoint ? selected : control,
+        color: hasPoint ? text : muted,
+        fontSize: 10,
         fontWeight: 700,
     };
 }
