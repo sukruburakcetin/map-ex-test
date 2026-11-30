@@ -48,8 +48,6 @@ def main():
     excluded_paths = (
         "docs/history/",
         "docs/development/architecture/",
-        "docs/releases/5.0-change-inventory/",
-        "docs/releases/5.0-draft/",
     )
 
     checked = 0
