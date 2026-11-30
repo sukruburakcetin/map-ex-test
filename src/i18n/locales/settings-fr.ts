@@ -106,7 +106,7 @@ const fr: SettingsMessages = {
   "y": "Y :",
   "verticalAxisMeaning": "0 = Ciel, 1 = Sol. Essayez 0,55 pour les widgets larges.",
   "loadImageryInTiles": "Charger les Images en Tuiles",
-  "compareLoadingOnYourImagesAndConnectionReopenThe": "Comparez le chargement avec vos images et votre connexion. Rouvrez la visionneuse pour appliquer.",
+  "compareLoadingOnYourImagesAndConnectionReopenThe": "Charge les détails en haute résolution par petites sections lorsque vous zoomez. L’image agrandie peut être plus nette, mais le nombre de requêtes peut augmenter. Activé par défaut. Rouvrez la visionneuse pour appliquer les modifications.",
   "debugMode": "Mode de Débogage",
   "enablesDeveloperLoggingInTheBrowserConsoleF12": "Active les journaux de développement dans la console du navigateur (F12).",
   "fieldNotesSettings": "Paramètres des Notes de Terrain",

@@ -106,7 +106,7 @@ const zhCN: SettingsMessages = {
   "y": "Y：",
   "verticalAxisMeaning": "0 = 天空，1 = 地面。较宽的微件可尝试 0.55。",
   "loadImageryInTiles": "按瓦片加载图像",
-  "compareLoadingOnYourImagesAndConnectionReopenThe": "请使用自己的图像和连接比较加载效果。重新打开查看器以应用。",
+  "compareLoadingOnYourImagesAndConnectionReopenThe": "放大时分块加载更高分辨率的细节。这可以让放大的图像更清晰，但可能增加请求次数。默认开启。重新打开查看器以应用更改。",
   "debugMode": "调试模式",
   "enablesDeveloperLoggingInTheBrowserConsoleF12": "在浏览器控制台（F12）中启用开发者日志。",
   "fieldNotesSettings": "现场笔记设置",

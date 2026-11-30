@@ -105,7 +105,7 @@ export const settingsEn = {
  "y": "Y:",
  "verticalAxisMeaning": "0 = Sky, 1 = Ground. (Try 0.55 for wide widgets)",
  "loadImageryInTiles": "Load Imagery In Tiles",
- "compareLoadingOnYourImagesAndConnectionReopenThe": "Compare loading on your images and connection. Reopen the viewer to apply.",
+ "compareLoadingOnYourImagesAndConnectionReopenThe": "Loads higher-resolution detail in small sections as you zoom in. This can make zoomed-in imagery sharper, but may send more requests. On by default. Reopen the viewer to apply changes.",
  "debugMode": "Debug Mode",
  "enablesDeveloperLoggingInTheBrowserConsoleF12": "Enables developer logging in the browser console (F12).",
  "fieldNotesSettings": "Field Notes Settings",

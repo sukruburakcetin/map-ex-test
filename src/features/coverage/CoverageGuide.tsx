@@ -17,6 +17,9 @@ export interface CoverageGuideStatus {
 interface CoverageGuideProps {
   t: LocaleValue["t"];
   visible: boolean;
+  usesOverture?: boolean;
+  usesOpenStreetMap?: boolean;
+  version?: string;
   status: CoverageGuideStatus;
   settings: string[];
   mouseHint: string;
@@ -42,10 +45,11 @@ interface CoverageGuideProps {
 
 /** Embedded coverage status, explorer help, and imagery-selection feedback. */
 export function CoverageGuide({
-  t, visible, status, settings, mouseHint, touchHint, helpOpen, helpId, helpButtonRef, helpPanelRef,
-  travelMethodFiltered, turboActive, noticesHidden, warningVisible, warningMessage, selectionError, canRetry,
+  t, visible, version, status, settings, mouseHint, touchHint, helpOpen, helpId, helpButtonRef, helpPanelRef,
+  usesOverture, usesOpenStreetMap, travelMethodFiltered, turboActive, noticesHidden, warningVisible, warningMessage, selectionError, canRetry,
   onAction, onToggleHelp, onCloseHelp, onHideNotices, onRetryImage, onDismissImageError,
 }: CoverageGuideProps) {
+  const displayVersion = version?.replace(/^(\d+\.\d+)\.0$/, "$1");
   const settingsSummary = settings.join(" · ");
   const action = status.action;
   const shortLabel = action === "show" ? t("appZoomCloser") : undefined;
@@ -94,7 +98,13 @@ export function CoverageGuide({
       {visible && helpOpen && (
         <div id={helpId} className="mly-coverage-help" role="dialog" aria-label={t('appCoverageHelp')} aria-modal="false" tabIndex={-1} ref={helpPanelRef} onKeyDown={event => { if (event.key === "Escape") onCloseHelp(); }} style={coverageNoticeStyles.helpPanel}>
           <div style={guideStyles.helpHeader}>
-            <div style={guideStyles.helpBrand}><img src={MAPILLARY_IMAGE} alt="" aria-hidden="true" style={coverageNoticeStyles.logo} /><div style={coverageNoticeStyles.brand}> {t('appMapillaryExplorerGuide')} </div></div>
+            <div style={guideStyles.helpBrand}>
+              <img src={MAPILLARY_IMAGE} alt="" aria-hidden="true" style={coverageNoticeStyles.logo} />
+              <div>
+                <div style={coverageNoticeStyles.brand}>{t('appMapillaryExplorerGuide')}</div>
+                {displayVersion && <div style={guideStyles.helpVersion}><bdi dir="ltr">v{displayVersion}</bdi></div>}
+              </div>
+            </div>
             <button type="button" aria-label={t('appCloseCoverageHelp')} onClick={onCloseHelp} style={coverageNoticeStyles.close}>×</button>
           </div>
           <div style={guideStyles.helpStatus}><strong>{status.text}</strong></div>
@@ -110,6 +120,15 @@ export function CoverageGuide({
             <input type="checkbox" checked={noticesHidden} onChange={event => { if (event.currentTarget.checked) onHideNotices(); }} style={guideStyles.optOutCheckbox} />
             <span> {t('appHideTheGuideBarUntilThePageIsRefreshed')} </span>
           </label>
+          <details className="mly-guide-licenses" style={guideStyles.helpSection}>
+            <summary>{t('appLicensesAndAttribution')}</summary>
+            <ul style={guideStyles.settingsList}>
+              <li>Mapillary Explorer · <a href="https://github.com/sukruburakcetin/map-ex-test/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT</a></li>
+              <li>Mapillary · <a href="https://www.mapillary.com/terms" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a></li>
+              {usesOverture && <li><a href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener noreferrer">Overture Maps</a></li>}
+              {usesOpenStreetMap && <li><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a></li>}
+            </ul>
+          </details>
         </div>
       )}
     </React.Fragment>

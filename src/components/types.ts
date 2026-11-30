@@ -321,6 +321,7 @@ export interface FilterBarProps {
 
 // SplashScreen props
 export interface SplashScreenProps {
+    folderUrl?: string;
     onDismiss?: () => void;
     showIntro: boolean;
     filtersLoaded: boolean;

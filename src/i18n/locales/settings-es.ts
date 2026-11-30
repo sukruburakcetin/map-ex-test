@@ -106,7 +106,7 @@ const es: SettingsMessages = {
   "y": "Y:",
   "verticalAxisMeaning": "0 = Cielo, 1 = Suelo. Prueba 0,55 en widgets anchos.",
   "loadImageryInTiles": "Cargar Imágenes en Teselas",
-  "compareLoadingOnYourImagesAndConnectionReopenThe": "Compara la carga con tus imágenes y conexión. Vuelve a abrir el visor para aplicar.",
+  "compareLoadingOnYourImagesAndConnectionReopenThe": "Carga detalles de mayor resolución en pequeñas secciones al acercar la imagen. Puede mejorar la nitidez al ampliar, aunque puede generar más solicitudes. Activado de forma predeterminada. Vuelve a abrir el visor para aplicar los cambios.",
   "debugMode": "Modo de Depuración",
   "enablesDeveloperLoggingInTheBrowserConsoleF12": "Activa los registros de desarrollo en la consola del navegador (F12).",
   "fieldNotesSettings": "Configuración de Notas de Campo",

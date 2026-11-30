@@ -106,7 +106,7 @@ const ptBR: SettingsMessages = {
   "y": "Y:",
   "verticalAxisMeaning": "0 = Céu, 1 = Chão. Tente 0,55 em widgets largos.",
   "loadImageryInTiles": "Carregar Imagens em Blocos",
-  "compareLoadingOnYourImagesAndConnectionReopenThe": "Compare o carregamento com suas imagens e conexão. Reabra o visualizador para aplicar.",
+  "compareLoadingOnYourImagesAndConnectionReopenThe": "Carrega detalhes de maior resolução em pequenas seções ao ampliar a imagem. Isso pode melhorar a nitidez, mas pode gerar mais solicitações. Ativado por padrão. Reabra o visualizador para aplicar as alterações.",
   "debugMode": "Modo de Depuração",
   "enablesDeveloperLoggingInTheBrowserConsoleF12": "Ativa registros de desenvolvimento no console do navegador (F12).",
   "fieldNotesSettings": "Configurações de Notas de Campo",

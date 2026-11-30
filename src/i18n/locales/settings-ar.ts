@@ -106,7 +106,7 @@ const ar: SettingsMessages = {
   "y": "Y:",
   "verticalAxisMeaning": "0 = السماء، 1 = الأرض. (جرب 0.55 للأدوات العريضة)",
   "loadImageryInTiles": "تحميل الصور على هيئة بلاطات",
-  "compareLoadingOnYourImagesAndConnectionReopenThe": "قارن أداء التحميل باستخدام صورك واتصالك. أعد فتح عارض الصور لتطبيق الإعداد.",
+  "compareLoadingOnYourImagesAndConnectionReopenThe": "يحمّل تفاصيل أعلى دقة على شكل أجزاء صغيرة عند التكبير. يمكن أن يجعل ذلك الصور أوضح عند التكبير، لكنه قد يرسل طلبات إضافية. مفعّل افتراضيًا. أعد فتح العارض لتطبيق التغييرات.",
   "debugMode": "وضع تصحيح الأخطاء",
   "enablesDeveloperLoggingInTheBrowserConsoleF12": "تفعيل سجل المطوّر في وحدة تحكم المتصفح (F12).",
   "fieldNotesSettings": "إعدادات الملاحظات الميدانية",

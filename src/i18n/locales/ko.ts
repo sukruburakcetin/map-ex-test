@@ -1026,6 +1026,7 @@ const ko: Messages = {
   "appBlueCirclesBelongToTheActiveSequenceItsFaint": "파란색 원은 활성 시퀀스에 속합니다. 연한 파란색 개요는 계속 표시되며 다른 커버리지는 원래 색상을 유지합니다.",
   "appMoreImageryMayContinueBeyondTheDotsSelectCoverage": "점 너머에도 이미지가 이어질 수 있습니다. 다른 곳의 커버리지를 선택하여 탐색하세요. 경로 미리보기는 사용 가능한 커버리지 타일을 따릅니다.",
   "appActiveSettings": "활성 설정",
+  "appLicensesAndAttribution": "라이선스 및 출처 표시",
   "appHideTheGuideBarUntilThePageIsRefreshed": "페이지를 새로 고칠 때까지 가이드 바 숨기기",
   "appCopyLatitudeAndLongitude": "위도 및 경도 복사",
   "appCopyCurrentImageCoordinates": "현재 이미지 좌표 복사",

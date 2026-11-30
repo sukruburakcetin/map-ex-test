@@ -1026,6 +1026,7 @@ const ja: Messages = {
   "appBlueCirclesBelongToTheActiveSequenceItsFaint": "青い円はアクティブなシーケンスに属します。薄い青の概要表示は残り、ほかのカバレッジは通常の色を維持します。",
   "appMoreImageryMayContinueBeyondTheDotsSelectCoverage": "点の先にも画像が続いている場合があります。別の場所のカバレッジを選択して探索できます。ルートのプレビューは利用可能なカバレッジタイルに従います。",
   "appActiveSettings": "現在の設定",
+  "appLicensesAndAttribution": "ライセンスと帰属表示",
   "appHideTheGuideBarUntilThePageIsRefreshed": "ページを再読み込みするまでガイドバーを非表示",
   "appCopyLatitudeAndLongitude": "緯度と経度をコピー",
   "appCopyCurrentImageCoordinates": "現在の画像の座標をコピー",

@@ -1026,6 +1026,7 @@ const zhCN: Messages = {
   "appBlueCirclesBelongToTheActiveSequenceItsFaint": "蓝色圆圈属于活动序列。其浅蓝色概览会保持可见；其他覆盖仍使用正常颜色。",
   "appMoreImageryMayContinueBeyondTheDotsSelectCoverage": "这些点以外可能还有更多图像。请选择其他位置的覆盖继续探索。路线预览依据可用的覆盖瓦片。",
   "appActiveSettings": "当前设置",
+  "appLicensesAndAttribution": "许可与署名",
   "appHideTheGuideBarUntilThePageIsRefreshed": "隐藏指南栏，直至刷新页面",
   "appCopyLatitudeAndLongitude": "复制纬度和经度",
   "appCopyCurrentImageCoordinates": "复制当前图像坐标",

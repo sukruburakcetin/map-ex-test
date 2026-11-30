@@ -106,7 +106,7 @@ const ja: SettingsMessages = {
   "y": "Y:",
   "verticalAxisMeaning": "0 = 空、1 = 地面。幅の広いウィジェットでは0.55をお試しください。",
   "loadImageryInTiles": "画像をタイル単位で読み込む",
-  "compareLoadingOnYourImagesAndConnectionReopenThe": "お使いの画像と接続環境で読み込みを比較してください。適用するにはビューアーを開き直してください。",
+  "compareLoadingOnYourImagesAndConnectionReopenThe": "ズームインすると、高解像度の細部を小さな区画に分けて読み込みます。拡大時の画像が鮮明になる一方、リクエストが増えることがあります。既定ではオンです。変更を適用するにはビューアーを開き直してください。",
   "debugMode": "デバッグモード",
   "enablesDeveloperLoggingInTheBrowserConsoleF12": "ブラウザーのコンソール（F12）に開発者向けログを出力します。",
   "fieldNotesSettings": "フィールドノートの設定",

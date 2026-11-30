@@ -1026,6 +1026,7 @@ const fr: Messages = {
   "appBlueCirclesBelongToTheActiveSequenceItsFaint": "Les cercles bleus appartiennent à la séquence active. Sa vue d’ensemble bleu pâle reste visible ; les autres couvertures gardent leurs couleurs habituelles.",
   "appMoreImageryMayContinueBeyondTheDotsSelectCoverage": "D’autres images peuvent se trouver au-delà des points. Sélectionnez une couverture ailleurs pour explorer. Les aperçus d’itinéraire suivent les tuiles de couverture disponibles.",
   "appActiveSettings": "Paramètres actifs",
+  "appLicensesAndAttribution": "Licences et attribution",
   "appHideTheGuideBarUntilThePageIsRefreshed": "Masquer la barre de guide jusqu’à l’actualisation de la page",
   "appCopyLatitudeAndLongitude": "Copier la latitude et la longitude",
   "appCopyCurrentImageCoordinates": "Copier les coordonnées de l’image actuelle",

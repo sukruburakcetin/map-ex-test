@@ -106,7 +106,7 @@ const it: SettingsMessages = {
   "y": "Y:",
   "verticalAxisMeaning": "0 = Cielo, 1 = Terreno. Prova 0,55 per widget larghi.",
   "loadImageryInTiles": "Carica Immagini in Riquadri",
-  "compareLoadingOnYourImagesAndConnectionReopenThe": "Confronta il caricamento con le tue immagini e connessione. Riapri il visualizzatore per applicare.",
+  "compareLoadingOnYourImagesAndConnectionReopenThe": "Carica dettagli a risoluzione più alta in piccole sezioni quando ingrandisci l’immagine. Questo può migliorare la nitidezza, ma può generare più richieste. Attivato per impostazione predefinita. Riapri il visualizzatore per applicare le modifiche.",
   "debugMode": "Modalità Debug",
   "enablesDeveloperLoggingInTheBrowserConsoleF12": "Attiva i log di sviluppo nella console del browser (F12).",
   "fieldNotesSettings": "Impostazioni delle Note sul Campo",

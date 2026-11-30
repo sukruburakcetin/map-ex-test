@@ -463,6 +463,7 @@ export const runtimeEn = {
  "appBlueCirclesBelongToTheActiveSequenceItsFaint": "Blue circles belong to the active sequence. Its faint blue overview remains visible; other coverage keeps its normal colors.",
  "appMoreImageryMayContinueBeyondTheDotsSelectCoverage": "More imagery may continue beyond the dots. Select coverage elsewhere to explore. Route previews follow available coverage tiles.",
  "appActiveSettings": "Active settings",
+ "appLicensesAndAttribution": "Licenses & attribution",
  "appHideTheGuideBarUntilThePageIsRefreshed": "Hide the guide bar until the page is refreshed",
  "appCopyLatitudeAndLongitude": "Copy latitude and longitude",
  "appCopyCurrentImageCoordinates": "Copy current image coordinates",

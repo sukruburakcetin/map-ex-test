@@ -1026,6 +1026,7 @@ const de: Messages = {
   "appBlueCirclesBelongToTheActiveSequenceItsFaint": "Blaue Kreise gehören zur aktiven Sequenz. Ihre blassblaue Übersicht bleibt sichtbar; andere Abdeckungen behalten die normalen Farben.",
   "appMoreImageryMayContinueBeyondTheDotsSelectCoverage": "Jenseits der Punkte können weitere Bilder vorhanden sein. Zum Erkunden an anderer Stelle Abdeckung auswählen. Routenvorschauen folgen verfügbaren Abdeckungskacheln.",
   "appActiveSettings": "Aktive Einstellungen",
+  "appLicensesAndAttribution": "Lizenzen und Quellenangaben",
   "appHideTheGuideBarUntilThePageIsRefreshed": "Anleitungsleiste bis zum Neuladen der Seite ausblenden",
   "appCopyLatitudeAndLongitude": "Breiten- und Längengrad kopieren",
   "appCopyCurrentImageCoordinates": "Koordinaten des aktuellen Bildes kopieren",

@@ -2317,11 +2317,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     // Create new Mapillary viewer
     if (!this.mapillaryViewer && this.viewerContainer.current) {
       this._isInitialImageLoad = true;
-      this._viewerImageTiling = this.props.config.imageTiling === true;
+      this._viewerImageTiling = this.props.config.imageTiling !== false;
       this.mapillaryViewer = new Viewer({
         container: this.viewerContainer.current,
         accessToken: this.accessToken,
-        imageTiling: this.props.config.imageTiling === true,
+        imageTiling: this._viewerImageTiling,
         renderMode: this.props.config.renderMode ?? 1, // Default to Fill
         transitionMode: this.props.config.transitionMode ?? 0, // Default to Smooth
         component: {
@@ -3558,7 +3558,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       commitLayout: (isFullscreen, restore) => this.setState({ isFullscreen }, restore),
       createViewer: (container, imageId) => {
         this._isInitialImageLoad = true;
-        this._viewerImageTiling = this.props.config.imageTiling === true;
+        this._viewerImageTiling = this.props.config.imageTiling !== false;
         this.mapillaryViewer = new Viewer({
           imageTiling: this._viewerImageTiling,
           container,
@@ -9463,7 +9463,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           />}
 
           {/* Splash Screen */}
-          <SplashScreen showIntro={this.state.showIntro} filtersLoaded={this.state.filtersLoaded} onDismiss={this.dismissIntro} />
+          <SplashScreen folderUrl={this.props.context?.folderUrl} showIntro={this.state.showIntro} filtersLoaded={this.state.filtersLoaded} onDismiss={this.dismissIntro} />
 
           {/* Control Bar */}
           <ControlBar
@@ -9502,7 +9502,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           />
         </div>
         <CoverageGuide
-          t={this._t} visible={coverageBarVisible} status={coveragePresentation}
+          t={this._t} visible={coverageBarVisible} version={this.props.manifest?.version} status={coveragePresentation}
+          usesOverture={this.props.config.enablePlaces === true || this.state.coverageResult?.roadSource === 'overture'}
+          usesOpenStreetMap={!!this.state.coverageResult && !this.state.coverageResult.roadSource && !this.props.config.coverageRoadEndpoint?.trim()}
           settings={guideContext} mouseHint={coverageBarHint}
           touchHint={coverageBarVisible ? this.getCoverageBarHint(true) : ""}
           helpOpen={!!this.state.coverageHelpOpen} helpId={coverageHelpId}

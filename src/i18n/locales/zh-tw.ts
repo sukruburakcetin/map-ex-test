@@ -1026,6 +1026,7 @@ const zhTW: Messages = {
   "appBlueCirclesBelongToTheActiveSequenceItsFaint": "藍色圓圈屬於活動序列。其淺藍色概覽會保持可見；其他涵蓋範圍仍使用正常顏色。",
   "appMoreImageryMayContinueBeyondTheDotsSelectCoverage": "這些點以外可能還有更多影像。請選取其他位置的涵蓋範圍繼續探索。路線預覽依據可用的涵蓋範圍圖磚。",
   "appActiveSettings": "目前設定",
+  "appLicensesAndAttribution": "授權與出處標示",
   "appHideTheGuideBarUntilThePageIsRefreshed": "隱藏指南欄，直至重新整理頁面",
   "appCopyLatitudeAndLongitude": "複製緯度和經度",
   "appCopyCurrentImageCoordinates": "複製目前影像座標",

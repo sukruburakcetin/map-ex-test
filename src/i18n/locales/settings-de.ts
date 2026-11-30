@@ -106,7 +106,7 @@ const de: SettingsMessages = {
   "y": "Y:",
   "verticalAxisMeaning": "0 = Himmel, 1 = Boden. Für breite Widgets 0,55 versuchen.",
   "loadImageryInTiles": "Bilder in Kacheln laden",
-  "compareLoadingOnYourImagesAndConnectionReopenThe": "Ladeverhalten mit den eigenen Bildern und der Verbindung vergleichen. Zum Anwenden den Bildbetrachter erneut öffnen.",
+  "compareLoadingOnYourImagesAndConnectionReopenThe": "Lädt beim Hineinzoomen höher aufgelöste Details in kleinen Abschnitten. Das Bild kann dadurch schärfer werden, es können aber mehr Anfragen nötig sein. Standardmäßig an. Öffnen Sie den Bildbetrachter erneut, um Änderungen anzuwenden.",
   "debugMode": "Debugmodus",
   "enablesDeveloperLoggingInTheBrowserConsoleF12": "Aktiviert Entwicklerprotokolle in der Browserkonsole (F12).",
   "fieldNotesSettings": "Feldnotiz-Einstellungen",

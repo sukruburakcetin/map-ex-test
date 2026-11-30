@@ -90,7 +90,11 @@ nav:
           - Area maintenance: docs/places/area-maintenance.md
           - Troubleshoot Places: docs/places/troubleshooting.md
       - Publisher guide: docs/publishing.md
-      - Upgrade from 4.6: docs/releases/5.0-migration.md
+      - Releases:
+          - Upgrade from 4.6: docs/releases/5.0-migration.md
+          - 5.0 release notes draft: docs/releases/5.0-draft.md
+          - 5.0 change inventory: docs/releases/5.0-change-inventory.md
+          - 5.0 source comparison: docs/releases/5.0-source-comparison.md
   - Develop and contribute:
       - Customize the widget: docs/widget-development.md
       - Architecture: docs/development/runtime-architecture.md

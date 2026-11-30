@@ -8,7 +8,7 @@ export const coverageNoticeStyles = {
     title: { minWidth: 0, fontSize: 11, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as CSSProperties,
     helpButton: { display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, width: 26, height: 24, minWidth: 24, padding: 0, border: 0, borderRadius: 6, background: "transparent", color: "var(--mly-theme-muted, #b0c3cb)", fontSize: 11, whiteSpace: "nowrap", cursor: "pointer", touchAction: "manipulation" } as CSSProperties,
     helpPanel: { position: "absolute", top: 8, left: "50%", transform: "translateX(-50%)", width: "min(420px, calc(100% - 16px))", maxHeight: "calc(100% - 52px)", overflowY: "auto", overflowWrap: "anywhere", overscrollBehavior: "contain", padding: "6px 12px 10px", boxSizing: "border-box", border: "1px solid var(--mly-theme-border, rgba(145,217,181,0.3))", borderRadius: 8, background: "var(--mly-theme-panel, #142126)", color: "var(--mly-theme-text, #fff)", boxShadow: "0 6px 24px rgba(0,0,0,0.4)", zIndex: 1000 } as CSSProperties,
-    brand: { fontSize: 9, fontWeight: 600, letterSpacing: "0.25px", color: "var(--mly-theme-accent, #91d9b5)", marginBottom: 6 } as CSSProperties,
+    brand: { fontSize: 9, fontWeight: 600, letterSpacing: "0.25px", color: "var(--mly-theme-accent, #91d9b5)" } as CSSProperties,
     message: { fontSize: 11, lineHeight: 1.45, color: "var(--mly-theme-muted, rgba(255,255,255,0.85))" } as CSSProperties,
     close: { flexShrink: 0, width: 36, height: 36, padding: 0, border: 0, borderRadius: 6, background: "transparent", color: "var(--mly-theme-muted, #c6d5dc)", fontSize: 20, cursor: "pointer", touchAction: "manipulation" } as CSSProperties,
     optOut: { display: "flex", alignItems: "center", gap: 8, minHeight: 36, fontSize: 11, color: "var(--mly-theme-muted, #bdcdd3)", cursor: "pointer", touchAction: "manipulation", marginTop: 6 } as CSSProperties,
@@ -29,6 +29,7 @@ export const selectionAlert: CSSProperties = { ...coverageNoticeStyles.helpPanel
 export const selectionActions: CSSProperties = { display: 'flex', gap: 8, marginTop: 6 };
 export const helpHeader: CSSProperties = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 };
 export const helpBrand: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6 };
+export const helpVersion: CSSProperties = { color: "var(--mly-theme-muted, #9cb6ad)", fontSize: 10, lineHeight: 1.3 };
 export const helpStatus: CSSProperties = { ...coverageNoticeStyles.message, marginBottom: 6 };
 export const helpSection: CSSProperties = { ...coverageNoticeStyles.message, marginTop: 8 };
 export const lineLegendRow: CSSProperties = { display: 'flex', alignItems: 'center', gap: 7 };
@@ -50,6 +51,8 @@ export const optOutCheckbox: CSSProperties = { margin: 0, width: 16, height: 16,
 
 /** Render with the guide so the status bar is compact while map modules load. */
 export const coverageBarCss = `
+.mly-guide-licenses > summary { cursor: pointer; }
+.mly-guide-licenses a { color: inherit; text-decoration: underline; }
     .mly-coverage-touch-hint { display:none; }
     @media (pointer:coarse) { .mly-coverage-mouse-hint { display:none; } .mly-coverage-touch-hint { display:inline; } }
     @container (max-width:900px) { .mly-coverage-context-hint { display:none; } }

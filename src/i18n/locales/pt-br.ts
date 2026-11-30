@@ -1026,6 +1026,7 @@ const ptBR: Messages = {
   "appBlueCirclesBelongToTheActiveSequenceItsFaint": "Os círculos azuis pertencem à sequência ativa. Sua visão geral azul clara permanece visível; as outras coberturas mantêm as cores normais.",
   "appMoreImageryMayContinueBeyondTheDotsSelectCoverage": "Pode haver mais imagens além dos pontos. Selecione cobertura em outro lugar para explorar. As prévias de rota seguem os blocos de cobertura disponíveis.",
   "appActiveSettings": "Configurações ativas",
+  "appLicensesAndAttribution": "Licenças e atribuição",
   "appHideTheGuideBarUntilThePageIsRefreshed": "Ocultar a barra do guia até a página ser recarregada",
   "appCopyLatitudeAndLongitude": "Copiar latitude e longitude",
   "appCopyCurrentImageCoordinates": "Copiar coordenadas da imagem atual",

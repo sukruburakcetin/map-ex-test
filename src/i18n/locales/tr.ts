@@ -1026,6 +1026,7 @@ const tr: Messages = {
   "appBlueCirclesBelongToTheActiveSequenceItsFaint": "Mavi daireler etkin görüntü dizisine aittir. Soluk mavi genel görünümü görünür kalır; diğer kapsama normal renklerini korur.",
   "appMoreImageryMayContinueBeyondTheDotsSelectCoverage": "Görüntüler noktaların ötesinde devam edebilir. Keşfetmek için başka bir kapsama seçin. Rota önizlemeleri mevcut kapsama karolarını izler.",
   "appActiveSettings": "Etkin ayarlar",
+  "appLicensesAndAttribution": "Lisanslar ve atıf",
   "appHideTheGuideBarUntilThePageIsRefreshed": "Kılavuz çubuğunu sayfa yenilenene kadar gizle",
   "appCopyLatitudeAndLongitude": "Enlem ve boylamı kopyala",
   "appCopyCurrentImageCoordinates": "Geçerli görüntünün koordinatlarını kopyala",

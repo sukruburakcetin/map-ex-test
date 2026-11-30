@@ -105,7 +105,7 @@ const tr: SettingsMessages = {
  "y": "Y:",
  "verticalAxisMeaning": "0 = Gökyüzü, 1 = Zemin. Geniş bileşenlerde 0,55’i deneyin.",
  "loadImageryInTiles": "Görüntüleri Karolar Halinde Yükle",
- "compareLoadingOnYourImagesAndConnectionReopenThe": "Kendi görüntüleriniz ve bağlantınızla yüklemeyi karşılaştırın. Uygulamak için görüntüleyiciyi yeniden açın.",
+ "compareLoadingOnYourImagesAndConnectionReopenThe": "Yakınlaştırdığınızda daha yüksek çözünürlüklü ayrıntıları küçük parçalar halinde yükler. Bu, görüntüyü daha net gösterebilir ancak daha fazla istek gönderebilir. Varsayılan olarak açıktır. Değişiklikleri uygulamak için görüntüleyiciyi yeniden açın.",
  "debugMode": "Hata Ayıklama Modu",
  "enablesDeveloperLoggingInTheBrowserConsoleF12": "Tarayıcı konsolunda (F12) geliştirici günlüklerini etkinleştirir.",
  "fieldNotesSettings": "Saha Notları Ayarları",

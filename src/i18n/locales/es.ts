@@ -1026,6 +1026,7 @@ const es: Messages = {
   "appBlueCirclesBelongToTheActiveSequenceItsFaint": "Los círculos azules pertenecen a la secuencia activa. Su vista general azul tenue sigue visible; el resto de la cobertura conserva sus colores normales.",
   "appMoreImageryMayContinueBeyondTheDotsSelectCoverage": "Puede haber más imágenes más allá de los puntos. Selecciona cobertura en otro lugar para explorar. Las vistas previas de ruta siguen las teselas de cobertura disponibles.",
   "appActiveSettings": "Configuración activa",
+  "appLicensesAndAttribution": "Licencias y atribución",
   "appHideTheGuideBarUntilThePageIsRefreshed": "Ocultar la barra de guía hasta que se actualice la página",
   "appCopyLatitudeAndLongitude": "Copiar latitud y longitud",
   "appCopyCurrentImageCoordinates": "Copiar coordenadas de la imagen actual",

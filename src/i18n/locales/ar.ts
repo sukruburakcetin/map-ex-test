@@ -1026,6 +1026,7 @@ const ar: Messages = {
   "appBlueCirclesBelongToTheActiveSequenceItsFaint": "الدوائر الزرقاء تنتمي إلى التسلسل النشط. تظل نظرته العامة باللون الأزرق الباهت مرئية؛ التغطية الأخرى تحافظ على ألوانها الطبيعية.",
   "appMoreImageryMayContinueBeyondTheDotsSelectCoverage": "قد تستمر المزيد من الصور خارج النقاط. حدد التغطية في مكان آخر للاستكشاف. تتبع معاينات المسار مربعات التغطية المتاحة.",
   "appActiveSettings": "الإعدادات النشطة",
+  "appLicensesAndAttribution": "التراخيص ونسب المحتوى",
   "appHideTheGuideBarUntilThePageIsRefreshed": "إخفاء شريط الدليل حتى يتم تحديث الصفحة",
   "appCopyLatitudeAndLongitude": "نسخ خطوط الطول والعرض",
   "appCopyCurrentImageCoordinates": "نسخ إحداثيات الصورة الحالية",

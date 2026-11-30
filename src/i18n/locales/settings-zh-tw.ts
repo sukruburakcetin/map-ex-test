@@ -106,7 +106,7 @@ const zhTW: SettingsMessages = {
   "y": "Y：",
   "verticalAxisMeaning": "0 = 天空，1 = 地面。較寬的小工具可嘗試 0.55。",
   "loadImageryInTiles": "按圖磚載入影像",
-  "compareLoadingOnYourImagesAndConnectionReopenThe": "請使用自己的影像及連線比較載入效果。重新開啟檢視器以套用設定。",
+  "compareLoadingOnYourImagesAndConnectionReopenThe": "放大時分塊載入解析度更高的細節。這可讓放大的影像更清晰，但可能增加請求次數。預設開啟。重新開啟檢視器以套用變更。",
   "debugMode": "除錯模式",
   "enablesDeveloperLoggingInTheBrowserConsoleF12": "在瀏覽器主控台（F12）中啟用開發人員記錄。",
   "fieldNotesSettings": "現場筆記設定",

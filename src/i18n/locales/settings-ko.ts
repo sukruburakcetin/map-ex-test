@@ -106,7 +106,7 @@ const ko: SettingsMessages = {
   "y": "Y:",
   "verticalAxisMeaning": "0 = 하늘, 1 = 지면. 넓은 위젯에서는 0.55를 사용해 보세요.",
   "loadImageryInTiles": "이미지를 타일로 불러오기",
-  "compareLoadingOnYourImagesAndConnectionReopenThe": "사용 중인 이미지와 연결에서 불러오기 방식을 비교하세요. 적용하려면 뷰어를 다시 여세요.",
+  "compareLoadingOnYourImagesAndConnectionReopenThe": "확대할 때 더 높은 해상도의 세부 정보를 작은 영역으로 나누어 불러옵니다. 확대된 이미지가 더 선명해질 수 있지만 요청 수가 늘어날 수 있습니다. 기본값은 켜짐입니다. 변경 사항을 적용하려면 뷰어를 다시 여세요.",
   "debugMode": "디버그 모드",
   "enablesDeveloperLoggingInTheBrowserConsoleF12": "브라우저 콘솔(F12)에 개발자 로그를 표시합니다.",
   "fieldNotesSettings": "현장 메모 설정",

@@ -1256,7 +1256,7 @@ class Setting extends React.PureComponent<AllWidgetSettingProps<IMConfig>, any> 
             </div>
           </SettingRow>
           <SettingRow label={t('loadImageryInTiles')}>
-            <Switch checked={config.imageTiling === true} onChange={this.onToggleImageTiling} />
+            <Switch checked={config.imageTiling !== false} onChange={this.onToggleImageTiling} />
           </SettingRow>
           <SettingRow>
             <span className="text" style={{ fontSize: "12px" }}>
