@@ -64,6 +64,7 @@ nav:
       - docs/user-guide/README.md
       - Image information: docs/user-guide/image-information.md
       - Time Travel: docs/user-guide/time-travel.md
+      - Street coverage and capture routes: docs/user-guide/street-coverage.md
       - Coverage and analysis: docs/user-guide/analysis-tools.md
       - Traffic signs and objects: docs/user-guide/detection-filters.md
       - Notes:
@@ -73,6 +74,8 @@ nav:
       - Places: docs/places/README.md
   - Configure and publish:
       - Appearance and controls: docs/administration/builder-appearance.md
+      - Road sources and routing: docs/administration/coverage-routing.md
+      - Host the Overture road service: tools/overture_roads/README.md
       - Enterprise notes: docs/administration/enterprise-notes.md
       - Workspace operations:
           - Operate a workspace: tools/community-notes/README.md

@@ -9,6 +9,8 @@ Open the Experience Builder app and look for Mapillary Explorer. Your app builde
 
 ## Find a specific task
 
+- [Analyze street coverage and plan a capture route](street-coverage.md)
+
 - [Read image information](image-information.md)
 - [Compare image dates](time-travel.md)
 - [Filter traffic signs and objects](detection-filters.md)

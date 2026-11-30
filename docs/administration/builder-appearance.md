@@ -26,8 +26,4 @@ Field Notes has an **Enterprise notes layer** switch in its header. It controls 
 
 After configuring, preview both 2D and 3D, compact/mobile and fullscreen. Try Show all and Hide all, then individual switches. Verify existing image selection, playback and map-follow modes still work; visibility switches should not change those modes.
 
-## Road source for Analyze Coverage
-
-Under **Coverage defaults → Road data source → Coverage road service URL**, enter an HTTPS ArcGIS polyline layer URL ending in `/FeatureServer/0` (use the actual layer number), or an Overpass interpreter URL. A blank value uses public Overpass.
-
-The ArcGIS layer must allow anonymous queries from the published experience and contain the streets you want to classify. The widget queries features intersecting the analysis extent. It reads OSM-style `highway` and `oneway` fields when available. When `highway` is absent, the classifier uses its residential threshold. Test the layer with a known covered street and an uncaptured street before publishing.
+See [Configure road sources and routing](coverage-routing.md) for Analyze Coverage and capture route options.
