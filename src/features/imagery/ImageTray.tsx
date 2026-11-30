@@ -93,16 +93,14 @@ export function ImageTray({
             className="mly-text-action"
             type="button"
             disabled={!!state.nearbyLoading}
-            title={owned(
-              "Search a larger sample and show the nearest 20 captures",
-            )}
+            title={t("appNearbySearchMoreHint")}
             onClick={onSearchMore}
             style={styles.searchMore}
           >
-            {owned("Search more")}
+            {t("appNearbySearchMore")}
           </button>
         )}
-        <button onClick={onClose} style={styles.close}>
+        <button type="button" onClick={onClose} style={styles.close} aria-label={t("uiClose")} title={t("uiClose")}>
           ✕
         </button>
       </div>
@@ -118,7 +116,7 @@ export function ImageTray({
       >
         {state.nearbyLoading && !state.nearbyImages?.length && (
           <span role="status" style={styles.nearbyLoading}>
-            {owned("Loading nearby captures…")}
+            {t("appNearbyLoadingCaptures")}
           </span>
         )}
         {(state.nearbyImages ?? []).map((img) => {
@@ -144,12 +142,14 @@ export function ImageTray({
               onMouseLeave={() => onHighlightNearby(null)}
               style={styles.nearbyCard(isCurrent)}
             >
-              <img
-                src={img.thumb_512_url ?? img.thumb_256_url}
-                alt=""
-                loading="lazy"
-                style={styles.nearbyThumbnail}
-              />
+              <div style={styles.nearbyPhoto}>
+                <img
+                  src={img.thumb_512_url ?? img.thumb_256_url}
+                  alt=""
+                  loading="lazy"
+                  style={styles.nearbyThumbnail}
+                />
+              </div>
               <div style={styles.caption}>
                 <div style={styles.creator}>{img.creator?.username ?? ""}</div>
                 <div style={styles.captureDate}>{date}</div>

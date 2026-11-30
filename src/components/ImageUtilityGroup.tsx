@@ -126,7 +126,7 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
             onClick={() => { if (currentImage && props.imageId) { if (props.loadTimeTravelPreview) { setOpen(null); setComparison(undefined); setTravelOpen(true); } else props.onTimeTravel(currentImage.lat, currentImage.lon, props.imageId); } }}><Icons.TimeTravel size={16}/></button>}
         {hasNavigation && hasSceneTools && <span className="mly-dock-divider" aria-hidden="true"/>}
         {props.is3D && !props.hideSyncHeadingButton && <button type="button" className="utility-button" aria-label={t('followHeading')} aria-pressed={props.syncHeading}
-            title={props.syncHeading ? t('keepNorth') : t('followHeading')} onClick={props.onToggleSyncHeading}>{props.syncHeading ? <Icons.CompassLocked/> : <Icons.CompassUnlocked/>}</button>}
+            title={props.syncHeading ? t('keepNorth') : t('followHeading')} onClick={props.onToggleSyncHeading}>{props.syncHeading ? <Icons.CompassLocked color="currentColor" style={{ filter: "none" }} /> : <Icons.CompassUnlocked color="currentColor" />}</button>}
         {props.is3D && !props.hidePointCloud && <div className="mly-dock-cloud-group" role="group" aria-label={t('cloudControls')}><button type="button" className={`utility-button mly-dock-cloud${props.pointCloudLoading ? ' is-loading mly-text-action' : ''}`}
             aria-label={cloudLabel} title={props.pointCloudLoading ? cloudLabel : cloudOn ? t('cloudTitle',{mode:props.pointCloudAutoPaused ? t('paused') : props.pointCloudFollowImages ? t('followImages') : t('currentImage')}) : cloudLabel}
             aria-pressed={cloudOn || !!props.pointCloudLoading} disabled={cloudBlocked} onClick={props.onTogglePointCloud}>

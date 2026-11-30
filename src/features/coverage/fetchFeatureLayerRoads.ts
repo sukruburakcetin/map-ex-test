@@ -1,3 +1,4 @@
+import { readBoundedResponse } from '../../utils/readBoundedResponse';
 import { distanceMeters, type RoadSegment } from '../../utils/geoUtils';
 import type { TurboBbox } from '../../utils/turboCoverageUtils';
 
@@ -19,13 +20,16 @@ export async function fetchFeatureLayerRoads(
   if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
   signal.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(abort, 35_000);
+  let remainingBytes = 64 * 1024 * 1024;
   const read = async (query: URLSearchParams, layerQuery: boolean) => {
     const target = new URL(url);
     if (layerQuery) target.pathname += '/query';
     target.search = query.toString();
     const response = await request(target.toString(), { signal: controller.signal, credentials: 'omit' });
     if (!response.ok) throw new Error(`Road feature layer returned HTTP ${response.status}.`);
-    const result = await response.json();
+    const bytes = await readBoundedResponse(response, remainingBytes, 'Road response is too large. Zoom in and try again.');
+    remainingBytes -= bytes.byteLength;
+    const result = JSON.parse(new TextDecoder().decode(bytes));
     if (controller.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
     if (!result || result.error) throw new Error('The road feature layer could not be queried. Check its sharing and query settings.');
     return result;

@@ -87,9 +87,29 @@ function rangeFile({ url, size }, metrics, budget) {
         await response.body?.cancel();
         throw new Error('Expected a partial response from Overture (HTTP 206); received HTTP ' + response.status + '.');
       }
-      const bytes = await response.arrayBuffer();
-      metrics.parquetBytesReceived += bytes.byteLength;
-      if (bytes.byteLength !== length) throw new Error('Overture returned an incomplete byte range.');
+      if (!response.body) throw new Error('Overture returned an incomplete byte range.');
+      const reader = response.body.getReader();
+      const buffer = new Uint8Array(length);
+      let received = 0;
+      let complete = false;
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) {
+            complete = true;
+            break;
+          }
+          metrics.parquetBytesReceived += value.byteLength;
+          if (value.byteLength > length - received) throw new Error('Overture returned more bytes than requested.');
+          buffer.set(value, received);
+          received += value.byteLength;
+        }
+      } finally {
+        if (!complete) void reader.cancel().catch(() => {});
+        reader.releaseLock();
+      }
+      if (received !== length) throw new Error('Overture returned an incomplete byte range.');
+      const bytes = buffer.buffer;
       if (length <= 2 * 1024 * 1024) {
         recent.push({ start, end, bytes: bytes.slice(0) });
         if (recent.length > 4) recent.shift();

@@ -1,7 +1,15 @@
+import { readBoundedResponse } from '../../utils/readBoundedResponse';
+
 export type RoadCooldownReason = "rate-limit" | "capacity";
 const MAX_AUTOMATIC_COOLDOWN_MS = 15_000;
 const TOTAL_ROAD_BUDGET_MS = 100_000;
 const REPEAT_REQUEST_TIMEOUT_MS = 35_000;
+const MAX_ROAD_RESPONSE_BYTES = 64 * 1024 * 1024;
+const MAX_ROAD_ERROR_BYTES = 64 * 1024;
+
+async function roadResponseText(response: Response, maxBytes: number): Promise<string> {
+  return new TextDecoder().decode(await readBoundedResponse(response, maxBytes, 'Road response is too large. Zoom in and try again.'));
+}
 
 function retryAfterMs(response: Response, now: number): number | undefined {
   const header = response.headers?.get("Retry-After")?.trim();
@@ -42,16 +50,19 @@ export async function fetchCoverageRoads(query: string, signal: AbortSignal, opt
       let areaLimit: string | undefined;
       try {
         response = await options.fetch(endpoint, { method: 'POST', body: new URLSearchParams({ data: body }), signal: request.signal });
-        if (response.ok) data = await response.json();
+        if (response.ok) data = JSON.parse(await roadResponseText(response, MAX_ROAD_RESPONSE_BYTES));
         else if (response.status === 422) {
-          const refusal = await response.json().catch(() => null);
+          const refusal = await roadResponseText(response, MAX_ROAD_ERROR_BYTES).then(text => JSON.parse(text)).catch(() => null);
           if (typeof refusal?.error === "string" &&
               /^Road area (too large|contains too many (segments|vertices))\. Zoom in and try again\.$/.test(refusal.error)) {
             areaLimit = refusal.error;
           }
         }
         else if ([502, 503, 504].includes(response.status) && typeof response.text === "function") {
-          const message = await response.text();
+          const message = await roadResponseText(response, MAX_ROAD_ERROR_BYTES).catch(error => {
+            if (request.signal.aborted) throw error;
+            return "";
+          });
           capacityMessage = /queue is full|all query workers are busy|currently at capacity/i.test(message);
         }
         if (request.signal.aborted) throw new DOMException('Cancelled', 'AbortError');

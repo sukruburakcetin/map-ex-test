@@ -53,16 +53,16 @@ export const CoverageAnalysisTrigger: React.FC<CoverageAnalysisTriggerProps> = p
         <div className="mly-coverage-retry">
           <p role="status">
             {props.coverageAnalysisOfferRegion
-              ? <OwnedMessage source="Too much road data. Try tiles or center the map for a smaller area." />
-              : <OwnedMessage source="Center the map on the streets to analyze." />}
+              ? t('appCoverageTooMuchRoadData')
+              : t('appCenterMapForCoverage')}
           </p>
           {props.coverageAnalysisOfferRegion && props.onRunRegionalCoverageAnalysis && (
             <button className="mly-coverage-action" type="button" disabled={!canRun} onClick={props.onRunRegionalCoverageAnalysis}>
-              <span><OwnedMessage source="Analyze in Tiles" /></span>
+              <span>{t('appAnalyzeCoverageInTiles')}</span>
             </button>
           )}
           <button className="mly-coverage-action" type="button" disabled={!canRun} onClick={props.onRunSmallerCoverageAnalysis}>
-            <span><OwnedMessage source="Analyze Smaller Area" /></span>
+            <span>{t('appAnalyzeSmallerCoverageArea')}</span>
           </button>
         </div>
       )}

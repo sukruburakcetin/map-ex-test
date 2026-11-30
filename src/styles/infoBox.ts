@@ -186,13 +186,13 @@ export const infoDetailsCss = `
 .mly-info-panel .mly-coverage-tier-line { display: grid !important; grid-template-columns: minmax(0,1fr) auto; gap: 3px; }
 .mly-info-panel .mly-coverage-tier-label { flex-wrap: wrap; column-gap: 3px; row-gap: 0; }
 .mly-info-panel .mly-coverage-tier-percent { white-space: nowrap; }
+.mly-info-panel .mly-route-controls .mly-route-pick-buttons > button { overflow-wrap: normal; word-break: normal; }
 .mly-info-panel .mly-route-choice select { width: 100%; max-width: 100%; }
 .mly-info-panel .mly-route-metric-row { flex-wrap: wrap; gap: 2px 4px; }
 .mly-info-panel .mly-route-result-actions { display: grid !important; grid-template-columns: minmax(0,1fr) auto; }
 @container mly-info (max-width: 115px) {
  .mly-route-choice { display: grid !important; grid-template-columns: minmax(0,1fr); gap: 2px !important; }
  .mly-route-choice select { min-height: 24px; }
- .mly-route-pick-buttons { display: grid !important; grid-template-columns: repeat(2,minmax(0,1fr)); }
  .mly-route-pick-buttons button { min-height: 24px; }
  .mly-route-metric-row { align-items: flex-start !important; }
 }

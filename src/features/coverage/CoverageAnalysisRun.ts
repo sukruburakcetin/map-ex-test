@@ -9,7 +9,7 @@ import { fetchCoverageRoads, type RoadCooldownReason } from './fetchCoverageRoad
 import { classifyRegionalTile, regionalCoverageTiles, regionalTileFailure, canRetryRegionalTile, maxRegionalSegments, summarizeRegionalCoverage, type RegionalCoverageTile, type RegionalTileResult, type RegionalCoverageDetail } from './regionalCoverage';
 
 interface Extent { xmin: number; ymin: number; xmax: number; ymax: number }
-interface AnalysisView { extent?: Extent | null; destroyed?: boolean }
+interface AnalysisView { extent?: Extent | null; destroyed?: boolean; width?: number; height?: number; rotation?: number }
 interface AnalysisStatus { coverageAnalysisOfferRegion?: boolean; coverageAnalysisOfferSmallerArea?: boolean; coverageAnalysisLoading?: boolean; coverageAnalysisProgress?: string; coverageAnalysisMeter?: CoverageAnalysisMeter }
 type Coverage = Awaited<ReturnType<typeof classifyCoverageAsync>> & { roadSource?: 'overture'; regionalTiles?: RegionalCoverageTile[] };
 
@@ -88,7 +88,7 @@ export class CoverageAnalysisRun<View extends AnalysisView> {
       return;
     }
     const view = map.view;
-    const extentKey = () => view.extent ? [view.extent.xmin, view.extent.ymin, view.extent.xmax, view.extent.ymax].join('/') : '';
+    const extentKey = () => view.extent ? [view.extent.xmin, view.extent.ymin, view.extent.xmax, view.extent.ymax, view.width, view.height, view.rotation].join('/') : '';
     const area = extentKey();
     const roadEndpoint = host.roadEndpoint?.();
     const overture = roadEndpoint ? undefined : host.overtureRoads?.();
@@ -113,7 +113,7 @@ export class CoverageAnalysisRun<View extends AnalysisView> {
       const seconds = Math.ceil((this.retryAt - Date.now()) / 1000);
       host.update({ coverageAnalysisMeter: { kind: 'cooldown', at: this.retryAt } });
       if (this.cooldownReason === "capacity") {
-        host.showToast(host.owned(`Road service is at capacity. Try again in ${seconds} seconds.`), 5000);
+        host.showToast(host.translate('appRoadBusyRetry', { seconds: host.formatNumber(seconds) }), 5000);
       } else {
         host.showCooldown(seconds);
       }
@@ -133,7 +133,7 @@ export class CoverageAnalysisRun<View extends AnalysisView> {
     const saved = retryFailed ? this.retryRegion : undefined;
     if (retryFailed && (!saved || saved.view !== view || saved.scope !== key)) {
       this.cancel();
-      host.showToast(host.owned("The map or filters changed. Run a new analysis to retry."));
+      host.showToast(host.translate('appCoverageRetryContextChanged'));
       return;
     }
     const current = () => !signal.aborted && revision === this.revision && !view.destroyed &&
@@ -149,7 +149,7 @@ export class CoverageAnalysisRun<View extends AnalysisView> {
       if (current()) host.update({ coverageAnalysisProgress: message, coverageAnalysisMeter: meter });
     };
     const elapsed = (): CoverageAnalysisMeter => ({ kind: 'elapsed', at: Date.now() });
-    host.update({ coverageAnalysisLoading: true, coverageAnalysisProgress: host.owned("Fetching streets…"), coverageAnalysisMeter: elapsed() });
+    host.update({ coverageAnalysisLoading: true, coverageAnalysisProgress: host.translate('appFetchingStreets'), coverageAnalysisMeter: elapsed() });
     let cooldown: CoverageAnalysisMeter | undefined;
     let stage: "roads" | "imagery" | "classification" = "roads";
     let wantsRegion = false;
@@ -178,7 +178,7 @@ export class CoverageAnalysisRun<View extends AnalysisView> {
         points.push([point.lon, point.lat]);
         pointTimestamps.push(point.capturedAt);
         if (stage === 'imagery' && points.length % 25000 === 0) {
-          progress(`Loading imagery: ${host.formatNumber(points.length)} points…`);
+          progress(host.translate('appLoadingCoveragePointCount', { count: host.formatNumber(points.length) }));
         }
       });
       // Handle early rejection while roads are still loading.
@@ -253,7 +253,7 @@ export class CoverageAnalysisRun<View extends AnalysisView> {
       host.log(`Coverage analysis: ${segments.length} total segments → ${innerSegments.length} inner segments (${segments.length - innerSegments.length} edge segments excluded)`);
 
       stage = "imagery";
-      progress("Loading imagery coverage…");
+      progress(host.translate('appLoadingCoverageImagery'));
 
       if (imagery) {
         const outcome = await imagery;
@@ -269,7 +269,7 @@ export class CoverageAnalysisRun<View extends AnalysisView> {
 
       // 6. Snap Points to Road Segments & Classify Tiers
       stage = "classification";
-      progress("Classifying roads…");
+      progress(host.translate('appClassifyingRoads'));
       const coverage = await classifyCoverageAsync(
         points,
         innerSegments,
@@ -279,8 +279,8 @@ export class CoverageAnalysisRun<View extends AnalysisView> {
         pointTimestamps,
         {
           signal, onProgress: (completed, total) => {
-            if (completed === 0 || total <= 0) progress(host.owned("Indexing imagery…"));
-            else progress(host.owned(overture && !smallerArea ? "Classifying roads… Uncolored areas are still pending." : "Classifying roads…"), {
+            if (completed === 0 || total <= 0) progress(host.translate('appIndexingCoverageImagery'));
+            else progress(host.translate(overture && !smallerArea ? 'appClassifyingPendingRoads' : 'appClassifyingRoads'), {
               kind: 'classification', percent: Math.min(100, Math.floor(100 * completed / total)),
             });
           },
@@ -304,14 +304,20 @@ export class CoverageAnalysisRun<View extends AnalysisView> {
       }
       console.error("Coverage analysis failed:", err);
 
-      const isTimeout = err instanceof DOMException && err.name === "AbortError";
-
-      const message = isTimeout ? "Road network request timed out. Please try again later."
-        : err instanceof TypeError && /fetch|network/i.test(err.message)
-          ? stage === "roads" ? "Could not reach the road server. Check your connection or try again later."
-            : stage === "imagery" ? "Mapillary imagery coverage could not load. Check your connection or try again later."
-              : "Background analysis could not finish. Please retry."
-          : err instanceof Error ? err.message : "Coverage analysis failed. Please retry.";
+      const detail = err instanceof Error ? err.message : "";
+      let message: string;
+      if ((err instanceof DOMException && err.name === "AbortError") || /timed out/i.test(detail)) {
+        message = host.translate('appRoadTimedOut');
+      } else if (/^Road service is at capacity/.test(detail)) {
+        const seconds = Math.ceil((this.retryAt - Date.now()) / 1000);
+        message = seconds > 0 ? host.translate('appRoadBusyRetry', { seconds: host.formatNumber(seconds) }) : host.translate('appRoadBusy');
+      } else if (/too large|too many|exceeds the download budget/i.test(detail)) {
+        message = host.translate('appRoadResponseTooLarge');
+      } else if (/^Road (?:server is rate-limited|server is temporarily unavailable|request failed|server returned incomplete data)/.test(detail)) {
+        message = host.owned(detail);
+      } else {
+        message = host.translate('appCoverageAnalysisFailed');
+      }
       host.showToast(message, 5000);
     } finally {
       controller.abort();
@@ -357,7 +363,7 @@ export class CoverageAnalysisRun<View extends AnalysisView> {
       for (const [index, tile] of tiles.entries()) {
         if (!current()) return;
         if (tile.status === 'complete' || (saved && !canRetryRegionalTile(saved.tiles[index]))) continue;
-        progress(host.owned("Analyzing regional tiles…"), {
+        progress(host.translate('appAnalyzingRegionalTiles'), {
           kind: 'classification', percent: Math.floor(100 * completed / tiles.length),
         });
         const cacheKey = scope + '/' + tile.bbox.join('/');
@@ -379,7 +385,7 @@ export class CoverageAnalysisRun<View extends AnalysisView> {
                 if (!saved || depth >= 3 || !current() || !canSplit) throw error;
               }
             }
-            progress(host.owned("Analyzing smaller sections of this tile…"), { kind: 'elapsed', at: retryStarted });
+            progress(host.translate('appAnalyzingTileSections'), { kind: 'elapsed', at: retryStarted });
             const [w, s, e, n] = area;
             const x = (w + e) / 2;
             const y = (s + n) / 2;

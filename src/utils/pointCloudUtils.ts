@@ -2,6 +2,7 @@
  * not a claim that the Mapillary website uses the same reconstruction selection. */
 import { Presentation, englishPresentation } from '../i18n/PresentationText';
 import pako from 'pako';
+import { readBoundedResponse } from './readBoundedResponse';
 import { GRAPH_API, POINT_CLOUD_FETCH_LENGTH } from './constants';
 import { distanceMeters } from './geoUtils';
 
@@ -64,7 +65,7 @@ interface ParsedReconstruction {
     _rawRec:   any;   // kept for camera-pose extraction
 }
 
-export const POINT_CLOUD_LIMITS = { cacheBytes: 32 * 1024 * 1024, downloads: 2, maxClusters: 64, maxPagesPerBox: 8, maxRawPoints: 1000000, maxDecodedBytes: 64 * 1024 * 1024, requestTimeoutMs: 20000 } as const;
+export const POINT_CLOUD_LIMITS = { cacheBytes: 32 * 1024 * 1024, downloads: 2, maxClusters: 64, maxPagesPerBox: 8, maxRawPoints: 1000000, maxDownloadBytes: 64 * 1024 * 1024, maxDecodedBytes: 64 * 1024 * 1024, requestTimeoutMs: 20000 } as const;
 export interface PointCloudDiagnostics {
     requestedClusters: number; loadedClusters: number; failedClusters: number; cacheHits: number; uncachedClusters?: number;
     discoveryFailures: number; budgetLimited: boolean; rawPoints: number; retainedPoints: number;
@@ -117,7 +118,7 @@ async function cloudFetch(url: string, token?: string, signal?: AbortSignal): Pr
     try {
         const response = await fetch(url, { signal: controller.signal, ...(token ? { headers: { Authorization: `OAuth ${token}` } } : {}) });
         // Keep cancellation/timeout live until the response body has finished loading.
-        const bytes = await response.arrayBuffer();
+        const bytes = await readBoundedResponse(response, POINT_CLOUD_LIMITS.maxDownloadBytes, 'Point-cloud response exceeds the download budget.');
         checkAbort(signal);
         return { ok: response.ok, status: response.status, json: async () => JSON.parse(new TextDecoder().decode(bytes)), arrayBuffer: async () => bytes };
     } catch (error) {
@@ -340,10 +341,24 @@ export async function downloadAndDecompress(
     checkAbort(signal);
     let decompressed: string;
     try {
-        const bytes = pako.inflate(new Uint8Array(compressed));
+        const inflater = new pako.Inflate();
+        const decoder = new TextDecoder('utf-8');
+        const parts: string[] = [];
+        let decodedBytes = 0;
+        inflater.onData = chunk => {
+            if (typeof chunk === 'string') throw new Error('Expected binary point-cloud data');
+            decodedBytes += chunk.byteLength;
+            if (decodedBytes > POINT_CLOUD_LIMITS.maxDecodedBytes) throw new Error('Cluster exceeds the decoded-data budget');
+            parts.push(decoder.decode(chunk, { stream: true }));
+        };
+        let complete = false;
+        inflater.onEnd = status => { complete = status === 0; };
+        if (!inflater.push(new Uint8Array(compressed), true) || !complete) {
+            throw new Error(inflater.msg || 'Incomplete compressed point-cloud data');
+        }
         checkAbort(signal);
-        if (bytes.byteLength > POINT_CLOUD_LIMITS.maxDecodedBytes) throw new Error('Cluster exceeds the decoded-data budget');
-        decompressed = new TextDecoder('utf-8').decode(bytes);
+        parts.push(decoder.decode());
+        decompressed = parts.join('');
     } catch (error) {
         checkAbort(signal);
         throw new Error(`Decompress error: ${error instanceof Error ? error.message : error}`);

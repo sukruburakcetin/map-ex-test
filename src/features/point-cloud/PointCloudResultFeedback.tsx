@@ -48,7 +48,7 @@ export function showPointCloudProgressFeedback(showToast: Toast, status: string,
           }}
         />
         <span>
-          <b>{loadingPrefix}:</b> {status}
+          <b><OwnedMessage source={loadingPrefix} />:</b> <OwnedMessage source={status} />
         </span>
       </span>,
       15000,

@@ -68,7 +68,9 @@ export const routeModeGroupStyle: React.CSSProperties = {
     flexDirection: "column",
 };
 export const routeDraftStyle: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "3px" };
-export const routePointButtonsStyle: React.CSSProperties = { display: "flex", gap: "2px" };
+export const routePointButtonsStyle: React.CSSProperties = {
+    display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 68px), 1fr))", gap: "2px",
+};
 export const routeClearPointsStyle: React.CSSProperties = {
     width: "100%",
     padding: "2px 0",

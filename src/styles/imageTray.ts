@@ -20,9 +20,9 @@ export const responsiveCss = `
                             .mapillary-image-tray { --tray-height:176px; --tray-image-height:104px; --tray-card-width:clamp(140px,25vw,220px); }
                             @media(max-width:600px),(max-height:500px) { .mapillary-image-tray { --tray-height:148px; --tray-image-height:76px; --tray-card-width:160px; } }
 
-                            .mapillary-nearby-card > img, .mapillary-associated-image-frame { transition: transform 0.12s; }
+                            .mapillary-nearby-card img, .mapillary-associated-image-frame { transition: transform 0.12s; }
                             @media (hover:hover) and (prefers-reduced-motion:no-preference) {
-                                .mapillary-nearby-card:hover > img, .mapillary-associated-card:hover .mapillary-associated-image-frame { transform: scale(1.04); }
+                                .mapillary-nearby-card:hover img, .mapillary-associated-card:hover .mapillary-associated-image-frame { transform: scale(1.04); }
                             }
                             @keyframes nearbySlideUp {
                                 from { transform: translateY(100%); opacity: 0; }
@@ -36,7 +36,10 @@ export const header: CSSProperties = {
   minHeight: 24,
   flexShrink: 0,
   fontSize: "9px",
-  color: "rgba(255,255,255,0.45)",
+  color: "var(--mly-theme-text, #e1eee5)",
+  background: "var(--mly-theme-input, #14251e)",
+  borderRadius: 5,
+  paddingInline: 4,
 };
 export const tabs: CSSProperties = { display: "flex", gap: 8 };
 /** Apply the active-tab color without changing button geometry. */
@@ -60,12 +63,18 @@ export const searchMore: CSSProperties = {
 };
 export const close: CSSProperties = {
   marginInlineStart: "auto",
-  background: "none",
-  border: "none",
-  color: "rgba(255,255,255,0.4)",
+  display: "grid",
+  placeItems: "center",
+  flexShrink: 0,
+  width: 24,
+  height: 24,
+  background: "var(--mly-theme-control, #214233)",
+  border: "1px solid var(--mly-theme-border, #648b73)",
+  borderRadius: 4,
+  color: "var(--mly-theme-text, #e1eee5)",
   cursor: "pointer",
-  fontSize: "11px",
-  padding: "0 2px",
+  fontSize: 13,
+  padding: 0,
   lineHeight: 1,
 };
 /** Hide the nearby panel without unmounting its scroll container. */
@@ -98,25 +107,28 @@ export function nearbyCard(isCurrent: boolean): CSSProperties {
     cursor: "pointer",
     borderRadius: "5px",
     overflow: "hidden",
-    border: isCurrent ? "2px solid var(--mly-theme-accent, #05a056)" : "2px solid transparent",
+    border: isCurrent ? "2px solid var(--mly-theme-accent, #05a056)" : "2px solid var(--mly-theme-border, #648b73)",
     position: "relative",
   };
 }
+export const nearbyPhoto: CSSProperties = {
+  height: "calc(var(--tray-image-height) - 30px)",
+  background: "var(--mly-theme-input, #14251e)",
+  overflow: "hidden",
+};
 export const nearbyThumbnail: CSSProperties = {
   width: "100%",
-  height: "var(--tray-image-height)",
+  height: "100%",
   objectFit: "cover",
   display: "block",
 };
 export const caption: CSSProperties = {
-  position: "absolute",
-  bottom: 0,
-  left: 0,
-  right: 0,
-  background: "linear-gradient(transparent, rgba(0,0,0,0.78))",
-  padding: "10px 4px 3px",
-  fontSize: "8px",
-  color: "var(--mly-theme-text, rgba(255,255,255,0.85))",
+  height: 30,
+  boxSizing: "border-box",
+  background: "var(--mly-theme-control, #214233)",
+  padding: "2px 5px",
+  fontSize: 10,
+  color: "var(--mly-theme-text, #e1eee5)",
   lineHeight: 1.3,
 };
 export const creator: CSSProperties = {
@@ -125,7 +137,7 @@ export const creator: CSSProperties = {
   textOverflow: "ellipsis",
   whiteSpace: "nowrap",
 };
-export const captureDate: CSSProperties = { opacity: 0.7 };
+export const captureDate: CSSProperties = { color: "var(--mly-theme-muted, #b5ccbf)" };
 /** Hide the associated panel without discarding its scroll position. */
 export function associatedRow(visible: boolean): CSSProperties {
   return {

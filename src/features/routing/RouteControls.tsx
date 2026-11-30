@@ -101,7 +101,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
   return (
     <div className="mly-route-controls" style={routeControlsStyle}>
       <style>{routeFocusCss}</style>
-      <h3 style={routeHeadingStyle}>{owned('Plan a route')}</h3>
+      <h3 style={routeHeadingStyle}>{t('appPlanRoute')}</h3>
       {/* Runtime Routing Engine */}
       {runtimeRoutingEngine && (
         <div
@@ -179,7 +179,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
               title={t('uiSelectStartPointAOnMap')}
               style={getRouteStartButtonStyle(routePickMode, !!routeStartPoint)}
             >
-              {owned('Start (A)')}{routePickMode === "start" ? <> <br/>{t('uiClick')}</> : routeStartPoint ? " ✓" : ""}
+              {t('appRouteStartA')}{routePickMode === "start" ? <> <br/>{t('uiClick')}</> : routeStartPoint ? " ✓" : ""}
             </button>
 
             <button className="mly-route-action"
@@ -188,7 +188,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
               title={t('uiSelectDestinationPointBOnMap')}
               style={getRouteEndButtonStyle(routePickMode, !!routeEndPoint)}
             >
-              {owned('End (B)')}{routePickMode === "end" ? <> <br/>{t('uiClick')}</> : routeEndPoint ? " ✓" : ""}
+              {t('appRouteEndB')}{routePickMode === "end" ? <> <br/>{t('uiClick')}</> : routeEndPoint ? " ✓" : ""}
             </button>
           </div>
 

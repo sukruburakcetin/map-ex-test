@@ -65,6 +65,7 @@ export const CoverageAnalysisResults: React.FC<CoverageAnalysisResultsProps> = p
                   {percent === undefined
                     ? <div className="mly-coverage-scan" aria-hidden="true"><span/></div>
                     : <progress className="mly-coverage-classification-progress" aria-label={stageLabel} value={percent} max={100} />}
+                  <div style={coverageResultsProgressStyle}>{t('appKeepMapStillDuringAnalysis')}</div>
                   <button className="mly-text-action" type="button" onClick={onCancelCoverageAnalysis} style={coverageResultsCancelStyle}> {t('uiCancel')} </button>
                 </>
               )}
@@ -102,19 +103,16 @@ export const CoverageAnalysisResults: React.FC<CoverageAnalysisResultsProps> = p
 
                   return (
                     <React.Fragment>
-                      {coverageAnalysisLoading && <div style={coverageResultsProgressStyle}><OwnedMessage source="Previous result" /></div>}
+                      {coverageAnalysisLoading && <div style={coverageResultsProgressStyle}>{t('appCoveragePreviousResult')}</div>}
                       {partial ? <div role="status" style={coverageResultsProgressStyle}>
-                        <div><OwnedMessage source="{value0} of {value1} tiles complete"
-                          values={{ value0: presentation.number(completedTiles), value1: presentation.number(tiles?.length ?? 0) }} /></div>
-                        {failedTiles.length > 0 && <div><OwnedMessage source="{value0} failed"
-                          values={{ value0: presentation.number(failedTiles.length) }} /></div>}
-                        {regionTooLarge && <div><OwnedMessage source="Region exceeds the analysis limit. Try a smaller area." /></div>}
+                        <div>{t('appCoverageTilesComplete', { value0: presentation.number(completedTiles), value1: presentation.number(tiles?.length ?? 0) })}</div>
+                        {failedTiles.length > 0 && <div>{t('appCoverageTilesFailed', { value0: presentation.number(failedTiles.length) })}</div>}
+                        {regionTooLarge && <div>{t('appCoverageRegionLimit')}</div>}
                         {failureReasons.map(reason => reason && <div key={reason}>{owned(reason)}</div>)}
-                        {pendingTiles > 0 && <div><OwnedMessage source="{value0} pending"
-                          values={{ value0: presentation.number(pendingTiles) }} /></div>}
+                        {pendingTiles > 0 && <div>{t('appCoverageTilesPending', { value0: presentation.number(pendingTiles) })}</div>}
                         {failedTiles.some(canRetryRegionalTile) && !coverageAnalysisLoading && props.onRetryFailedCoverageTiles && (
                           <button className="mly-coverage-action mly-coverage-map-toggle" type="button" onClick={props.onRetryFailedCoverageTiles}>
-                            <span><OwnedMessage source="Retry Failed Tiles" /></span>
+                            <span>{t('appCoverageRetryTiles')}</span>
                           </button>
                         )}
                       </div> : <>
@@ -136,10 +134,10 @@ export const CoverageAnalysisResults: React.FC<CoverageAnalysisResultsProps> = p
                       </div>
 
                       {/* Data Rows */}
-                      {row("#37d582", "Fresh", "(<2y)", freshPct, r.freshKm)}
-                      {row("#ffc107", "Aging", "(2-4y)", agingPct, r.agingKm)}
-                      {row("#ff6e32", "Stale", "(>4y)", stalePct, r.staleKm)}
-                      {row("#dc3232", "None", "", nonePct, r.noneKm)}
+                      {row("#37d582", t('appCoverageFresh'), t('appCoverageAgeFresh'), freshPct, r.freshKm)}
+                      {row("#ffc107", t('appCoverageAging'), t('appCoverageAgeAging'), agingPct, r.agingKm)}
+                      {row("#ff6e32", t('appCoverageStale'), t('appCoverageAgeStale'), stalePct, r.staleKm)}
+                      {row("#dc3232", t('appCoverageNone'), "", nonePct, r.noneKm)}
 
                       </>}
 

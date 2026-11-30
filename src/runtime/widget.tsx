@@ -1041,7 +1041,22 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     token: () => this.accessToken,
     turboActive: () => !!this.state.turboModeActive,
     watchExtent: (view, callback) => view.watch("extent", callback),
-    geographic: view => webMercatorUtils.webMercatorToGeographic(view.extent) as __esri.Extent,
+    geographic: view => {
+      if (view.type === "2d" && view.width > 0 && view.height > 0) {
+        const corners = [
+          { x: 0, y: 0 }, { x: view.width, y: 0 },
+          { x: 0, y: view.height }, { x: view.width, y: view.height },
+        ].map(screen => view.toMap(screen));
+        if (corners.every(point => point && Number.isFinite(point.longitude) && Number.isFinite(point.latitude))) {
+          const longitudes = corners.map(point => point.longitude);
+          const latitudes = corners.map(point => point.latitude);
+          const xmin = Math.min(...longitudes), xmax = Math.max(...longitudes);
+          const ymin = Math.min(...latitudes), ymax = Math.max(...latitudes);
+          if (xmax > xmin && xmax - xmin < 180 && ymax > ymin) return { xmin, ymin, xmax, ymax };
+        }
+      }
+      return webMercatorUtils.webMercatorToGeographic(view.extent) as __esri.Extent;
+    },
     visitCoverage: (...args) => this.visitTurboCoverage(...args),
     translate: (...args) => this._t(...args),
     owned: message => this._owned(message),

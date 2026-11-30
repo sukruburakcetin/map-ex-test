@@ -209,15 +209,15 @@ export const FieldNotesPanel: React.FC<Props> = (props) => {
                         {source === 'local' ? <React.Fragment>
                           <span>{t('uiLocal').replace(/\s*\($/, '')}</span>
                           <span className="mly-notes-source-count" aria-hidden="true">{notes.length}</span>
-                        </React.Fragment> : source === 'enterprise' ? t('uiEnterprise') : owned('Workspaces')}
+                        </React.Fragment> : source === 'enterprise' ? t('uiEnterprise') : t('appWorkspacesLabel')}
                       </button>)}
                     </div>
                     {/* Keep the explicit connection in memory while placing local drafts.
                         Local/Enterprise lists still unmount on close/source changes. */}
                     {(workspaceVisited || activeSource === 'workspace') && <div hidden={activeSource !== 'workspace'}
                       style={{ display: activeSource === 'workspace' ? 'flex' : 'none', flexDirection: 'column', minHeight: 0, flex: '1 1 0' }}>
-                      <WorkspaceBoundary fallback={<div role="alert" style={workspaceFeedbackStyle}>{owned('Workspace controls could not load. Local notes remain available; reload the page to retry.')}</div>}>
-                        <React.Suspense fallback={<div role="status" style={workspaceFeedbackStyle}>{owned('Loading workspace controls…')}</div>}>
+                      <WorkspaceBoundary fallback={<div role="alert" style={workspaceFeedbackStyle}>{t('appWorkspaceControlsFailed')}</div>}>
+                        <React.Suspense fallback={<div role="status" style={workspaceFeedbackStyle}>{t('appWorkspaceControlsLoading')}</div>}>
                           <CommunityWorkspacePanel onOpenLinkedImage={props.onOpenLinkedImage} onOpenComparison={props.onLoadWorkspaceComparison ? openWorkspaceComparison : undefined} onDetectionDraftLocation={props.onDetectionDraftLocation} onDetectionDraftFinished={props.onDetectionDraftFinished} onLoadDetectionPreview={props.onLoadDetectionPreview} detectionDraft={props.detectionWorkspaceDraft} onClearDetectionDraft={props.onClearDetectionWorkspaceDraft} notes={notes} onFocus={onFocusNote} onMapNotes={props.onWorkspaceMapChange} onPickLocation={props.onWorkspacePickLocation?requestWorkspacePick:undefined} currentImageId={props.currentImageId} />
                         </React.Suspense>
                       </WorkspaceBoundary>
