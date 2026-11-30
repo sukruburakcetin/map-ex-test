@@ -695,12 +695,12 @@ class Setting extends React.PureComponent<AllWidgetSettingProps<IMConfig>, any> 
             <summary style={{ cursor: "pointer", overflowWrap: "anywhere" }}>
               <strong>{t('builderRoadDataSource')}</strong>
               {" · "}
-              {config.coverageRoadEndpoint?.trim() ? t('builderCustomRoadService') : config.coverageOvertureInBrowser
+              {config.coverageRoadEndpoint?.trim() ? t('builderCustomRoadService') : config.coverageOvertureInBrowser !== false
                 ? <OwnedMessage source="Overture Maps (browser)"/> : t('builderPublicOverpass')}
             </summary>
             <p style={{ fontSize: 11, marginBlock: "6px 2px" }}><OwnedMessage source="Supplies street geometry for Analyze Coverage."/></p>
             <SettingRow label={this.context.owned('Query Overture Maps in the browser')}>
-              <Switch checked={config.coverageOvertureInBrowser === true} onChange={event => this.props.onSettingChange({
+              <Switch checked={config.coverageOvertureInBrowser !== false} onChange={event => this.props.onSettingChange({
                 id: this.props.id, config: this.props.config.set("coverageOvertureInBrowser", event.target.checked)
               })}/>
             </SettingRow>

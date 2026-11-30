@@ -1037,7 +1037,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     configuredUsername: () => this.props.config.turboCreator,
     roadEndpoint: () => this.props.config.coverageRoadEndpoint?.trim(),
     regionalRoads: (signal, walking) => createOvertureRoadReader(signal, walking, true),
-    overtureRoads: () => this.props.config.coverageOvertureInBrowser ? fetchOvertureRoads : undefined,
+    overtureRoads: () => this.props.config.coverageOvertureInBrowser !== false ? fetchOvertureRoads : undefined,
     token: () => this.accessToken,
     turboActive: () => !!this.state.turboModeActive,
     watchExtent: (view, callback) => view.watch("extent", callback),
