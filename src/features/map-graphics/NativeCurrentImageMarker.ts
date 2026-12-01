@@ -9,8 +9,8 @@ export class NativeCurrentImageMarker {
  private model:any=null;private marker=false;private fan=false;private nativeActive=false;private key='';private scale=0;private warned=false;
  private fallback:ScreenDirectionCone;private settled:any=null;
  constructor(private factory:{point:(p:any)=>any;layer:(p:any)=>any;graphic:(p:any)=>any;mesh:(p:any)=>any;element:()=>HTMLDivElement},
-  private clock:{request:(cb:FrameRequestCallback)=>number;cancel:(id:number)=>void},private presented:(active:boolean,view:any)=>void){
-  this.fallback=new ScreenDirectionCone(factory.point,factory.element,{request:cb=>{this.fallbackFrame=cb;return 1},cancel:()=>{this.fallbackFrame=null}},(active,view)=>{if(!this.nativeActive)this.presented(active,view)});
+  private clock:{request:(cb:FrameRequestCallback)=>number;cancel:(id:number)=>void},private presented:(active:boolean,view:any)=>void, private isVisible = () => true){
+  this.fallback=new ScreenDirectionCone(factory.point,factory.element,{request:cb=>{this.fallbackFrame=cb;return 1},cancel:()=>{this.fallbackFrame=null}},(active,view)=>{if(!this.nativeActive)this.presented(active,view)},undefined,isVisible);
  }
  private useView(view:any):void{if(this.view!==view){this.clear();this.view=view;}}
  showMarker(view:any,lon:number,lat:number,color:any,id:string):void{
@@ -48,6 +48,10 @@ export class NativeCurrentImageMarker {
  }
  private update():void{
   const view=this.view,m=this.model;if(!view||!m)return;
+  if(!this.isVisible()){
+   if(this.layer?.visible)this.layer.visible=false;
+   this.nativeActive=false;this.settled=null;this.fallback.clear();return;
+  }
   const cached=this.settled;
   if(this.nativeActive&&view.stationary===true&&view.updating===false&&cached?.model===m&&cached.marker===this.marker&&cached.fan===this.fan&&cached.camera===view.camera&&cached.zoom===view.zoom&&cached.width===view.width&&cached.height===view.height&&cached.container===view.container&&cached.sampler===view.groundView?.elevationSampler)return;
   // Readability at globe/overview scale remains the validated SVG representation.

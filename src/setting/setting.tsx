@@ -534,12 +534,13 @@ class Setting extends React.PureComponent<AllWidgetSettingProps<IMConfig>, any> 
           </SettingRow>
           {APPEARANCE_GROUPS.map(group=><div key={group.title}>
             <h4 style={{fontSize:12,margin:'12px 0 4px',fontWeight:600}}>{t(group.title)}</h4>
-            {group.options.map(option=><div key={option.key}>
-              <SettingRow label={t(option.label)}>
-                <Switch aria-label={t(option.label)} checked={config[option.key]===true} onChange={event=>this.props.onSettingChange({id:this.props.id,config:config.set(option.key,event.target.checked)})}/>
-              </SettingRow>
-              {option.key==='hideMapFollowButton' && <small style={{display:'block',margin:'0 0 10px',fontSize:11,lineHeight:1.4,opacity:.55}}>{t('appearanceMapFollowHint')}</small>}
-            </div>)}
+            {group.options.map(option => (
+              <div key={option.key} title={'help' in option ? t(option.help) : undefined}>
+                <SettingRow label={t(option.label)}>
+                  <Switch aria-label={t(option.label)} checked={config[option.key]===true} onChange={event=>this.props.onSettingChange({id:this.props.id,config:config.set(option.key,event.target.checked)})}/>
+                </SettingRow>
+              </div>
+            ))}
           </div>)}
         </BuilderSettingsSection>
         <BuilderSettingsSection title={t('builderCoverageDefaults')}>

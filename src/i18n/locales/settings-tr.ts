@@ -26,6 +26,10 @@ const tr: SettingsMessages = {
   "appearanceExploration": "Keşif ve dışa aktarma",
   "appearanceVisibilityHint": "Yalnızca görünürlük değişir. Etkin özellikler, hizmetler ve harita takibi değişmez.",
   "appearanceMapFollowHint": "Bu denetim, harita-görüntü eşitlemesi etkinken kullanılabilir. Düğmeyi gizlemek eşitlemeyi kapatmaz.",
+  "appearanceCoverage": "Harita Kapsamı",
+  "appearanceImageTools": "Görüntü Araçları",
+  "appearanceSharing": "Paylaşım ve İndirme",
+  "hideFollowCameraHeading3d": "Kamera Yönünü Takip Et Düğmesini Gizle (3B)",
 
  "source": "Kaynak",
  "selectMapWidget": "Harita Bileşeni Seç",

@@ -27,6 +27,10 @@ const zhCN: SettingsMessages = {
   "appearanceExploration": "探索与导出",
   "appearanceVisibilityHint": "仅更改可见性。已启用的功能、服务和地图跟随行为保持不变。",
   "appearanceMapFollowHint": "启用地图与图像同步时可用。隐藏按钮不会禁用同步。",
+  "appearanceCoverage": "地图覆盖范围",
+  "appearanceImageTools": "影像工具",
+  "appearanceSharing": "分享与下载",
+  "hideFollowCameraHeading3d": "隐藏跟随相机朝向按钮（3D）",
 
   "source": "源",
   "selectMapWidget": "选择地图微件",

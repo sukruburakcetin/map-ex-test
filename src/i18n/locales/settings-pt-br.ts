@@ -27,6 +27,10 @@ const ptBR: SettingsMessages = {
   "appearanceExploration": "Exploração e exportação",
   "appearanceVisibilityHint": "Altera apenas a visibilidade. Recursos, serviços e acompanhamento do mapa permanecem iguais.",
   "appearanceMapFollowHint": "Disponível com a sincronização mapa-imagem ativada. Ocultar o botão não desativa a sincronização.",
+  "appearanceCoverage": "Cobertura do mapa",
+  "appearanceImageTools": "Ferramentas de imagem",
+  "appearanceSharing": "Compartilhamento e download",
+  "hideFollowCameraHeading3d": "Ocultar Seguir a orientação da câmera (3D)",
 
   "source": "Origem",
   "selectMapWidget": "Selecionar Widget de Mapa",

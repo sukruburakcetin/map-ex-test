@@ -37,7 +37,9 @@ export function validateWorkspaceDisplayName(value: string): string {
 /** Accept a public browser key only; privileged credentials never belong in a demo. */
 export function validateWorkspaceConnection(input: WorkspaceConnection): WorkspaceConnection {
   if (!input || typeof input.endpoint !== 'string' || typeof input.publicKey !== 'string') throw new Error('Provide a project URL and a public key.');
-  const url = new URL(input.endpoint.trim());
+  let url: URL;
+  try { url = new URL(input.endpoint.trim()); }
+  catch { throw new Error('Use the HTTPS project origin, without a path or credentials.'); }
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || (url.pathname !== '/' && url.pathname !== '')) throw new Error('Use the HTTPS project origin, without a path or credentials.');
   const key = input.publicKey.trim();
   let publicKey = /^sb_publishable_[A-Za-z0-9_-]{12,}$/.test(key);
@@ -51,7 +53,9 @@ export function validateWorkspaceConnection(input: WorkspaceConnection): Workspa
 /** Invitations contain public connection details and an expiring join code, never a session. */
 export function parseWorkspaceInvitation(text: string): WorkspaceInvitation {
   if (text.length > 12000) throw new Error('Invitation is too large.');
-  const value = JSON.parse(text);
+  let value;
+  try { value = JSON.parse(text); }
+  catch { throw new Error('Invalid workspace invitation.'); }
   if (!value || value.kind !== 'mapillary-explorer-workspace' || value.version !== 1 || typeof value.invitation !== 'string' || !/^[a-f0-9-]{32,200}$/i.test(value.invitation)) throw new Error('Invalid workspace invitation.');
   return { ...validateWorkspaceConnection(value), kind: value.kind, version: 1, invitation: value.invitation };
 }

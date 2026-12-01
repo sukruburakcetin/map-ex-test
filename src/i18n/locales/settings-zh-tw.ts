@@ -27,6 +27,10 @@ const zhTW: SettingsMessages = {
   "appearanceExploration": "探索與匯出",
   "appearanceVisibilityHint": "僅變更可見性。已啟用的功能、服務及地圖跟隨行為保持不變。",
   "appearanceMapFollowHint": "啟用地圖與影像同步時可用。隱藏按鈕不會停用同步。",
+  "appearanceCoverage": "地圖涵蓋範圍",
+  "appearanceImageTools": "影像工具",
+  "appearanceSharing": "分享與下載",
+  "hideFollowCameraHeading3d": "隱藏跟隨相機朝向按鈕（3D）",
 
   "source": "來源",
   "selectMapWidget": "選取地圖小工具",

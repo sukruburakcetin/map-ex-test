@@ -54,7 +54,7 @@ export class ScreenDirectionCone {
  constructor(private point: (properties: any) => any, private createElement: () => HTMLDivElement,
   private clock: { request(callback: FrameRequestCallback): number; cancel(frame: number): void },
   private onMarkerPresented?: (presented: boolean, view: any) => void,
-  private appearance={fill:"#ffb300",opacity:"0.55",stroke:"#ff9800",markerRadius:7}) {}
+  private appearance={fill:"#ffb300",opacity:"0.55",stroke:"#ff9800",markerRadius:7}, private isVisible = () => true) {}
  show(view: any, lon: number, lat: number, heading: number, metres: number, spread: number): void {
   if(view!==this.view)this.clear();
   this.fanVisible=true;
@@ -118,6 +118,7 @@ export class ScreenDirectionCone {
  private position():void {
   const view=this.view,element=this.element,m=this.model;if(!view||!element||!m)return;
   const hide=()=>{element.style.display='none';this.onMarkerPresented?.(false,view);};
+  if(!this.isVisible()){hide();return;}
   if(view.container.ownerDocument?.visibilityState==='hidden'){hide();return;}
   let pixel:any,orientation:string;
   const cache=this.projectionCache;

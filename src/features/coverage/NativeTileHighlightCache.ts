@@ -11,10 +11,22 @@ export interface NativeHighlightHost<L> {
  */
 export class NativeTileHighlightCache<L extends NativeHighlightLayer> {
   private entries = new Map<string, { layer: L; role: 'selected' | 'hover' }>();
+  private selectedKey: string | null = null;
+  private selectedVisible = true;
+
+  setSelectedVisible(visible: boolean): void {
+    this.selectedVisible = visible;
+    for (const [key, entry] of this.entries) {
+      if (entry.role === 'selected') entry.layer.visible = visible && key === this.selectedKey;
+    }
+  }
+
   constructor(private host: NativeHighlightHost<L>, private style: any) {}
   show(role: 'selected' | 'hover', sequenceId: string | null): void {
     const key = sequenceId ? `${role}:${sequenceId}` : null;
-    for (const [entryKey, entry] of this.entries) if (entry.role === role) entry.layer.visible = entryKey === key;
+    if (role === 'selected') this.selectedKey = key;
+    const visible = role === 'hover' || this.selectedVisible;
+    for (const [entryKey, entry] of this.entries) if (entry.role === role) entry.layer.visible = visible && entryKey === key;
     if (!key || !sequenceId) return;
     let entry = this.entries.get(key);
     if (entry) this.entries.delete(key);
@@ -32,7 +44,7 @@ export class NativeTileHighlightCache<L extends NativeHighlightLayer> {
       try { this.host.attach(layer); } catch (error) { layer.destroy(); throw error; }
       entry = { layer, role };
     }
-    this.entries.set(key, entry); entry.layer.visible = true;
+    this.entries.set(key, entry); entry.layer.visible = visible;
     const roleKeys = [...this.entries].filter(([, entry]) => entry.role === role).map(([key]) => key);
     while (roleKeys.length > 2) {
       const oldest = roleKeys.shift()!, retired = this.entries.get(oldest)!;

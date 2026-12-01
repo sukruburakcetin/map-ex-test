@@ -10,6 +10,7 @@ interface TileFeature {
 }
 interface TileSource { length: number; feature(i: number): TileFeature }
 export interface TileHighlightHost {
+  setSelectedVisible?(visible: boolean): void;
   native?: (role: 'selected' | 'hover', id: string | null) => void;
   tiles(): HighlightTile[];
   zoom(): number;
@@ -74,6 +75,7 @@ export class TileSequenceHighlights {
   private graphicCircleEntries = new WeakMap<object, CircleSymbolEntry>();
 
   bind(host: TileHighlightHost): void { this.detach(); this.host = host; }
+  setSelectedVisible(visible: boolean): void { this.host?.setSelectedVisible?.(visible); }
   select(id: string | null): Promise<void> { return this.setTarget('selected', id); }
   hover(id: string | null): Promise<void> { return this.setTarget('hover', id); }
   /** Image opening can cancel selection alone; teardown cancels both roles. */

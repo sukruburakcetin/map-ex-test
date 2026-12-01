@@ -27,6 +27,10 @@ const ja: SettingsMessages = {
   "appearanceExploration": "探索とエクスポート",
   "appearanceVisibilityHint": "表示のみ変更します。有効な機能、サービス、地図の追従動作は変わりません。",
   "appearanceMapFollowHint": "地図と画像の同期が有効な場合に利用できます。ボタンを非表示にしても同期は無効になりません。",
+  "appearanceCoverage": "マップカバレッジ",
+  "appearanceImageTools": "画像ツール",
+  "appearanceSharing": "共有とダウンロード",
+  "hideFollowCameraHeading3d": "カメラの向きに追従を非表示（3D）",
 
   "source": "ソース",
   "selectMapWidget": "マップウィジェットを選択",

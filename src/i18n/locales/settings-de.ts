@@ -27,6 +27,10 @@ const de: SettingsMessages = {
   "appearanceExploration": "Erkunden und Export",
   "appearanceVisibilityHint": "Ändert nur die Sichtbarkeit. Funktionen, Dienste und Kartenverfolgung bleiben unverändert.",
   "appearanceMapFollowHint": "Verfügbar bei aktivierter Karten-Bild-Synchronisierung. Ausblenden deaktiviert die Synchronisierung nicht.",
+  "appearanceCoverage": "Kartenabdeckung",
+  "appearanceImageTools": "Bildwerkzeuge",
+  "appearanceSharing": "Teilen und Herunterladen",
+  "hideFollowCameraHeading3d": "Kameraausrichtung folgen ausblenden (3D)",
 
   "source": "Quelle",
   "selectMapWidget": "Karten-Widget auswählen",

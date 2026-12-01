@@ -1,19 +1,21 @@
 /** Visibility settings only. Never change service URLs, language policy or feature behavior. */
 export const APPEARANCE_GROUPS = [
-  { title: 'appearanceImageDetails', options: [
-    { key: 'hideInfoBox', label: 'hideInfoBox' },
-  ] },
   { title: 'appearanceNavigation', options: [
+    { key: 'hideCenterMapButton', label: 'hideCenterMapButton' },
+    { key: 'hideMapFollowButton', label: 'hideMapFollowButton', help: 'appearanceMapFollowHint' },
+    { key: 'hideSyncHeadingButton', label: 'hideFollowCameraHeading3d' },
+  ] },
+  { title: 'appearanceCoverage', options: [
     { key: 'hideLegend', label: 'hideMapillaryMapLegend' },
     { key: 'hideTurboFilter', label: 'hideCoverageFilterButton' },
-    { key: 'hideCenterMapButton', label: 'hideCenterMapButton' },
-    { key: 'hideMapFollowButton', label: 'hideMapFollowButton' },
-    { key: 'hideSyncHeadingButton', label: 'hideLockMapRotationButton3d' },
-  ] },
-  { title: 'appearanceExploration', options: [
     { key: 'hideCoverageAnalysis', label: 'hideAnalysisStreetgapQualityView' },
-    { key: 'hidePointCloud', label: 'hidePointCloud3dOnly' },
+  ] },
+  { title: 'appearanceImageTools', options: [
+    { key: 'hideInfoBox', label: 'hideInfoBox' },
     { key: 'hideTimeTravel', label: 'hideTimeTravel' },
+    { key: 'hidePointCloud', label: 'hidePointCloud3dOnly' },
+  ] },
+  { title: 'appearanceSharing', options: [
     { key: 'hideImageDownload', label: 'hideImageDownload' },
     { key: 'hideShareButton', label: 'hideShareButton' },
   ] },

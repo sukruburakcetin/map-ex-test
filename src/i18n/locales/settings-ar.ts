@@ -27,6 +27,10 @@ const ar: SettingsMessages = {
   "appearanceExploration": "الاستكشاف والتصدير",
   "appearanceVisibilityHint": "يغيّر الظهور فقط. لا تتغير الميزات والخدمات المفعّلة أو سلوك تتبع الخريطة.",
   "appearanceMapFollowHint": "يتوفر هذا الزر عند تفعيل مزامنة الخريطة مع الصورة. إخفاؤه لا يعطّل المزامنة.",
+  "appearanceCoverage": "تغطية الخريطة",
+  "appearanceImageTools": "أدوات الصور",
+  "appearanceSharing": "المشاركة والتنزيل",
+  "hideFollowCameraHeading3d": "إخفاء زر متابعة اتجاه الكاميرا (ثلاثي الأبعاد)",
 
   "source": "المصدر",
   "selectMapWidget": "اختيار أداة الخريطة",

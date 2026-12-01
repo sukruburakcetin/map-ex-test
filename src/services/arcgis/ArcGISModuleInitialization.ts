@@ -2,7 +2,7 @@
 export interface ArcGISModuleSet {
   Graphic: unknown; Point: unknown; SimpleMarkerSymbol: unknown; VectorTileLayer: unknown;
   FeatureLayer: unknown; GraphicsLayer: unknown; route: unknown; networkService: unknown;
-  RouteParameters: unknown; FeatureSet: unknown; Multipoint: unknown; PointSymbol3D: unknown; Mesh: unknown;
+  RouteParameters: unknown; FeatureSet: unknown; Multipoint: unknown; PointSymbol3D: unknown; Mesh: unknown; GroupLayer: unknown;
 }
 
 /** Lazy SDK loading and widget publication stay injectable without starting work in the constructor. */
@@ -23,7 +23,7 @@ export class ArcGISModuleInitialization {
     if (this.host.ready()) return;
     if (!this.task) {
       this.task = (async () => {
-        const [Graphic, Point, SimpleMarkerSymbol, VectorTileLayer, FeatureLayer, GraphicsLayer, route, networkService, RouteParameters, FeatureSet, Multipoint, PointSymbol3D, Mesh] = await this.host.load([
+        const [Graphic, Point, SimpleMarkerSymbol, VectorTileLayer, FeatureLayer, GraphicsLayer, route, networkService, RouteParameters, FeatureSet, Multipoint, PointSymbol3D, Mesh, GroupLayer] = await this.host.load([
           "esri/Graphic",
           "esri/geometry/Point",
           "esri/symbols/SimpleMarkerSymbol",
@@ -37,6 +37,7 @@ export class ArcGISModuleInitialization {
           "esri/geometry/Multipoint",
           "esri/symbols/PointSymbol3D",
           "esri/geometry/Mesh",
+          "esri/layers/GroupLayer",
         ]);
         this.host.publish({
           Graphic,
@@ -52,6 +53,7 @@ export class ArcGISModuleInitialization {
           Multipoint,
           PointSymbol3D,
           Mesh,
+          GroupLayer,
         });
         this.host.loaded();
       })();

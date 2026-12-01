@@ -27,6 +27,10 @@ const it: SettingsMessages = {
   "appearanceExploration": "Esplorazione ed esportazione",
   "appearanceVisibilityHint": "Modifica solo la visibilità. Funzioni, servizi e inseguimento della mappa restano invariati.",
   "appearanceMapFollowHint": "Disponibile con la sincronizzazione mappa-immagine attiva. Nascondere il pulsante non disattiva la sincronizzazione.",
+  "appearanceCoverage": "Copertura della mappa",
+  "appearanceImageTools": "Strumenti immagine",
+  "appearanceSharing": "Condivisione e download",
+  "hideFollowCameraHeading3d": "Nascondi Segui orientamento della fotocamera (3D)",
 
   "source": "Origine",
   "selectMapWidget": "Seleziona Widget Mappa",

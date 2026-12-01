@@ -26,6 +26,10 @@ export const settingsEn = {
   "appearanceExploration": "Exploration and export",
   "appearanceVisibilityHint": "Changes visibility only. Enabled features, services and map-follow behavior stay unchanged.",
   "appearanceMapFollowHint": "This control is available when map-to-image sync is enabled. Hiding the button does not disable sync.",
+  "appearanceCoverage": "Map coverage",
+  "appearanceImageTools": "Image tools",
+  "appearanceSharing": "Sharing and download",
+  "hideFollowCameraHeading3d": "Hide Follow Camera Heading (3D)",
 
  "source": "Source",
  "selectMapWidget": "Select Map Widget",

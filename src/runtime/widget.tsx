@@ -154,6 +154,7 @@ import { capConeFootprint } from "../features/map-graphics/capConeFootprint";
 import { projectedConeRadius } from "../features/map-graphics/projectedConeRadius";
 import { coneDisplayRadius } from "../features/map-graphics/coneDisplayRadius";
 import { CameraConeGraphics } from '../features/map-graphics/CameraConeGraphics';
+import { ExplorerLayerControls, type ExplorerLayerRole } from '../features/map-graphics/ExplorerLayerControls';
 import { MapSymbolLegend } from '../features/map-graphics/MapSymbolLegend';
 import { syncBrowserUrl, copyBrowserShareLink } from '../features/navigation/browserUrlState';
 import type { BrowserUrlStateHost, BrowserShareLinkHost } from '../features/navigation/browserUrlState';
@@ -695,7 +696,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }),
     create: properties => new this.ArcGISModules.VectorTileLayer(properties),
     own: layer => { this._ownedMapResources.ownLayer(layer); },
-    loading: (kind, view, layer) => this._mapSpriteLoading.start(kind, view as any, layer),
+    loading: (kind, view, layer) => {
+      this.syncExplorerLayerControls(view);
+      this._explorerLayerControls?.bindLayer(kind, layer);
+      this._mapSpriteLoading.start(kind, view as any, layer);
+    },
     clearLoading: kind => this._mapSpriteLoading.clear(kind),
     error: (kind, phase, error) => {
       if (phase === 'appearance') this.showToast(this._t('appIconSizeCouldNotBeAppliedTryAgainAfter'), 4000);
@@ -1772,6 +1777,35 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private _nearbySelectedId: string | null = null;
 
   // Solar & Shadow Modeling
+  private _explorerLayerControls: ExplorerLayerControls | null = null;
+
+  private syncExplorerLayerControls(view: __esri.MapView | __esri.SceneView): void {
+    if (!view.map || !this.ArcGISModules?.GroupLayer) return;
+    this._explorerLayerControls ??= new ExplorerLayerControls(
+      properties => new this.ArcGISModules.GraphicsLayer(properties),
+      properties => new this.ArcGISModules.GroupLayer(properties),
+      source => this._presentation.text(source),
+      (role, visible) => this.updateExplorerLayerVisibility(role, visible),
+    );
+    const coverage = view.map.findLayerById(LAYER_IDS.COVERAGE_VT) as __esri.VectorTileLayer | undefined;
+    this._explorerLayerControls.sync(view.map, this.props.id, coverage?.visible);
+    if (coverage && !coverage.destroyed) this._explorerLayerControls.bindLayer('coverage', coverage);
+  }
+
+  private explorerLayerVisible(role: ExplorerLayerRole): boolean {
+    return this._explorerLayerControls?.visible(role) !== false;
+  }
+
+  private updateExplorerLayerVisibility(role: ExplorerLayerRole, visible: boolean): void {
+    if (role === 'sequence') {
+      this._nativeSequenceSelection.setSelectedVisible(visible);
+      if (this._activeSequenceOverlay?.layer) this._activeSequenceOverlay.layer.visible = visible;
+    } else if (role === 'currentView') {
+      if (this.currentGreenGraphic) this.currentGreenGraphic.visible = visible;
+      if (this._cameraCone?.layer) this._cameraCone.layer.visible = visible;
+    }
+  }
+
   private _mapSymbolLegend: MapSymbolLegend<__esri.FeatureLayer, __esri.MapView | __esri.SceneView> | null = null;
   private _solarMapOverlay: SolarMapOverlay<__esri.GraphicsLayer, __esri.MapView | __esri.SceneView> | null = null;
 
@@ -3108,6 +3142,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    */
   private cleanupWidgetEnvironment(resetState: boolean = false, fullRemove: boolean = true) {
     cleanupWidgetEnvironment(resetState, fullRemove, this.widgetTeardownHost());
+    if (fullRemove) {
+      this._explorerLayerControls?.clear();
+      this._explorerLayerControls = null;
+    }
   }
 
   /** Bind concrete resource operations and live slots; ordered cleanup policy stays in the lifecycle feature. */
@@ -4274,7 +4312,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         return this.mapillaryVTLayer;
       },
       tilesActive: () => this.state.tilesActive,
-      restoreOrder: () => this.enforceMapillaryLayerOrder(view),
+      restoreOrder: () => {
+        this.syncExplorerLayerControls(view);
+        this.enforceMapillaryLayerOrder(view);
+      },
       refreshTurbo: () => { if (this.state.turboModeActive) void this.enableTurboCoverageLayer(); },
       log: (...args) => this.log(...args),
     });
@@ -4293,6 +4334,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     else { this.mapillaryObjectsFeatureLayer = null; this.objectsZoomHandle?.remove(); this.objectsStationaryHandle?.remove(); }
     this._detectionLayers.sync(kind, active);
     if (!active) {
+      this._explorerLayerControls?.bindLayer(kind, null);
       this.setState(signs ? { showTrafficSignsFilterBox: false } : { showObjectsFilterBox: false });
       this._mapFeatureClickAbort?.abort(); this._turboHoverPickAbort?.abort(); this.clearTurboHoverDetails();
       return;
@@ -4918,7 +4960,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       },
       remove: layer => { if (view.map?.layers.includes(layer)) view.map.remove(layer); },
     }, { version: 8, sources: { turbo: { type: 'vector', tiles: [`${TILE_URLS.COVERAGE}?access_token=${this.accessToken}`], minzoom: 0, maxzoom: 14 } }, layers: styles }) : null;
+    const selectedVisible = () => this.explorerLayerVisible('sequence');
+    native?.setSelectedVisible(selectedVisible());
     this._nativeSequenceSelection.bind({
+      setSelectedVisible: visible => {
+        native?.setSelectedVisible(visible);
+        if (layers.selected) layers.selected.visible = visible;
+      },
       native: native ? (role, id) => native.show(role, id) : undefined,
       tiles: visibleTiles, zoom: () => view.zoom, resolution: () => view.type === '2d' ? view.resolution : NaN,
       rotation: () => view.type === '2d' ? view.rotation : 0, styles,
@@ -4933,6 +4981,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (!layer && graphics.length) {
           layer = layers[role] = new this.ArcGISModules.GraphicsLayer({
             id: `mapillary-tile-${role}`, title: `Mapillary ${role} sequence`, listMode: 'hide',
+            visible: role === 'hover' || selectedVisible(),
             elevationInfo: { mode: 'on-the-ground' }
           });
           const baseIndex = this.turboCoverageLayer ? view.map.layers.indexOf(this.turboCoverageLayer) : -1;
@@ -5070,6 +5119,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       layer = this.coverageLayerForView(view);
       this._turboCoverageAdded = true;
     }
+    this.syncExplorerLayerControls(view);
     if (changedLayer || !this._turboCoverageOriginalStyle) {
       this._turboCoverageOriginalStyle = layer === this.mapillaryVTLayer && this._mapillaryCoverageStyle
         ? this._mapillaryCoverageStyle
@@ -8002,6 +8052,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    */
   componentWillUnmount() {
     this.disposeStartupResources();
+    this._explorerLayerControls?.clear();
     unmountWidget(this.widgetTeardownHost());
   }
 
@@ -8009,6 +8060,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private restoreMapillaryFeatureLayersForView(jmv: JimuMapView) {
     this.syncMapLegendLayer();
     const view = jmv.view;
+    this.syncExplorerLayerControls(view);
     if (this.state.trafficSignsActive) void this.syncMapFeatureCoverage("signs");
 
     if (this.state.objectsActive) void this.syncMapFeatureCoverage("objects");
@@ -8099,7 +8151,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       clearAnalysis: () => this.clearViewDependentAnalysis(),
       presentation: (view, previousView) => {
         this.clearSharedNotesView();
-        if (previousView?.map !== view.map) this.clearMapLegendLayer();
+        if (previousView?.map !== view.map) {
+          this.clearMapLegendLayer();
+          this._explorerLayerControls?.clear();
+        }
         this.clearSolarGraphics();
         this.clearActiveSequenceLayer();
         this.clearGreenPulse();
@@ -8365,7 +8420,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (!view || !this.ArcGISModules || !Number.isFinite(lon) || !Number.isFinite(lat)) return null;
     if (this._currentImagePresentation && !this._currentImagePresentation.owns(view.map)) return null;
     const anchor = this.getCoverageDisplayPosition(String(imageId), lon, lat);
+    if (!this._explorerLayerControls) this.syncExplorerLayerControls(view);
     const graphic = this.ensureSelectionPulseOwner().show(view, anchor, lon, lat, baseColor, imageId, false);
+    graphic.visible = this.explorerLayerVisible('currentView');
     {
       try { this.ensureScreenDirectionCone()?.showMarker(view, anchor.lon, anchor.lat, baseColor, String(imageId)); }
       catch (error) { console.warn('[Mapillary] Combined marker unavailable; using native marker', error); }
@@ -8413,7 +8470,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private ensureActiveSequenceLayer(view: __esri.MapView | __esri.SceneView): __esri.GraphicsLayer {
     this._activeSequenceOverlay ??= new ActiveSequenceOverlay(properties => new this.ArcGISModules.GraphicsLayer(properties));
     if (this._activeSequenceOverlay.view !== view) this.clearActiveSequenceLayer();
-    return this._activeSequenceOverlay.ensure(view);
+    const layer = this._activeSequenceOverlay.ensure(view);
+    layer.visible = this.explorerLayerVisible('sequence');
+    return layer;
   }
 
   private clearActiveSequenceLayer() {
@@ -8475,11 +8534,14 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private ensureConeLayer(): __esri.GraphicsLayer | null {
     const { jimuMapView } = this.state;
     if (!jimuMapView || !this.ArcGISModules?.GraphicsLayer) return null;
-    return this.ensureCameraConeOwner().ensure(jimuMapView.view);
+    const layer = this.ensureCameraConeOwner().ensure(jimuMapView.view);
+    layer.visible = this.explorerLayerVisible('currentView');
+    return layer;
   }
 
   private ensureScreenDirectionCone(): ScreenDirectionCone | NativeCurrentImageMarker | null {
     if (typeof document === 'undefined') return null;
+    const visible = () => this.explorerLayerVisible('currentView');
     if (this.state.jimuMapView?.view.type === '3d') {
       return this._nativeCurrentImageMarker ??= new NativeCurrentImageMarker(
         {
@@ -8491,7 +8553,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         (presented, view) => {
           if (this._selectionPulse?.view === view && this._selectionPulse.layer && this._selectionPulse.layer.visible === presented)
             this._selectionPulse.layer.visible = !presented;
-        });
+        }, visible);
     }
     return this._screenDirectionCone ??= new ScreenDirectionCone(
       properties => new this.ArcGISModules.Point(properties), () => document.createElement('div'),
@@ -8501,7 +8563,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           const visible = !presented;
           if (this._selectionPulse.layer.visible !== visible) this._selectionPulse.layer.visible = visible;
         }
-      });
+      }, undefined, visible);
   }
 
   /** Bind the SDK factory once; clearing before SDK readiness does not construct a layer. */
@@ -8979,6 +9041,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   /** Refresh visible localized summaries, legends and popup labels without replacing their data sources. */
   private refreshPresentation() {
     const summary = this._localizedCloudSummary?.(); if (summary && this.state.pointCloudVisible) this.setState({ pointCloudSummary: summary });
+    this._explorerLayerControls?.refreshLocale();
     this._mapSymbolLegend?.refreshLocale(); this._places?.refreshLocale(); this._elevationProfile?.refreshLocale();
     const layer = this._sharedNotesLayer as any;
     if (layer && !layer.destroyed) {

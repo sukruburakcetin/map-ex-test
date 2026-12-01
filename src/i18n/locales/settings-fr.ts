@@ -27,6 +27,10 @@ const fr: SettingsMessages = {
   "appearanceExploration": "Exploration et export",
   "appearanceVisibilityHint": "Modifie uniquement la visibilité. Les fonctions, services et le suivi de la carte restent inchangés.",
   "appearanceMapFollowHint": "Ce contrôle est disponible lorsque la synchronisation carte-image est activée. Le masquer ne désactive pas la synchronisation.",
+  "appearanceCoverage": "Couverture cartographique",
+  "appearanceImageTools": "Outils d’image",
+  "appearanceSharing": "Partage et téléchargement",
+  "hideFollowCameraHeading3d": "Masquer Suivre l’orientation de la caméra (3D)",
 
   "source": "Source",
   "selectMapWidget": "Sélectionner le Widget Carte",

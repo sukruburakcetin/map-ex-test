@@ -27,6 +27,10 @@ const ko: SettingsMessages = {
   "appearanceExploration": "탐색 및 내보내기",
   "appearanceVisibilityHint": "표시 여부만 변경합니다. 활성 기능, 서비스 및 지도 추적 동작은 바뀌지 않습니다.",
   "appearanceMapFollowHint": "지도와 이미지 동기화가 활성화되어 있을 때 사용할 수 있습니다. 버튼을 숨겨도 동기화는 비활성화되지 않습니다.",
+  "appearanceCoverage": "지도 커버리지",
+  "appearanceImageTools": "이미지 도구",
+  "appearanceSharing": "공유 및 다운로드",
+  "hideFollowCameraHeading3d": "카메라 방향 따라가기 숨기기(3D)",
 
   "source": "원본",
   "selectMapWidget": "지도 위젯 선택",
