@@ -11,7 +11,7 @@ interface TileFeature {
 interface TileSource { length: number; feature(i: number): TileFeature }
 export interface TileHighlightHost {
   setSelectedVisible?(visible: boolean): void;
-  native?: (role: 'selected' | 'hover', id: string | null) => void;
+  native?: (role: 'selected' | 'hover', id: string | null) => void | Promise<void>;
   tiles(): HighlightTile[];
   zoom(): number;
   resolution?(): number;
@@ -135,9 +135,14 @@ export class TileSequenceHighlights {
     if (signature === state.signature) return state.task;
     this.cancelPending(role); state.signature = signature;
     if (host.native) {
-      try { host.native(role, id); }
-      catch (error) { state.signature = ''; host.warn(error); }
-      return state.task = Promise.resolve();
+      const failed = (error: unknown) => {
+        if (this.host === host && state.signature === signature) {
+          state.signature = '';
+          host.warn(error);
+        }
+      };
+      try { return state.task = Promise.resolve(host.native(role, id)).catch(failed); }
+      catch (error) { failed(error); return state.task = Promise.resolve(); }
     }
     if (!id) {
       state.graphics.clear(); host.replace(role, []);

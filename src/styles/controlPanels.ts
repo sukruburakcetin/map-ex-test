@@ -185,10 +185,19 @@ export const utilityDockCss = `
 .glass-image-utility-panel.mly-utility-dock .mly-dock-cloud-group:has(.is-loading) { min-width:0; max-width:100%; flex:0 1 auto; }
 .glass-image-utility-panel.mly-utility-dock .mly-dock-cloud.is-loading { width:auto !important; height:auto !important; min-height:30px; max-width:calc(100% - 18px); }
 
-/* Mobile-only minimize rail sits inside the same glass shell. */
-.glass-image-utility-panel.mly-utility-dock[data-mobile="true"]:not(.is-collapsed) { padding-left: 18px !important; }
-.glass-image-utility-panel.mly-utility-dock[data-mobile="true"] .mly-dock-collapse { position: absolute; top: 2px; left: 2px; width: 14px !important; height: calc(100% - 4px) !important; border: 0; border-right: 1px solid #a6cbb529; border-radius: 0; background: transparent; }
-.glass-image-utility-panel.mly-utility-dock[data-mobile="true"] .mly-dock-collapse svg { width: 18px !important; height: 16px !important; }
+/* Give the mobile disclosure a regular cell in the tool grid. */
+.glass-image-utility-panel.mly-utility-dock[data-mobile="true"] .mly-dock-collapse {
+  justify-self: end;
+  width: 24px !important;
+  height: 24px !important;
+  border: 1px solid var(--mly-theme-border, #a6cbb529);
+  border-radius: 5px;
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-viewer)
+  .glass-image-utility-panel.mly-utility-dock[data-mobile="true"] .utility-button.mly-dock-collapse[aria-expanded="true"] {
+  background-color: var(--mly-theme-control, #18382b) !important;
+  box-shadow: none !important;
+}
 .glass-image-utility-panel.mly-utility-dock[data-mobile="true"].is-collapsed { display: flex !important; width: max-content; }
 .glass-image-utility-panel.mly-utility-dock.is-collapsed > .utility-button:not(.mly-dock-collapse),
 .glass-image-utility-panel.mly-utility-dock.is-collapsed > .mly-dock-divider,
@@ -209,11 +218,6 @@ export const utilityDockCss = `
   .glass-image-utility-panel.mly-utility-dock .utility-button svg {
     width: 13px !important;
     height: 13px !important;
-  }
-  .glass-image-utility-panel.mly-utility-dock[data-mobile="true"]:not(.is-collapsed) { padding-left: 23px !important; }
-  .glass-image-utility-panel.mly-utility-dock[data-mobile="true"]:not(.is-collapsed) .mly-dock-collapse {
-    width: 20px !important;
-    height: calc(100% - 4px) !important;
   }
   .glass-image-utility-panel.mly-utility-dock[data-mobile="true"].is-collapsed .mly-dock-collapse {
     width: 24px !important;
@@ -237,11 +241,169 @@ export const mapSpriteLoadingCss=`
 `;
 
 
-/** Keep the collapsed title and SDK sequence controls in separate rows on tiny panes. */
+/** Keep SDK playback controls and their expanded panels inside the compact viewer lane. */
 export const viewerCompactPlaybackCss = `
+@container mly-viewer-pane (max-width: 480px) {
+  .mly-viewer-workspace .mapillary-sequence-container {
+    --mly-playback-gap: 6px;
+    --mly-playback-edge: var(--mly-viewer-edge, 6px);
+    --mly-playback-rail: 34px;
+    --mly-playback-start: calc(var(--mly-playback-edge) + var(--mly-playback-rail) + var(--mly-playback-gap));
+    --mly-playback-end: var(--mly-playback-gap);
+    --mly-playback-bar: min(100%, 104px);
+    --mly-playback-row: 28px;
+    --mly-playback-row-gap: 3px;
+    --mly-playback-stepper: calc(var(--mly-playback-bar) * .75);
+    width: auto;
+    direction: ltr;
+    container: mly-playback / inline-size;
+    /* The SDK lays out previous/play/next in physical left-to-right order. */
+    --mly-playback-left: var(--mly-playback-start);
+    --mly-playback-right: var(--mly-playback-end);
+    --mly-playback-footprint: var(--mly-playback-bar);
+    --mly-playback-center: clamp(calc(var(--mly-playback-footprint) / 2),
+      calc((100% + var(--mly-playback-right) - var(--mly-playback-left)) / 2),
+      calc(100% - var(--mly-playback-footprint) / 2));
+    left: var(--mly-playback-left);
+    right: var(--mly-playback-right);
+  }
+  .mly-viewer-workspace:has(> .mly-info-panel.is-open) .mapillary-sequence-container {
+    --mly-playback-end: calc(112px + var(--mly-playback-edge) + var(--mly-playback-gap));
+  }
+  .mly-viewer-workspace:has(> .mly-info-panel.is-open.is-wide) .mapillary-sequence-container {
+    --mly-playback-end: calc(168px + var(--mly-playback-edge) + var(--mly-playback-gap));
+  }
+  .mly-viewer-workspace:has(> .mly-info-panel[dir="rtl"]) .mapillary-sequence-container {
+    --mly-playback-left: max(var(--mly-playback-start), var(--mly-playback-end));
+    --mly-playback-right: var(--mly-playback-gap);
+  }
+  .mly-viewer-workspace .mapillary-sequence-container:has(> :is(.mapillary-sequence-playback, .mapillary-sequence-timeline):not(:empty)) {
+    --mly-playback-footprint: min(100%, 168px);
+  }
+  .mly-viewer-workspace .mapillary-sequence-container > .mapillary-sequence-stepper {
+    left: calc(var(--mly-playback-center) - var(--mly-playback-bar) / 2);
+    width: var(--mly-playback-stepper) !important;
+    height: var(--mly-playback-row) !important;
+    transform: none !important;
+  }
+  .mly-viewer-workspace .mapillary-sequence-container > .mapillary-sequence-controls {
+    left: calc(var(--mly-playback-center) + var(--mly-playback-bar) / 2);
+    width: calc(var(--mly-playback-bar) * .25) !important;
+    height: var(--mly-playback-row) !important;
+    transform: translateX(-100%) !important;
+  }
+  .mly-viewer-workspace .mapillary-sequence-controls > .mapillary-sequence-expander-button {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+  }
+  .mly-viewer-workspace .mapillary-sequence-controls:not(.mapillary-sequence-controls-expanded) >
+    :is(.mapillary-sequence-playback-button, .mapillary-sequence-timeline-button) {
+    display: none;
+  }
+  .mly-viewer-workspace .mapillary-sequence-controls-expanded >
+    :is(.mapillary-sequence-playback-button, .mapillary-sequence-timeline-button) {
+    position: absolute;
+    top: calc(var(--mly-playback-row) + var(--mly-playback-row-gap));
+    width: 200%;
+    height: var(--mly-playback-row);
+    border-radius: 5px;
+  }
+  .mly-viewer-workspace .mapillary-sequence-controls-expanded > .mapillary-sequence-playback-button { right: 200%; }
+  .mly-viewer-workspace .mapillary-sequence-controls-expanded > .mapillary-sequence-timeline-button { right: 0; }
+  .mly-viewer-workspace .mapillary-sequence-stepper .mapillary-sequence-icon {
+    max-width: 14px;
+    max-height: 14px;
+  }
+  .mly-viewer-workspace .mapillary-sequence-controls :is(.mapillary-sequence-fast-icon, .mapillary-sequence-fast-icon-gray,
+    .mapillary-sequence-timeline-icon, .mapillary-sequence-timeline-icon-gray) {
+    max-width: 16px;
+    max-height: 16px;
+  }
+  .mly-viewer-workspace .mapillary-sequence-container >
+    :is(.mapillary-sequence-playback, .mapillary-sequence-timeline):not(:empty) {
+    top: calc(2 * (var(--mly-playback-row) + var(--mly-playback-row-gap))) !important;
+    left: var(--mly-playback-center);
+    width: var(--mly-playback-footprint);
+    max-width: none;
+    min-width: 0;
+    height: auto;
+    padding: 2px;
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: var(--mly-playback-row);
+    border-radius: 6px;
+    background: var(--mly-theme-chrome, #11271e);
+    transform: translateX(-50%) !important;
+    transition: none;
+  }
+  .mly-viewer-workspace .mapillary-sequence-container > .mapillary-sequence-timeline:not(:empty) {
+    grid-template-columns: minmax(0, 1fr) 28px;
+  }
+  .mly-viewer-workspace :is(.mapillary-sequence-playback, .mapillary-sequence-timeline):not(:empty)
+    > :is(.mapillary-sequence-speed-container, .mapillary-sequence-position-container, .mapillary-sequence-position-container-inactive) {
+    min-width: 0;
+    padding: 0 5px;
+    box-sizing: border-box;
+    background: transparent;
+  }
+  .mly-viewer-workspace .mapillary-sequence-playback > .mapillary-sequence-speed-container {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .mly-viewer-workspace .mapillary-sequence-playback > :is(.mapillary-sequence-slow-container, .mapillary-sequence-fast-container) {
+    display: none;
+  }
+  .mly-viewer-workspace :is(.mapillary-sequence-speed, .mapillary-sequence-position) {
+    width: 100% !important;
+  }
+  .mly-viewer-workspace :is(.mapillary-sequence-playback, .mapillary-sequence-timeline)
+    > :is(.mapillary-sequence-switch-button, .mapillary-sequence-switch-button-inactive, .mapillary-sequence-close-button) {
+    width: 100%;
+    height: 28px;
+  }
+}
+@container mly-viewer-pane (280px < width <= 480px) {
+  .mly-viewer-workspace:has(> .mly-info-panel:not(.is-open)) .mapillary-sequence-container {
+    --mly-playback-end: calc(112px + var(--mly-playback-edge) + var(--mly-playback-gap));
+  }
+  .mly-viewer-workspace:has(> .mly-info-panel:not(.is-open).is-wide) .mapillary-sequence-container {
+    --mly-playback-end: calc(168px + var(--mly-playback-edge) + var(--mly-playback-gap));
+  }
+}
+@container mly-playback (min-width: 132px) {
+  .mly-viewer-workspace .mapillary-sequence-container > .mapillary-sequence-playback:not(:empty) {
+    grid-template-columns: 28px minmax(0, 1fr) 28px;
+  }
+  .mly-viewer-workspace .mapillary-sequence-playback > .mapillary-sequence-speed-container {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
 @container mly-viewer-pane (max-width: 280px) {
+  .mly-viewer-workspace:has(> .mly-info-panel.is-open:not(.is-wide)) .mapillary-sequence-container {
+    --mly-playback-end: calc(104px + var(--mly-playback-edge) + var(--mly-playback-gap));
+  }
   .mly-viewer-workspace:has(> .mly-info-panel:not(.is-open)) .mapillary-sequence-container {
     top: 30px;
+  }
+}
+@container mly-viewer-pane (max-width: 280px) or ((max-width: 480px) and (max-height: 200px)) {
+  .mly-viewer-workspace .mapillary-sequence-container { --mly-playback-rail: 28px; }
+}
+@container mly-viewer-pane (max-width: 300px) {
+  /* Keep a usable playback lane even with the InfoBox in wide mode. */
+  .mly-viewer-workspace:has(.mapillary-sequence-stepper) > .mly-info-panel.is-open.is-wide {
+    max-width: calc(100cqw - 120px);
+  }
+  .mly-viewer-workspace:has(> .mly-info-panel.is-open.is-wide) .mapillary-sequence-container {
+    --mly-playback-end: calc(min(168px, 100cqw - 120px) + var(--mly-playback-edge) + var(--mly-playback-gap));
+  }
+}
+@container mly-viewer-pane (max-width: 240px) {
+  .mly-viewer-workspace:has(.mapillary-sequence-stepper) > .mly-info-panel.is-open.is-wide > :is(.mly-info-header, .mly-info-body) {
+    zoom: 1;
   }
 }
 @container mly-viewer-pane (max-width: 280px) and (max-height: 200px) {

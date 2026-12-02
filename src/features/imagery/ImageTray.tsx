@@ -50,45 +50,27 @@ export function ImageTray({
   onSelectAssociated,
   onRetryAssociated,
 }: ImageTrayProps) {
+  const isNearby = state.imageTrayTab !== "object";
+  const nearbyLabel = <OwnedMessage source="Nearby ({value0})" values={{ value0: String(state.nearbyImages?.length ?? 0) }} />;
   return (
-    <div className="mapillary-image-tray" style={styles.container}>
+    <div className="mapillary-image-tray" style={isNearby ? styles.nearbyContainer : styles.container}>
       <style>{styles.responsiveCss}</style>
-      <div style={styles.header}>
-        <div
-          role="tablist"
-          aria-label={t("appImageSources")}
-          style={styles.tabs}
-        >
-          {(["nearby", "object"] as const)
-            .filter(
-              (tab) => tab === "nearby" || !!state.selectedFeatureMetadata,
-            )
-            .map((tab) => (
-              <button
-                className="mly-text-action"
-                key={tab}
-                role="tab"
-                aria-selected={(state.imageTrayTab || "nearby") === tab}
-                onClick={() => onChangeTab(tab)}
-                style={styles.tab((state.imageTrayTab || "nearby") === tab)}
-              >
-                {tab === "nearby" ? (
-                  <OwnedMessage
-                    source={"Nearby ({value0})"}
-                    values={{
-                      value0: String((state.nearbyImages || []).length),
-                    }}
-                  />
-                ) : (
-                  <OwnedMessage
-                    source={"Selected object ({value0})"}
-                    values={{ value0: String(state.alternateImages.length) }}
-                  />
-                )}
-              </button>
-            ))}
-        </div>
-        {state.imageTrayTab !== "object" && state.nearbyCanExpand && (
+      <div style={isNearby ? styles.nearbyHeader : styles.header}>
+        {state.selectedFeatureMetadata ? (
+          <div role="tablist" aria-label={t("appImageSources")} style={styles.tabs}>
+            {(["nearby", "object"] as const).map((tab) => {
+              const selected = (state.imageTrayTab || "nearby") === tab;
+              return (
+                <button className="mly-text-action" key={tab} role="tab" aria-selected={selected}
+                  onClick={() => onChangeTab(tab)} style={styles.tab(selected)}>
+                  {tab === "nearby" ? nearbyLabel :
+                    <OwnedMessage source="Selected object ({value0})" values={{ value0: String(state.alternateImages.length) }} />}
+                </button>
+              );
+            })}
+          </div>
+        ) : <span style={styles.nearbyTitle}>{nearbyLabel}</span>}
+        {isNearby && state.nearbyCanExpand && (
           <button
             className="mly-text-action"
             type="button"
@@ -100,7 +82,7 @@ export function ImageTray({
             {t("appNearbySearchMore")}
           </button>
         )}
-        <button type="button" onClick={onClose} style={styles.close} aria-label={t("uiClose")} title={t("uiClose")}>
+        <button type="button" onClick={onClose} style={isNearby ? styles.nearbyClose : styles.close} aria-label={t("uiClose")} title={t("uiClose")}>
           ✕
         </button>
       </div>
@@ -124,6 +106,7 @@ export function ImageTray({
           const isCurrent = selectedNearbyId
             ? img.id === selectedNearbyId
             : img.id === state.imageId;
+          const creator = img.creator?.username ?? "";
           const date = new Date(img.captured_at).toLocaleDateString(
             formatLocale,
             {
@@ -151,7 +134,7 @@ export function ImageTray({
                 />
               </div>
               <div style={styles.caption}>
-                <div style={styles.creator}>{img.creator?.username ?? ""}</div>
+                <div dir="auto" title={creator || undefined} style={styles.creator}>{creator}</div>
                 <div style={styles.captureDate}>{date}</div>
               </div>
             </div>

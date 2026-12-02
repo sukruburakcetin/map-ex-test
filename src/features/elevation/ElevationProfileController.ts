@@ -10,15 +10,17 @@ export interface ElevationProfileView {
   type: string;
   container?: HTMLElement | string | null;
   destroyed?: boolean;
+  when?(): PromiseLike<unknown>;
   map?: { ground?: { layers?: { length: number } } } | null;
   ui: { add(widget: any, position: string): unknown; remove(widget: any): unknown; move?(widget: any, position: string): unknown };
 }
-interface ProfileWidget extends ElevationIndicatorWidget {
-  profiles: any;
+type ProfileModel = ElevationIndicatorWidget['viewModel'] & {
+  profiles: ElevationIndicatorWidget['profiles'];
+  view: ElevationProfileView | null;
   input: any;
+  highlightEnabled: boolean;
   destroy(): void;
-  when?(): Promise<unknown>;
-}
+};
 type SDKConstructor = new (properties: any) => any;
 
 /** Generate profiles and the frame index from one immutable route snapshot.
@@ -26,7 +28,7 @@ type SDKConstructor = new (properties: any) => any;
  * SDK sample inspection cannot replace or move the active-image map marker.
  */
 export class ElevationProfileController {
-  widget: ProfileWidget | null = null;
+  private model: ProfileModel | null = null;
   private terrainSource: { destroy(): void } | null = null;
   private revision = 0;
   private view: ElevationProfileView | null = null;
@@ -41,7 +43,7 @@ export class ElevationProfileController {
     private readonly getFlowHost: () => HTMLElement | null = () => null, private readonly l10n: Presentation = englishPresentation) {}
 
   refreshLocale(): void {
-    for(const line of this.widget?.profiles.toArray() || []) if(line.title) line.title=this.l10n.text(line.title);
+    for(const line of this.model?.profiles.toArray() || []) if(line.title) line.title=this.l10n.text(line.title);
     this.chart?.refresh();
   }
   refreshLayout(): void { this.chart?.refreshLayout(); }
@@ -51,10 +53,10 @@ export class ElevationProfileController {
     this.chart?.setFrame(imageId);
   }
 
-  async update(view: ElevationProfileView, sequenceImages: readonly ElevationIndicatorImage[], isCurrent: () => boolean): Promise<void> {
-    if (!view.map || view.destroyed) { this.clear(); return; }
+  async update(view: ElevationProfileView, sequenceImages: readonly ElevationIndicatorImage[], isCurrent: () => boolean): Promise<void | false> {
+    if (!view.map || view.destroyed || !isCurrent()) return;
     const map = view.map;
-    if (this.view === view && this.images && sameProfileInput(this.images, sequenceImages)) { this.track(this.confirmedImageId); return; }
+    if (this.view === view && this.images && sameProfileInput(this.images, sequenceImages)) { this.track(this.confirmedImageId); this.refreshLayout(); return; }
     if (this.view === view && this.pendingImages && sameProfileInput(this.pendingImages, sequenceImages)) return;
     const confirmed = this.confirmedImageId;
     this.clear(); this.confirmedImageId = confirmed;
@@ -64,13 +66,18 @@ export class ElevationProfileController {
     this.pendingImages = snapshot;
     const request = ++this.revision;
     const current = () => request === this.revision && this.view === view && view.map === map && !view.destroyed && isCurrent();
-    const needsTerrainSource = !map.ground?.layers?.length;
+    let stage = "map readiness";
     try {
-      const [ElevationProfile, Polyline, geodesicUtils, reactiveUtils, ElevationLayer] = await this.loadModules([
-        'esri/widgets/ElevationProfile', 'esri/geometry/Polyline', 'esri/geometry/support/geodesicUtils', 'esri/core/reactiveUtils',
+      await view.when?.();
+      if (!current()) return;
+      const needsTerrainSource = !map.ground?.layers?.length;
+      stage = "SDK modules";
+      const [ElevationProfileViewModel, Polyline, geodesicUtils, reactiveUtils, ElevationLayer] = await this.loadModules([
+        'esri/widgets/ElevationProfile/ElevationProfileViewModel', 'esri/geometry/Polyline', 'esri/geometry/support/geodesicUtils', 'esri/core/reactiveUtils',
         ...(needsTerrainSource ? ['esri/layers/ElevationLayer'] : []),
       ]);
       if (!current()) return;
+      stage = "route geometry";
       const lengths: number[] = [];
       // The SDK uses ellipsoidal geodesic distances for geographic profile input.
       // Build once, in bounded batches; never scan the route during frame playback.
@@ -85,7 +92,7 @@ export class ElevationProfileController {
       }
       if (!current()) return;
       const index = frameDistanceIndex(snapshot, lengths);
-      if (!(index.total > 0)) { this.pendingImages = null; return; }
+      if (!(index.total > 0)) return false;
       const Graphic = this.getGraphic();
       // Camera curves use explicit per-frame metadata in the renderer. Native
       // terrain/infrastructure queries share the horizontal path, without fake Zs.
@@ -96,36 +103,72 @@ export class ElevationProfileController {
         ? { type: 'query', source: this.terrainSource, title: this.l10n.text('Terrain Surface'), color: '#2ecc71', viewVisualizationEnabled: false }
         : { type: 'ground', title: this.l10n.text('Terrain Surface'), color: '#2ecc71', viewVisualizationEnabled: false }];
       if (view.type === '3d') profiles.push({ type: 'view', title: this.l10n.text('3D Infrastructure'), color: '#3498db', viewVisualizationEnabled: false });
-      const doc = this.getFlowHost()?.ownerDocument || (typeof document !== 'undefined' ? document : null);
-      const renderContainer = doc?.createElement('div');
-      this.widget = new ElevationProfile({ container: renderContainer, view, profiles, input: inputGraphic, unit: 'meters', unitOptions: ['meters'],
-        visibleElements: { chart: false, selectButton: false, sketchButton: false, settingsButton: false, clearButton: false, uniformChartScalingToggle: false } });
-      this.widget!.viewModel.hoveredChartPosition = null;
-      this.images = snapshot; this.pendingImages = null;
-      const widget = this.widget!;
-      const container = typeof view.container === 'string' ? document.getElementById(view.container) : view.container || null;
-      this.dock = new ProfileFlowDock(view, widget, this.getFlowHost);
-      const node = widget.container;
-      const win = node && typeof node !== 'string' ? node.ownerDocument.defaultView : null;
+      const doc = this.getFlowHost()?.ownerDocument ||
+        (typeof view.container === 'object' ? view.container?.ownerDocument : null) ||
+        (typeof document !== 'undefined' ? document : null);
+      if (!doc) return false;
+      const renderContainer = doc.createElement('div');
+      renderContainer.className = 'mly-elevation-profile-panel';
+      stage = "sampling model";
+      // SceneView can read updating immediately when the model registers.
+      // Finish SDK construction before assigning the view so the sketch tool exists.
+      const model: ProfileModel = new ElevationProfileViewModel({ profiles, unit: 'meters', unitOptions: ['meters'] });
+      this.model = model;
+      model.view = view;
+      let samplingFailed = false;
+      const presentation = {
+        container: renderContainer,
+        get profiles() { return model.profiles; },
+        viewModel: {
+          get progress() { return samplingFailed ? 1 : model.progress; },
+          get hoveredChartPosition() { return model.hoveredChartPosition; },
+          set hoveredChartPosition(value) { model.hoveredChartPosition = value; },
+        },
+      };
+      stage = "chart mount";
+      const container = typeof view.container === 'string' ? doc.getElementById(view.container) : view.container || null;
+      this.dock = new ProfileFlowDock(view, presentation, this.getFlowHost);
+      const win = doc.defaultView;
       this.dock.place(win ? useFlowProfile(container, this.getFlowHost(), win) : false);
-      await widget.when?.();
-      if (!current()) return;
-      this.chart = new ProfileFrameChart(widget, index, {
+      this.chart = new ProfileFrameChart(presentation, index, {
         container,
         getDock: this.getFlowHost,
         getExpanded: () => this.mobileExpanded,
         setExpanded: expanded => { this.mobileExpanded = expanded; },
         move: mobile => {
-          if (view.destroyed || this.widget !== widget) return;
+          if (view.destroyed || this.model !== model) return;
           try { this.dock?.place(mobile); }
           catch (error) { if (!view.destroyed) console.warn('[Mapillary profile] Could not reposition profile:', error); }
         },
       }, this.l10n);
       this.chart.setFrame(this.confirmedImageId);
-      this.chartWatch = reactiveUtils.watch(() => [this.widget?.viewModel.progress,
-        ...this.widget?.profiles.toArray().flatMap((line: any) => [line.visible, line.samples]) || []], () => this.chart?.refresh());
+      this.images = snapshot;
+      const startSampling = () => {
+        model.highlightEnabled = false;
+        if (!this.chartWatch) this.chartWatch = reactiveUtils.watch(() => [model.progress,
+          ...model.profiles.toArray().flatMap(line => [line.visible, line.samples])], () => this.chart?.refresh());
+        model.input = inputGraphic;
+      };
+      try { startSampling(); }
+      catch (error) {
+        console.warn('[Mapillary profile] sampling setup; retrying:', error);
+        setTimeout(() => {
+          // The workflow finishes once the panel mounts. The chart owner,
+          // rather than that short-lived workflow token, owns sampling.
+          if (request !== this.revision || this.model !== model || view.map !== map || view.destroyed) return;
+          try { startSampling(); }
+          catch (retryError) {
+            samplingFailed = true;
+            this.chart?.refresh();
+            console.warn('[Mapillary profile] sampling setup failed:', retryError);
+          }
+        }, 250);
+      }
     } catch (error) {
-      if (current()) { this.clear(); throw error; }
+      if (request !== this.revision || this.view !== view) return;
+      const stillCurrent = current();
+      this.clear(view, true);
+      if (stillCurrent) throw Object.assign(new Error(`Elevation profile ${stage} failed`), { cause: error });
     } finally {
       if (request === this.revision) this.pendingImages = null;
     }
@@ -136,12 +179,11 @@ export class ElevationProfileController {
     ++this.revision;
     this.chartWatch?.remove(); this.chartWatch = null;
     this.chart?.dispose(); this.chart = null;
-    const widget = this.widget, view = this.view, dock = this.dock; this.dock = null;
-    this.widget = null; this.view = null; this.images = null; this.pendingImages = null; this.confirmedImageId = null;
+    const model = this.model, dock = this.dock;
+    this.dock = null;
+    this.model = null; this.view = null; this.images = null; this.pendingImages = null; this.confirmedImageId = null;
     try {
-      if (widget) {
-        try { if (dock) dock.dispose(); else view?.ui.remove(widget); } finally { widget.destroy(); }
-      }
+      try { dock?.dispose(); } finally { model?.destroy(); }
     } catch (error) { if (!transferring) throw error; }
     finally { this.terrainSource?.destroy(); this.terrainSource = null; }
   }

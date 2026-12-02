@@ -18,17 +18,6 @@ export const infoStatusGlobeStyle: React.CSSProperties = { marginRight: "4px" };
 export const infoStatusCoordinatesStyle: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "2px", width: "100%", opacity: 0.9, padding: "2px 0", background: "transparent", border: "none", borderRadius: 3, color: "inherit", font: "inherit", textAlign: "left", cursor: "copy", userSelect: "text" };
 export const infoStatusCoordinateRowStyle: React.CSSProperties = { display: "flex", alignItems: "center" };
 export const infoStatusCoordinateLabelStyle: React.CSSProperties = { width: "25px", fontSize: "10px", color: "var(--mly-theme-muted, #aaa)" };
-export const infoStatusCreatorStyle: React.CSSProperties = {
-    marginTop: "4px",
-    padding: "1px 3px",
-    background: "rgba(55, 213, 130, 0.2)",
-    border: "1px solid rgba(55, 213, 130, 0.4)",
-    borderRadius: "3px",
-    fontSize: "10px",
-    color: "var(--mly-theme-accent, #37d582)",
-    textAlign: "center",
-};
-
 /** Discovery footer styles; compact-container overrides remain in the InfoBox shell. */
 export function infoFooterPanelStyle(isOverflowing: boolean, canScrollDown: boolean): React.CSSProperties { return { pointerEvents: "auto", width: 96, boxSizing: "border-box", marginTop: 3, marginRight: isOverflowing ? 4 : 0, alignSelf: "flex-end", flexShrink: 0, borderRadius: 5, border: "1px solid var(--mly-theme-border, rgba(167,213,190,0.25))", background: "var(--mly-theme-chrome, rgba(18,31,27,0.94))", boxShadow: canScrollDown ? "0 -5px 8px var(--mly-theme-chrome, rgba(18,31,27,0.35))" : "none" }; }
 export const infoFooterRowStyle: React.CSSProperties = { display: "grid", gap: 2, minWidth: 0 };
@@ -104,6 +93,11 @@ export const infoDetailsCss = `
 .mly-info-panel .info-box button > span { font-size: inherit !important; }
 .mly-info-panel .mly-image-coordinates summary, .mly-info-panel .mly-info-more summary { cursor: pointer; padding: 6px 4px; font-size: 11px; color: var(--mly-theme-muted, #c7dfd0); }
 .mly-info-panel .mly-info-more { border-top: 1px solid var(--mly-theme-border, #ffffff16); margin-top: 3px; }
+.mly-info-panel .mly-info-section,
+.mly-info-panel .mly-info-coverage { min-width:0; border-top:1px solid var(--mly-theme-border, #ffffff26); }
+.mly-info-panel .mly-info-section > summary { cursor:pointer; padding:5px 6px; font-size:11px; font-weight:600; line-height:1.35; overflow-wrap:anywhere; }
+.mly-info-panel .mly-info-section { padding-inline:4px; box-sizing:border-box; }
+.mly-info-panel .mly-info-scene > summary { padding-inline:3px; font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .mly-info-panel .mly-info-footer { width: 100% !important; margin-right: 0 !important; }
 .mly-info-panel .mly-info-footer button { min-height: 24px !important; font-size: 10px !important; }
 .mly-info-panel button:focus-visible, .mly-info-panel summary:focus-visible { outline: 2px solid var(--mly-theme-accent, #b4f3ca); outline-offset: -2px; }
@@ -198,18 +192,67 @@ export const infoDetailsCss = `
 }
 
 /* Every disclosure tool shares the infobox content width, including its scrollbar gutter. */
-.mly-info-panel .mly-info-more { min-width: 0; max-width: 100%; }
-.mly-info-panel .mly-info-more > :not(summary) { width: 100% !important; max-width: 100%; min-width: 0; box-sizing: border-box; flex-shrink: 0; }
-.mly-info-panel .mly-info-more :is(div,span,label,button,select,input) { min-width: 0; box-sizing: border-box; }
-.mly-info-panel .mly-info-more :is(button,select,input[type="range"]) { max-width: 100%; }
-.mly-info-panel .mly-info-more button { white-space: normal; overflow-wrap: anywhere; }
-.mly-info-panel .mly-info-more button > span { white-space: normal !important; overflow-wrap: anywhere; }
+.mly-info-panel :is(.mly-info-more, .mly-info-section) { min-width: 0; max-width: 100%; }
+.mly-info-panel :is(.mly-info-more, .mly-info-section) > :not(summary) { width: 100% !important; max-width: 100%; min-width: 0; box-sizing: border-box; flex-shrink: 0; }
+.mly-info-panel :is(.mly-info-more, .mly-info-section) :is(div,span,label,button,select,input) { min-width: 0; box-sizing: border-box; }
+.mly-info-panel :is(.mly-info-more, .mly-info-section) :is(button,select,input[type="range"]) { max-width: 100%; }
+.mly-info-panel :is(.mly-info-more, .mly-info-section) button { white-space: normal; overflow-wrap: anywhere; }
+.mly-info-panel :is(.mly-info-more, .mly-info-section) button > span { white-space: normal !important; overflow-wrap: anywhere; }
+/* Task cards use separate accents and surfaces while inheriting theme text. */
+.mly-info-panel :is(.mly-info-coverage, .mly-info-route, .mly-info-point-cloud, .mly-info-scene, .mly-cloud-settings, .mly-cloud-tools) {
+  border: 1px solid var(--mly-theme-border, #ffffff26);
+  border-radius: 6px;
+  padding-inline: 4px;
+}
+.mly-info-panel :is(.mly-info-coverage, .mly-info-route, .mly-info-point-cloud, .mly-info-scene) {
+  margin-block: 5px 0;
+  border-inline-start: 3px solid var(--mly-task-accent);
+  background: color-mix(in srgb, var(--mly-task-accent) 14%, var(--mly-theme-chrome, #11271e));
+}
+.mly-info-panel .mly-info-coverage { --mly-task-accent: #429e73; padding-block: 3px; }
+.mly-info-panel .mly-info-route { --mly-task-accent: #5b91d1; margin-block-start: 4px; }
+.mly-info-panel .mly-info-point-cloud { --mly-task-accent: #b48a45; }
+.mly-info-panel .mly-info-scene { --mly-task-accent: #9a7dbb; }
+.mly-info-panel .mly-cloud-tools {
+  background: var(--mly-theme-chrome, #11271e);
+  display: grid;
+  gap: 3px;
+  margin-block: 4px;
+  padding: 2px;
+}
+.mly-info-panel .mly-cloud-tools > * { width: 100% !important; margin-block: 0 !important; padding-inline: 3px !important; }
+.mly-info-panel .mly-cloud-tools .mly-tool-heading { gap: 3px; }
+.mly-info-panel .mly-cloud-tools .mly-tool-text { font-size: 9px; overflow-wrap: normal; }
+@container mly-info (max-width: 125px) {
+  .mly-info-panel .mly-cloud-tools .mly-tool-heading > svg { display: none; }
+  .mly-info-panel .mly-cloud-tools .mly-tool-text { overflow-wrap: anywhere; }
+}
+.mly-info-panel .mly-cloud-settings {
+  background: var(--mly-theme-control, #18382b);
+  margin-block: 4px;
+}
+.mly-info-panel .mly-cloud-settings > summary { padding: 4px 2px; font-size: 10px; }
+.mly-info-panel .mly-cloud-settings[open] { padding-block-end: 4px; }
+.mly-info-panel .mly-cloud-calibration { box-shadow: none !important; }
+.mly-info-panel .mly-cloud-calibration .mly-calibration-toggle { padding-inline: 2px !important; }
+.mly-info-panel .mly-calibration-toggle .mly-tool-heading { gap: 3px; }
+.mly-info-panel .mly-calibration-toggle .mly-tool-text { font-size: 9px; }
+@container mly-info (max-width: 125px) {
+  .mly-info-panel .mly-calibration-toggle .mly-tool-heading > svg { display: none; }
+}
+.mly-info-panel .mly-cloud-calibration .mly-calibration-reset {
+  font-size: 8px !important;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  width: 100%;
+  padding: 0 1px;
+}
 .mly-info-panel .mly-cloud-export > :is(button,select) { width: 100% !important; }
 .mly-info-panel .mly-info-footer button { min-width: 0; box-sizing: border-box; text-align: center; }
 /* Keep icon/text spacing while permitting labels to wrap independently of switches. */
-.mly-info-panel .mly-info-more .mly-tool-heading { display: inline-flex !important; align-items: center; gap: 5px; flex: 1; min-width: 0; text-align: left; }
-.mly-info-panel .mly-info-more .mly-tool-heading > svg { flex: 0 0 auto; }
-.mly-info-panel .mly-info-more .mly-tool-text { display: block; min-width: 0; line-height: 1.3; }
+.mly-info-panel :is(.mly-info-more, .mly-info-section) .mly-tool-heading { display: inline-flex !important; align-items: center; gap: 5px; flex: 1; min-width: 0; text-align: left; }
+.mly-info-panel :is(.mly-info-more, .mly-info-section) .mly-tool-heading > svg { flex: 0 0 auto; }
+.mly-info-panel :is(.mly-info-more, .mly-info-section) .mly-tool-text { display: block; min-width: 0; line-height: 1.3; }
 /* Width expansion is available in narrow controllers and on touch screens too. */
 .mly-info-width-toggle { flex-basis: 24px; min-height: 28px; }
 `;
@@ -245,4 +288,118 @@ export const imageInformationCss = `
 .mly-image-information-group { margin-block-start: 5px; border-top: 1px solid var(--mly-theme-border, #8ab89b2e); }
 .mly-image-information-group > summary { padding-block: 5px; cursor: pointer; font-weight: 600; }
 .mly-image-information .mly-text-action { min-height: 26px; text-align: start; overflow-wrap: anywhere; white-space: normal; }
+`;
+
+/** Task navigation keeps the location header and each page's scroll area independent. */
+export const infoTaskNavigationCss = `
+.mly-info-panel.is-open[style*="--mly-info-dock-limit"] {
+  max-height: var(--mly-info-dock-limit) !important;
+}
+.mly-info-panel :is(.mly-task-list, .mly-task-content) { width: 100%; min-width: 0; box-sizing: border-box; }
+.mly-info-panel .mly-task-list { display: grid; padding: 0 3px 4px; }
+.mly-info-panel :is(.mly-task-link, .mly-task-back) {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 5px 4px;
+  min-height: 32px;
+  border: 0;
+  border-block-start: 1px solid var(--mly-theme-border, #ffffff26);
+  background: transparent;
+  color: var(--mly-theme-text, #effaf4);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.mly-info-panel .mly-task-back {
+  justify-content: flex-start;
+  flex-shrink: 0;
+  font-weight: 650;
+  background: var(--mly-theme-control, #18382b);
+}
+.mly-info-panel .mly-task-link {
+  gap: 2px;
+  padding-inline: 2px;
+  font-size: 11px;
+  overflow-wrap: break-word;
+}
+.mly-info-panel .mly-task-link > span:first-child { min-width: 0; }
+@container mly-info (max-width: 105px) {
+  .mly-info-panel .mly-task-list { padding-inline: 1px; }
+  .mly-info-panel .mly-task-link {
+    padding-inline: 1px;
+    gap: 1px;
+    font-size: 9.5px;
+  }
+}
+@media (width > 480px) and (hover: hover) and (pointer: fine) {
+  .mly-info-panel .mly-task-link {
+    gap: 2px;
+    padding-inline: 2px;
+    font-size: 12px;
+    font-weight: 350;
+  }
+}
+.mly-info-panel .mly-task-chevron { flex-shrink: 0; font-size: 16px; line-height: 1; }
+.mly-info-panel[dir="rtl"] .mly-task-chevron { transform: scaleX(-1); }
+.mly-info-panel :is(.mly-task-link, .mly-task-back):hover { background: var(--mly-theme-hover, #24533d); }
+.mly-info-panel :is(.mly-info-coverage, .mly-task-content.mly-info-section, .mly-task-content.mly-info-route) {
+  width: 100%;
+  box-sizing: border-box;
+  background: transparent;
+  border: 0;
+  margin: 0;
+  padding: 4px;
+}
+.mly-info-panel .mly-info-coverage .mly-coverage-results { box-shadow: none !important; border: 0 !important; }
+.mly-info-panel .mly-info-coverage .mly-coverage-map-toggle {
+  background: var(--mly-theme-control, #18382b) !important;
+  color: var(--mly-theme-text, #effaf4);
+  border-color: var(--mly-theme-border, #5d8871);
+  box-shadow: none;
+}
+.mly-info-panel .mly-coverage-clear {
+  width: 100%;
+  min-height: 30px;
+  padding: 3px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--mly-theme-text, #effaf4);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.mly-info-panel .mly-task-content .mly-cloud-tools { border: 0; padding-inline: 0; background: transparent; }
+@media (max-width: 480px), (any-pointer: coarse) {
+  .mly-info-panel { font-size: 10px; }
+  .mly-info-panel :is(.mly-info-toggle, .mly-task-back) { font-size: 11px; }
+  .mly-info-panel :is(.mly-task-link, .mly-task-back) { min-height: 30px; padding-block: 2px; }
+  .mly-info-panel .mly-info-quick button { font-size: 10px !important; }
+  .mly-info-panel .mly-info-coverage {
+    --mly-coverage-card-padding: 2px 2px 3px;
+    --mly-coverage-copy-size: 10px;
+    --mly-coverage-copy-leading: 1.25;
+    --mly-coverage-copy-padding: 0 0 2px;
+    --mly-coverage-tier-gap: 2px;
+    --mly-coverage-total-size: 12px;
+  }
+  .mly-info-panel .mly-info-coverage :is(.mly-coverage-scan, .mly-coverage-classification-progress) { margin-block: 3px 4px; }
+  .mly-info-panel .mly-info-coverage button.mly-coverage-action { font-size: 10px; }
+  .mly-info-panel .mly-image-information { font-size: 10px; line-height: 1.3; }
+  .mly-info-panel .mly-image-information-group > summary { padding-block: 3px; }
+  .mly-info-panel .mly-task-content :is(.info-box, .info-box button) { font-size: 10px !important; }
+  .mly-info-panel .mly-task-content :is(.mly-info-section > summary, .mly-image-coordinates > summary) { font-size: 10px; }
+}
+@media (any-pointer: coarse) {
+  .mly-info-panel .mly-info-quick button { min-height: 32px; }
+  @container mly-info (width < 100px) {
+    .mly-info-panel .mly-info-quick { grid-template-columns: 1fr; }
+  }
+}
 `;

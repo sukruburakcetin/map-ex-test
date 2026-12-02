@@ -4,6 +4,7 @@ export type LiveSequenceFrame = SequenceCoordinate & { sequenceId: string };
 export interface ViewerFrameImage {
   id?: string | number;
   sequenceId?: string | null;
+  capturedAt?: number;
   originalLngLat?: { lng: number; lat: number } | null;
   lngLat?: { lng: number; lat: number } | null;
 }
@@ -98,7 +99,9 @@ export class LiveSequenceFrames {
     }
     if (revision !== this.revision || !point || !sequenceId) return null;
     if (sequenceId !== this.sequenceId) { this.known.clear(); this.ordinals.clear(); this.complete = null; this.sequenceId = sequenceId; this.local = []; }
-    const frame = { ...point, id, sequenceId };
+    const capturedAt = image.capturedAt;
+    const frame = { ...point, id, sequenceId,
+      captured_at: typeof capturedAt === 'number' && Number.isFinite(capturedAt) && capturedAt > 0 ? capturedAt : point.captured_at };
     this.known.set(id, frame); this.current = frame;
     if (!this.complete && this.known.size > 384) {
       const oldest = this.known.keys().next().value; if (oldest !== undefined && oldest !== id) this.known.delete(oldest);

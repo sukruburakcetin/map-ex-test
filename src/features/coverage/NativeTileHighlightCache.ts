@@ -21,13 +21,40 @@ export class NativeTileHighlightCache<L extends NativeHighlightLayer> {
     }
   }
 
-  constructor(private host: NativeHighlightHost<L>, private style: any) {}
-  show(role: 'selected' | 'hover', sequenceId: string | null): void {
+  private pendingHover: { timer: ReturnType<typeof setTimeout>; resolve: () => void } | null = null;
+
+  constructor(private host: NativeHighlightHost<L>, private style: any, private coldHoverDelay = 0) {}
+
+  private cancelPendingHover(): void {
+    if (!this.pendingHover) return;
+    clearTimeout(this.pendingHover.timer);
+    this.pendingHover.resolve();
+    this.pendingHover = null;
+  }
+
+  show(role: 'selected' | 'hover', sequenceId: string | null): void | Promise<void> {
     const key = sequenceId ? `${role}:${sequenceId}` : null;
     if (role === 'selected') this.selectedKey = key;
     const visible = role === 'hover' || this.selectedVisible;
     for (const [entryKey, entry] of this.entries) if (entry.role === role) entry.layer.visible = visible && entryKey === key;
-    if (!key || !sequenceId) return;
+    if (role === 'hover') {
+      this.cancelPendingHover();
+      // Avoid attaching native layers for sequences briefly crossed by the pointer.
+      if (key && sequenceId && this.coldHoverDelay > 0 && !this.entries.has(key)) {
+        return new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            this.pendingHover = null;
+            try { this.showNow(role, key, sequenceId, visible); resolve(); }
+            catch (error) { reject(error); }
+          }, this.coldHoverDelay);
+          this.pendingHover = { timer, resolve };
+        });
+      }
+    }
+    if (key && sequenceId) this.showNow(role, key, sequenceId, visible);
+  }
+
+  private showNow(role: 'selected' | 'hover', key: string, sequenceId: string, visible: boolean): void {
     let entry = this.entries.get(key);
     if (entry) this.entries.delete(key);
     else {
@@ -52,6 +79,7 @@ export class NativeTileHighlightCache<L extends NativeHighlightLayer> {
     }
   }
   dispose(): void {
+    this.cancelPendingHover();
     for (const { layer } of this.entries.values()) { this.host.remove(layer); layer.destroy(); }
     this.entries.clear();
   }

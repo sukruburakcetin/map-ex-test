@@ -24,7 +24,13 @@ export interface ProfileMobileLayout {
   move(mobile: boolean): void;
 }
 const mobileProfileCss = `
-.mly-profile-header, .mly-profile-summary, .mly-profile-mobile-altitudes, .mly-profile-mobile-toolbar, .mly-profile-mobile-layers { display: none; }
+.mly-profile-header, .mly-profile-summary, .mly-profile-mobile-altitudes, .mly-profile-mobile-toolbar, .mly-profile-mobile-options { display: none; }
+.mly-elevation-profile-panel { box-sizing:border-box; width:min(310px, 46vw); max-width:100%; max-height:min(360px, calc(48vh - 44px)); margin-block-start:44px !important; overflow:auto; border-radius:6px; background:var(--calcite-color-foreground-1, #fff); color:var(--calcite-color-text-1, #242424); }
+.mly-elevation-profile-panel .esri-elevation-profile__main-container,
+.mly-elevation-profile-panel .esri-elevation-profile__header,
+.mly-elevation-profile-panel .esri-elevation-profile-legend { display:none !important; }
+.mly-profile-desktop-layers { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:2px 4px; padding-block:4px; }
+.mly-profile-mobile .mly-profile-desktop-layers { display:none; }
 /* The flow wrapper belongs to React, so SDK class/style updates cannot reset it. */
 .mly-profile-flow-dock > *,
 .mly-profile-flow-dock .esri-elevation-profile,
@@ -44,45 +50,52 @@ const mobileProfileCss = `
 .mly-profile-summary-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mly-profile-mobile:not(.mly-profile-collapsed) .mly-profile-summary-label { white-space: normal; }
 .mly-profile-summary-values { font-size: 10px; font-weight: 400; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mly-profile-mobile:not(.mly-profile-collapsed) .mly-profile-summary-values { display: none; }
 .mly-profile-mobile .mly-profile-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px; }
 .mly-profile-mobile.mly-profile-collapsed .mly-profile-body { display: none; }
 .mly-profile-mobile .mly-profile-frame-label, .mly-profile-mobile .mly-profile-desktop-controls { display: none !important; }
-.mly-profile-mobile .mly-profile-mobile-altitudes { display: flex; flex-wrap: wrap; gap: 4px 10px; min-height: 28px; align-items: center; padding: 4px; font-size: 11px; line-height: 1.3; }
+.mly-profile-mobile .mly-profile-mobile-altitudes { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 2px 8px; align-items: center; padding: 3px 2px; font-size: 10px; line-height: 1.25; }
 .mly-profile-mobile .mly-profile-loading:empty { display: none; }
 .mly-profile-mobile .mly-profile-loading { display: none; }
 .mly-profile-mobile .mly-profile-summary[aria-busy="true"]::after { content: "…"; }
 .mly-profile-plot { position: relative; flex: 0 0 auto; }
-.mly-profile-mobile .mly-profile-inspection { position: absolute; left: 48px; right: 4px; bottom: 22px; min-height: 0 !important; max-height: 40px; overflow: auto; padding: 2px 4px !important; font-size: 10px !important; background: var(--calcite-color-foreground-1, #faf8f8); opacity: .95 !important; pointer-events: none; }
-.mly-profile-mobile .mly-profile-inspection:empty { display: none; }
-.mly-profile-mobile .mly-profile-mobile-toolbar { display: flex; align-items: center; gap: 0; height: 44px; flex: 0 0 auto; }
-.mly-profile-mobile.mly-profile-collapsed .mly-profile-mobile-toolbar { display: none; }
-.mly-profile-mobile-toolbar button { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; color: inherit; background: transparent; border: 0; border-radius: 4px; font: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
-.mly-profile-mobile-toolbar button:hover, .mly-profile-mobile-toolbar button[aria-expanded="true"] { background: rgba(127,127,127,.12); }
-.mly-profile-mobile-toolbar button:focus-visible { outline: 2px solid #1684c4; outline-offset: -3px; }
-.mly-profile-mobile-toolbar svg { width: 18px; height: 18px; pointer-events: none; }
-.mly-profile-mobile .mly-profile-mobile-layers:not([hidden]) { display: block; flex: 0 0 auto; max-height: max(44px, calc(var(--mly-profile-max-height) - 44px)); overflow-y: auto; overscroll-behavior: contain; }
-.mly-profile-mobile-layers label { display: flex; align-items: center; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 6px 8px; font-size: 11px; line-height: 1.3; cursor: pointer; }
-.mly-profile-mobile-layers input { width: 18px; height: 18px; flex-shrink: 0; margin: 0; }
+.mly-profile-mobile .mly-profile-inspection {
+  box-sizing:border-box; min-height:18px !important; max-height:38px; overflow:auto;
+  padding:2px 4px !important; font-size:8px !important;
+  border-top:1px solid var(--calcite-color-border-2,#ddd);
+}
+.mly-profile-mobile .mly-profile-mobile-toolbar { display:flex; align-items:center; gap:3px; min-height:30px; flex:0 0 auto; }
+.mly-profile-mobile-toolbar > button { display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; width:44px; min-height:30px; padding:0; color:inherit; background:transparent; border:0; border-radius:4px; font:inherit; font-size:18px; cursor:pointer; }
+.mly-profile-mobile .mly-profile-mobile-toolbar button:hover { background:rgba(127,127,127,.12); }
+.mly-profile-mobile .mly-profile-mobile-toolbar button:focus-visible { outline:2px solid #1684c4; outline-offset:-3px; }
+.mly-profile-mobile:has(.mly-profile-mobile-options:not([hidden])) { max-height:min(148px, var(--mly-profile-max-height)); }
+.mly-profile-mobile:has(.mly-profile-mobile-options:not([hidden])) .mly-profile-body > :not(.mly-profile-mobile-toolbar, .mly-profile-mobile-options),
+.mly-profile-mobile:has(.mly-profile-mobile-options:not([hidden])) .mly-profile-mobile-toolbar > button:not(.mly-profile-options-toggle) { display:none; }
+.mly-profile-mobile:has(.mly-profile-mobile-options:not([hidden])) .mly-profile-mobile-toolbar,
+.mly-profile-mobile:has(.mly-profile-mobile-options:not([hidden])) .mly-profile-options-toggle { min-height:30px; }
+.mly-profile-mobile .mly-profile-mobile-options:not([hidden]) { display:block; flex:0 0 auto; min-width:0; border-top:1px solid var(--calcite-color-border-2,#ddd); container-type:inline-size; }
+.mly-profile-mobile-toolbar > .mly-profile-options-toggle { width:auto; padding-inline:8px; margin-inline-start:auto; font-size:11px; font-weight:600; }
+.mly-profile-mobile-options .mly-profile-reset-view { width:100%; min-height:30px; padding:2px 4px; color:inherit; background:transparent; border:1px solid var(--calcite-color-border-2,#ddd); border-radius:4px; font:inherit; font-size:10px; cursor:pointer; }
+.mly-profile-mobile-layers { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px 6px; }
+.mly-profile-mobile-layers label { display:flex; align-items:center; gap:5px; min-width:0; min-height:30px; padding:3px 4px; box-sizing:border-box; font-size:10px; line-height:1.25; overflow-wrap:anywhere; cursor:pointer; }
+.mly-profile-mobile-layers input { width:15px; height:15px; flex-shrink:0; margin:0; }
+@container (max-width: 210px) {
+  .mly-profile-mobile-layers { grid-template-columns:minmax(0,1fr); }
+}
 `;
 /** Own the distance axis instead of inferring it from SDK SVG/canvas internals.
- * The SDK still owns profile generation, progress UI, legend and statistics.
+ * The SDK supplies terrain and infrastructure samples for the custom chart and its layer controls.
  * Native sampled map inspection is disabled: the existing active-image marker
  * remains the sole frame marker. Inspecting this chart never navigates the map.
  */
 export class ProfileFrameChart {
   private host: HTMLDivElement | null = null;
-  private native: HTMLElement | null = null;
-  private nativeDisplay = '';
-  private main: HTMLElement | null = null;
-  private mainHeight = '';
-  private mainHeightPriority = '';
   private svg: SVGSVGElement | null = null;
   private frameLabel: HTMLDivElement | null = null;
   private loadingLabel: HTMLDivElement | null = null;
   private inspectLabel: HTMLDivElement | null = null;
   private frameLine: SVGLineElement | null = null;
   private inspectionLine: SVGLineElement | null = null;
+  private mobileInspectionDistance: number | null = null;
   private observer: MutationObserver | null = null;
   private resize: ResizeObserver | null = null;
   private raf: number | null = null;
@@ -93,7 +106,7 @@ export class ProfileFrameChart {
   private width = 440;
   private start = 0;
   private end: number;
-  private height = 200;
+  private height = 150;
   private mobile = false;
   private mobileExpanded = false;
   private mobileSummary: HTMLSpanElement | null = null;
@@ -125,8 +138,8 @@ export class ProfileFrameChart {
     if (!win) return;
     this.observer = new win.MutationObserver(() => {
       // SDK legend/status updates do not change profile geometry. Remount only
-      // if its chart node was replaced; sample changes have their own watch.
-      if (!this.host || !this.root?.contains(this.host) || !this.native || !this.root.contains(this.native)) this.refresh();
+      // if the SDK replaced the root contents; sample changes have their own watch.
+      if (!this.host || !this.root?.contains(this.host)) this.refresh();
     });
     this.observer.observe(this.root, { childList: true, subtree: true });
     this.mobileExpanded = this.layout?.getExpanded() ?? false;
@@ -140,20 +153,9 @@ export class ProfileFrameChart {
   }
   private mount(): void {
     if (!this.root || this.disposed) return;
-    const native = this.root.querySelector<HTMLElement>('.esri-elevation-profile__chart-container');
-    if (!native) return;
-    if (this.host && this.root.contains(this.host) && this.native === native) return;
-    this.restoreNative(); this.host?.remove(); this.resize?.disconnect();
-    this.native = native; this.nativeDisplay = native.style.display; native.style.display = 'none';
-    // ArcGIS fixes this flex wrapper at --chart-height (180px). The custom
-    // label, controls, chart and inspection text must all participate in flow.
-    this.main = native.closest<HTMLElement>('.esri-elevation-profile__main-container');
-    if (this.main) {
-      this.mainHeight = this.main.style.getPropertyValue('height');
-      this.mainHeightPriority = this.main.style.getPropertyPriority('height');
-      this.main.style.setProperty('height', 'auto', 'important');
-    }
-    const doc = native.ownerDocument, host = doc.createElement('div'); this.host = host;
+    if (this.host && this.root.contains(this.host)) return;
+    this.host?.remove(); this.resize?.disconnect();
+    const doc = this.root.ownerDocument, host = doc.createElement('div'); this.host = host;
     host.className = 'mly-profile-frame-chart';
     Object.assign(host.style, { padding: '4px 8px 0', boxSizing: 'border-box', width: '100%', minWidth: '0', flex: '0 0 auto' });
     const style = doc.createElement('style'); style.textContent = mobileProfileCss;
@@ -179,9 +181,9 @@ export class ProfileFrameChart {
     header.appendChild(summary); host.append(style, header, body);
     const label = doc.createElement('div'); this.frameLabel = label;
     label.className = 'mly-profile-frame-label';
-    Object.assign(label.style, { fontSize: '11px', fontWeight: '600', minHeight: '30px', lineHeight: '1.35', marginBottom: '4px', overflowWrap: 'anywhere', color: 'inherit' });
+    Object.assign(label.style, { fontSize: '11px', fontWeight: '600', minHeight: '0', lineHeight: '1.35', marginBottom: '4px', overflowWrap: 'anywhere', color: 'inherit' });
     const loading = doc.createElement('div'); this.loadingLabel = loading; loading.className = 'mly-profile-loading';
-    Object.assign(loading.style, { fontSize: '10px', lineHeight: '1.3', minHeight: '14px', opacity: '0.8' });
+    Object.assign(loading.style, { fontSize: '10px', lineHeight: '1.3', minHeight: '0', opacity: '0.8' });
     this.l10n.bind(loading,"textContent",()=>this.widget.viewModel.progress < 1 ? this.l10n.text("Sampling elevations…") : '');
     const controls = doc.createElement('div'); controls.className = 'mly-profile-desktop-controls';
     Object.assign(controls.style, { display: 'flex', flexWrap: 'wrap', gap: '4px', justifyContent: 'flex-end', marginBottom: '4px' });
@@ -208,21 +210,21 @@ export class ProfileFrameChart {
     svg.style.touchAction = 'pan-y';
     svg.addEventListener('pointerleave', () => { if (!this.mobile) this.clearInspection(); });
     const inspect = doc.createElement('div'); this.inspectLabel = inspect; inspect.className = 'mly-profile-inspection';
-    Object.assign(inspect.style, { fontSize: '10px', lineHeight: '1.35', minHeight: '26px', paddingTop: '4px', overflowWrap: 'anywhere', opacity: '0.85' });
+    Object.assign(inspect.style, { fontSize: '10px', lineHeight: '1.35', minHeight: '16px', paddingTop: '2px', overflowWrap: 'anywhere', opacity: '0.85' });
     this.l10n.bind(inspect,"textContent",()=>this.l10n.text("Move over the chart to inspect sampled elevations."));
     const plot = doc.createElement('div'); plot.className = 'mly-profile-plot'; plot.append(svg, inspect);
     body.append(label, loading, controls, plot);
     const cameraLegend = doc.createElement('div');
-    cameraLegend.className = 'esri-elevation-profile-legend';
-    for (const line of this.cameraLines) {
-      const row = doc.createElement('label'); row.className = 'esri-elevation-profile-legend-item';
-      Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 10px', marginBottom: '3px', cursor: 'pointer', borderLeft: `3px solid ${line.color.toCss()}` });
-      this.l10n.bind(row,"title",()=>this.l10n.text("Mapillary camera-height estimate. Missing values are gaps; this is not a surveyed bridge-deck elevation."));
+    cameraLegend.className = 'mly-profile-desktop-layers';
+    for (const line of [...this.widget.profiles.toArray(), ...this.cameraLines]) {
+      const row = doc.createElement('label');
+      Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: '5px', padding: '3px 4px', cursor: 'pointer', borderLeft: `3px solid ${line.color.toCss()}` });
+      if (this.cameraLines.includes(line)) this.l10n.bind(row,"title",()=>this.l10n.text("Mapillary camera-height estimate. Missing values are gaps; this is not a surveyed bridge-deck elevation."));
       const check = doc.createElement('input'); check.type = 'checkbox'; check.checked = line.visible;
       this.l10n.bindAttribute(check,'aria-label',()=>line.title || this.l10n.text("Camera altitude"));
       check.addEventListener('change', () => { line.visible = check.checked; this.refresh(); });
       const name = doc.createElement('span'); this.l10n.bind(name,"textContent",()=>line.title || this.l10n.text("Camera altitude"));
-      Object.assign(name.style, { fontSize: '12px', lineHeight: '1.3' });
+      Object.assign(name.style, { fontSize: '10px', lineHeight: '1.25' });
       row.append(check, name); cameraLegend.appendChild(row);
     }
     if (!this.cameraLines.length) {
@@ -230,7 +232,7 @@ export class ProfileFrameChart {
       Object.assign(unavailable.style, { fontSize: '10px', lineHeight: '1.35', padding: '4px 0' }); cameraLegend.appendChild(unavailable);
     }
     body.appendChild(cameraLegend);
-    const layers = doc.createElement('div'); layers.className = 'mly-profile-mobile-layers'; layers.hidden = true; layers.id = `${body.id}-layers`; layers.setAttribute('role', 'region'); this.l10n.bindAttribute(layers,'aria-label',()=>this.l10n.text("Profile layers"));
+    const layers = doc.createElement('div'); layers.className = 'mly-profile-mobile-layers'; layers.setAttribute('role', 'region'); this.l10n.bindAttribute(layers,'aria-label',()=>this.l10n.text("Profile layers"));
     layers.appendChild(altitudes);
     this.layerChecks.clear();
     for (const line of [...this.widget.profiles.toArray(), ...this.cameraLines]) {
@@ -245,28 +247,42 @@ export class ProfileFrameChart {
     for (const [text, title, action] of [
       ['−', 'Zoom out along the sequence', () => this.zoom(2)],
       ['+', 'Zoom in along the sequence', () => this.zoom(0.5)],
-      ['↺', 'Reset the chart distance axis', () => { this.start = 0; this.end = this.index.total; this.render(); }],
     ] as const) {
-      const button = doc.createElement('button'); button.type = 'button'; button.textContent = text; button.title = title; button.setAttribute('aria-label', title);
+      const button = doc.createElement('button'); button.type = 'button'; button.textContent = text; this.l10n.bind(button, 'title', () => this.l10n.text(title)); this.l10n.bindAttribute(button, 'aria-label', () => this.l10n.text(title));
       button.addEventListener('click', action); toolbar.appendChild(button);
     }
-    const layerButton = doc.createElement('button'); layerButton.type = 'button';
-    this.l10n.bind(layerButton,"title",()=>this.l10n.text("Layers")); this.l10n.bindAttribute(layerButton,'aria-label',()=>this.l10n.text("Layers"));
-    const layerIcon = doc.createElementNS(svgNS, 'svg'); layerIcon.setAttribute('viewBox', '0 0 24 24');
-    layerIcon.setAttribute('aria-hidden', 'true'); layerIcon.setAttribute('focusable', 'false');
-    const layerPath = doc.createElementNS(svgNS, 'path');
-    layerPath.setAttribute('d', 'M12 3 3 8l9 5 9-5-9-5ZM3 12l9 5 9-5M3 16l9 5 9-5');
-    layerPath.setAttribute('fill', 'none'); layerPath.setAttribute('stroke', 'currentColor');
-    layerPath.setAttribute('stroke-width', '1.6'); layerPath.setAttribute('stroke-linejoin', 'round');
-    layerIcon.appendChild(layerPath); layerButton.appendChild(layerIcon);
-    layerButton.setAttribute('aria-expanded', 'false'); layerButton.setAttribute('aria-controls', layers.id);
-    layerButton.addEventListener('click', () => {
-      layers.hidden = !layers.hidden; layerButton.setAttribute('aria-expanded', String(!layers.hidden));
-      // Scroll only the sheet body so opening Layers immediately reveals its
-      // checkboxes without moving the map, viewer or document.
-      body.scrollTop = layers.hidden ? 0 : body.scrollHeight;
+    const options = doc.createElement('div');
+    options.className = 'mly-profile-mobile-options';
+    options.id = `${body.id}-options`;
+    options.hidden = true;
+    const optionsToggle = doc.createElement('button');
+    optionsToggle.type = 'button';
+    optionsToggle.className = 'mly-profile-options-toggle';
+    this.l10n.bind(optionsToggle, 'textContent', () => this.l10n.text('Chart Options'));
+    optionsToggle.setAttribute('aria-expanded', 'false');
+    optionsToggle.setAttribute('aria-controls', options.id);
+    const reset = doc.createElement('button');
+    reset.type = 'button';
+    reset.className = 'mly-profile-reset-view';
+    this.l10n.bind(reset, 'textContent', () => this.l10n.text('Reset View'));
+    let chartScrollTop = 0;
+    const setOptionsOpen = (open: boolean) => {
+      if (open) chartScrollTop = body.scrollTop;
+      options.hidden = !open;
+      optionsToggle.setAttribute('aria-expanded', String(open));
+      this.l10n.bind(optionsToggle, 'textContent', () => this.l10n.text(open ? 'Back to Chart' : 'Chart Options'));
+      body.scrollTop = open ? 0 : chartScrollTop;
+    };
+    reset.addEventListener('click', () => {
+      this.start = 0; this.end = this.index.total; this.render();
+      setOptionsOpen(false);
+      optionsToggle.focus({ preventScroll: true });
     });
-    toolbar.appendChild(layerButton); header.appendChild(toolbar); body.appendChild(layers); native.before(host);
+    optionsToggle.addEventListener('click', () => setOptionsOpen(options.hidden));
+    toolbar.appendChild(optionsToggle);
+    options.append(reset, layers);
+    body.append(toolbar, options);
+    this.root.prepend(host);
     this.updateResponsive();
     const win = doc.defaultView;
     if (win?.ResizeObserver) {
@@ -342,14 +358,14 @@ export class ProfileFrameChart {
     if (!available) element('text', { x: this.width / 2, y: this.height / 2, 'text-anchor': 'middle', 'font-size': 12, fill: 'currentColor' }, this.widget.viewModel.progress < 1 ? 'Sampling elevation…' : 'No elevation samples available');
     this.frameLine = element('line', { y1: this.top, y2: this.top + plotHeight, stroke: '#3498db', 'stroke-width': 1.5, 'stroke-dasharray': '5 4', 'pointer-events': 'none' });
     this.inspectionLine = element('line', { y1: this.top, y2: this.top + plotHeight, stroke: '#888', 'stroke-width': 1, 'pointer-events': 'none', visibility: 'hidden' });
-    this.svg.replaceChildren(...children); this.clearInspection(); this.updateFrame();
+    this.svg.replaceChildren(...children); this.restoreInspection(); this.updateFrame();
   }
   private updateFrame(): void {
     const frame = this.frame;
     if (this.mobileSummary) this.l10n.bind(this.mobileSummary,"textContent",()=>frame
-      ? `${this.mobileExpanded ? 'Frame ' + this.l10n.number(frame.ordinal) : 'Profile · Frame ' + this.l10n.number(frame.ordinal) + '/' + this.l10n.number(this.index.images.length)} · ${frame.distance >= 1000 ? (frame.distance / 1000).toFixed(2) + ' km' : Math.round(frame.distance) + ' m'}`
+      ? `${this.mobileExpanded ? 'Profile · Frame ' + this.l10n.number(frame.ordinal) : 'Profile · Frame ' + this.l10n.number(frame.ordinal) + '/' + this.l10n.number(this.index.images.length)} · ${frame.distance >= 1000 ? (frame.distance / 1000).toFixed(2) + ' km' : Math.round(frame.distance) + ' m'}`
       : this.l10n.text("Profile · Waiting for current image"));
-    if (this.mobileReadout && this.mobile && !this.mobileExpanded) {
+    if (this.mobileReadout && this.mobile) {
       if (!frame) {
         this.l10n.bind(this.mobileReadout,"textContent",()=>this.l10n.text("Waiting for current image"));
         this.mobileReadout.removeAttribute('title');
@@ -395,17 +411,32 @@ export class ProfileFrameChart {
     if (!this.svg || !this.inspectionLine || !this.inspectLabel) return;
     const rect = this.svg.getBoundingClientRect(); if (!rect.width) return;
     const x = (event.clientX - rect.left) / rect.width * this.width;
-    if (x < this.left || x > this.width - this.right) { this.clearInspection(); return; }
+    if (x < this.left || x > this.width - this.right) {
+      if (!this.mobile) this.clearInspection();
+      return;
+    }
     const distance = this.start + (x - this.left) / (this.width - this.left - this.right) * (this.end - this.start);
+    if (this.mobile) this.mobileInspectionDistance = distance;
+    this.paintInspection(distance, x);
+  };
+  private restoreInspection(): void {
+    const distance = this.mobileInspectionDistance;
+    const x = this.mobile && distance !== null
+      ? axisPixel(distance, this.start, this.end, this.left, this.width - this.left - this.right) : null;
+    if (distance !== null && x !== null) this.paintInspection(distance, x);
+    else this.clearInspection();
+  }
+  private paintInspection(distance: number, x: number): void {
+    if (!this.inspectionLine || !this.inspectLabel) return;
     this.inspectionLine.setAttribute('x1', String(x)); this.inspectionLine.setAttribute('x2', String(x)); this.inspectionLine.setAttribute('visibility', 'visible');
     this.l10n.bind(this.inspectLabel,"textContent",()=>this.l10n.text("Inspecting profile · {value0} m · ",{value0:String(this.l10n.number(Math.round(distance)))}) + this.lines().map(line => {
       const elevation = sampledElevation(line.samples || [], distance);
       return `${line.title || 'Elevation'}: ${elevation === null ? 'no data' : elevation.toFixed(1) + ' m'}`;
     }).join(' · '));
-  };
+  }
   private clearInspection = (): void => {
     this.inspectionLine?.setAttribute('visibility', 'hidden');
-    if (this.inspectLabel) this.l10n.bind(this.inspectLabel,"textContent",()=>this.mobile ? '' : this.l10n.text("Move over the chart to inspect sampled elevations."));
+    if (this.inspectLabel) this.l10n.bind(this.inspectLabel,"textContent",()=>this.mobile ? this.l10n.text("Tap the chart to inspect") : this.l10n.text("Move over the chart to inspect sampled elevations."));
   };
   private zoom(factor: number): void {
     const span = Math.min(this.index.total, Math.max(Math.min(10, this.index.total), (this.end - this.start) * factor));
@@ -427,7 +458,9 @@ export class ProfileFrameChart {
       if (dockParent) this.dockResize?.observe(dockParent);
     }
     const mobile = useFlowProfile(map || null, this.layout?.getDock() || null, win);
-    this.mobile = mobile; this.layout?.move(mobile);
+    this.mobile = mobile;
+    if (!mobile) this.mobileInspectionDistance = null;
+    this.layout?.move(mobile);
     // Only mutate our own chart wrapper, never the SDK-managed class attribute.
     this.host.classList.toggle('mly-profile-mobile', mobile);
     this.host.classList.toggle('mly-profile-collapsed', mobile && !this.mobileExpanded);
@@ -436,26 +469,18 @@ export class ProfileFrameChart {
     // Reserve at least 112px of the widget for imagery and its existing footer.
     // Short panes scroll within the profile; the map never loses space or moves.
     const widgetHeight = dockParent?.clientHeight || win.innerHeight;
-    const panelMaxHeight = Math.max(44, Math.min(156, widgetHeight - 112));
+    const panelMaxHeight = Math.max(44, Math.min(162, widgetHeight - 112));
     const oldHeight = this.height;
-    this.height = mobile ? Math.max(80, Math.min(112, panelMaxHeight - 44)) : 200;
+    this.height = mobile ? Math.max(64, Math.min(80, panelMaxHeight - 92)) : 150;
     if (mobile) this.host.style.setProperty('--mly-profile-max-height', `${panelMaxHeight}px`);
     else this.host.style.removeProperty('--mly-profile-max-height');
     if (this.svg) {
       this.svg.setAttribute('height', String(this.height));
       Object.assign(this.svg.style, { height: `${this.height}px`, minHeight: `${this.height}px`, flex: `0 0 ${this.height}px` });
     }
-    this.updateFrame(); this.clearInspection();
+    this.updateFrame(); this.restoreInspection();
     if (oldHeight !== this.height || this.svg && this.svg.clientWidth !== this.width) this.refresh();
   };
-  private restoreNative(): void {
-    if (this.native) this.native.style.display = this.nativeDisplay;
-    if (this.main?.style.getPropertyValue('height') === 'auto' && this.main.style.getPropertyPriority('height') === 'important') {
-      if (this.mainHeight) this.main.style.setProperty('height', this.mainHeight, this.mainHeightPriority);
-      else this.main.style.removeProperty('height');
-    }
-    this.main = null;
-  }
   dispose(): void {
     this.l10n.release(this.host);
     this.disposed = true; this.observer?.disconnect(); this.resize?.disconnect(); this.mobileResize?.disconnect(); this.dockResize?.disconnect();
@@ -463,6 +488,6 @@ export class ProfileFrameChart {
     this.layerChecks.clear();
     if (this.raf !== null) this.root?.ownerDocument.defaultView?.cancelAnimationFrame(this.raf);
     if (this.refreshTimer !== null) this.root?.ownerDocument.defaultView?.clearTimeout(this.refreshTimer);
-    this.raf = null; this.refreshTimer = null; this.host?.remove(); this.restoreNative(); this.host = null; this.root = null;
+    this.raf = null; this.refreshTimer = null; this.host?.remove(); this.host = null; this.root = null;
   }
 }

@@ -6,18 +6,15 @@ import { OwnedMessage, useWidgetLocale } from '../../i18n/WidgetLocale';
 import { useCoverageAnalysisSeconds } from './coverageAnalysisMeter';
 import { React, jsx } from 'jimu-core';
 import type { InfoBoxProps } from '../../components/types';
-import { coverageResultsPanelStyle, coverageResultsHeaderStyle, coverageResultsTitleStyle, coverageResultsDismissStyle, coverageResultsProgressStyle, coverageResultsDotsStyle, coverageResultsCancelStyle, coverageResultsTierRowStyle, coverageResultsTierLineStyle, coverageResultsTierLabelGroupStyle, getCoverageResultsTierDotStyle, coverageResultsTierLabelStyle, coverageResultsTierAgeStyle, coverageResultsTierPercentStyle, coverageResultsTierDistanceStyle, coverageResultsBarStyle, getCoverageResultsBarPartStyle, coverageResultsTotalsStyle, coverageResultsCoveredStyle, coverageResultsSegmentsStyle } from '../../styles/coverageAnalysis';
+import { coverageResultsPanelStyle, coverageResultsProgressStyle, coverageResultsDotsStyle, coverageResultsCancelStyle, coverageResultsTierRowStyle, coverageResultsTierLineStyle, coverageResultsTierLabelGroupStyle, getCoverageResultsTierDotStyle, coverageResultsTierLabelStyle, coverageResultsTierAgeStyle, coverageResultsTierPercentStyle, coverageResultsTierDistanceStyle, coverageResultsBarStyle, getCoverageResultsBarPartStyle, coverageResultsTotalsStyle, coverageResultsCoveredStyle, coverageResultsSegmentsStyle } from '../../styles/coverageAnalysis';
 
-export type CoverageAnalysisResultsProps = Pick<InfoBoxProps, 'coverageAnalysisLoading' | 'coverageAnalysisProgress' | 'coverageAnalysisMeter' | 'onCancelCoverageAnalysis' | 'coverageResult' | 'coverageSegmentsVisible' | 'onToggleCoverageSegments' | 'onDismissCoverageResult' | 'onRetryFailedCoverageTiles'> & {
-  /** Render after the ready coverage card. */
-  renderRoutingControls: () => React.ReactNode;
-};
+export type CoverageAnalysisResultsProps = Pick<InfoBoxProps, 'coverageAnalysisLoading' | 'coverageAnalysisProgress' | 'coverageAnalysisMeter' | 'onCancelCoverageAnalysis' | 'coverageResult' | 'coverageSegmentsVisible' | 'onToggleCoverageSegments' | 'onRetryFailedCoverageTiles'>;
 
 /** Preserve progress/status text, rounded percentages, tier order and callbacks without owning state or effects. */
 export const CoverageAnalysisResults: React.FC<CoverageAnalysisResultsProps> = props => {
  const { t, locale, presentation, owned } = useWidgetLocale();
 
-  const { coverageAnalysisLoading, coverageAnalysisProgress, onCancelCoverageAnalysis, coverageResult, coverageSegmentsVisible, onToggleCoverageSegments, onDismissCoverageResult, renderRoutingControls } = props;
+  const { coverageAnalysisLoading, coverageAnalysisProgress, onCancelCoverageAnalysis, coverageResult, coverageSegmentsVisible, onToggleCoverageSegments } = props;
   const meter = props.coverageAnalysisMeter;
   const seconds = useCoverageAnalysisSeconds(coverageAnalysisLoading ? meter : undefined);
   const percent = meter?.kind === 'classification' ? meter.percent : undefined;
@@ -28,24 +25,10 @@ export const CoverageAnalysisResults: React.FC<CoverageAnalysisResultsProps> = p
               className={`mly-coverage-results${coverageAnalysisLoading ? " is-loading" : ""}`}
               style={coverageResultsPanelStyle}
             >
-              {/* Header */}
-              <div
-                style={coverageResultsHeaderStyle}
-              >
-                <span role="heading" aria-level={3} title={t('uiStreetCoverage')} style={coverageResultsTitleStyle}>{t('uiStreetCoverage')}</span>
-                {!coverageAnalysisLoading && <button type="button" aria-label={t('uiDismissStreetCoverageResults')}
-                  onClick={onDismissCoverageResult}
-                  style={coverageResultsDismissStyle}
-                >
-                  ×
-                </button>}
-              </div>
-
               {coverageAnalysisLoading && (
                 <>
                   <style>{`
       @keyframes mly-coverage-scan { from { transform: translateX(-110%); } to { transform: translateX(330%); } }
-      .mly-coverage-results.is-loading > div:first-child { border-bottom: 0 !important; min-height: 22px; margin: 0 !important;  }
       .mly-coverage-scan { height: 3px; border-radius: 3px; overflow: hidden; background: var(--mly-theme-control, #18382b); margin: 3px 0 7px; }
       .mly-coverage-scan > span { display: block; width: 32%; height: 100%; border-radius: inherit; background: linear-gradient(90deg,transparent,var(--mly-theme-accent, #53dc9b),transparent); animation: mly-coverage-scan 1.5s ease-in-out infinite; }
       .mly-coverage-classification-progress { display: block; width: 100%; height: 6px; margin: 3px 0 7px; accent-color: var(--mly-theme-accent, #53dc9b); }
@@ -161,7 +144,6 @@ export const CoverageAnalysisResults: React.FC<CoverageAnalysisResultsProps> = p
                   );
                 })()}
             </div>
-    {coverageResult && !coverageAnalysisLoading && !coverageResult.regionalTiles?.some(tile => tile.status !== 'complete') ? renderRoutingControls() : null}
     </>
   );
 };

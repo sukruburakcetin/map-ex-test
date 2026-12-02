@@ -93,7 +93,7 @@ export class PointCloudRings<G, L extends RingLayer<G>, V extends RingView<L>, R
     const { view, result, graphicsReady } = this.dependencies.readContext();
     if (!view || !graphicsReady) return;
     this.onViewChange(view);
-    if (this.layer?.destroyed || (this.pending && this.pending.result !== result)) this.clear();
+    if (this.layer?.destroyed) this.clear();
     const drawRevision = ++this.drawRevision;
     if (!view.map || view.destroyed || !result) return;
     const map = view.map;

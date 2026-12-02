@@ -16,8 +16,9 @@ export const container: CSSProperties = {
   gap: "4px",
   animation: "nearbySlideUp 0.2s ease-out",
 };
+export const nearbyContainer: CSSProperties = { ...container, height: "auto" };
 export const responsiveCss = `
-                            .mapillary-image-tray { --tray-height:176px; --tray-image-height:104px; --tray-card-width:clamp(140px,25vw,220px); }
+                            .mapillary-image-tray { --tray-height:176px; --tray-image-height:104px; --nearby-caption-height:18px; --tray-card-width:clamp(140px,25vw,220px); }
                             @media(max-width:600px),(max-height:500px) { .mapillary-image-tray { --tray-height:148px; --tray-image-height:76px; --tray-card-width:160px; } }
 
                             .mapillary-nearby-card img, .mapillary-associated-image-frame { transition: transform 0.12s; }
@@ -40,6 +41,17 @@ export const header: CSSProperties = {
   background: "var(--mly-theme-input, #14251e)",
   borderRadius: 5,
   paddingInline: 4,
+};
+export const nearbyHeader: CSSProperties = {
+  ...header,
+  background: "transparent",
+  minHeight: 22,
+  paddingInline: 1,
+};
+export const nearbyTitle: CSSProperties = {
+  fontSize: 10,
+  fontWeight: 600,
+  color: "var(--mly-theme-accent, #8bdbb7)",
 };
 export const tabs: CSSProperties = { display: "flex", gap: 8 };
 /** Apply the active-tab color without changing button geometry. */
@@ -77,11 +89,18 @@ export const close: CSSProperties = {
   padding: 0,
   lineHeight: 1,
 };
+export const nearbyClose: CSSProperties = {
+  ...close,
+  height: 22,
+  background: "transparent",
+  borderColor: "transparent",
+  fontSize: 12,
+};
 /** Hide the nearby panel without unmounting its scroll container. */
 export function nearbyRow(hidden: boolean): CSSProperties {
   return {
     display: hidden ? "none" : "flex",
-    flex: "1 1 0",
+    flex: "0 1 auto",
     minHeight: 0,
     alignItems: "flex-start",
     overflowY: "hidden",
@@ -90,7 +109,7 @@ export function nearbyRow(hidden: boolean): CSSProperties {
     scrollSnapType: "x mandatory",
     scrollbarWidth: "thin",
     scrollbarColor: "var(--mly-theme-border, rgba(255,255,255,0.2)) transparent",
-    paddingBottom: "2px",
+    paddingBottom: "6px",
   };
 }
 export const nearbyLoading: CSSProperties = {
@@ -112,7 +131,7 @@ export function nearbyCard(isCurrent: boolean): CSSProperties {
   };
 }
 export const nearbyPhoto: CSSProperties = {
-  height: "calc(var(--tray-image-height) - 30px)",
+  height: "calc(var(--tray-image-height) - var(--nearby-caption-height))",
   background: "var(--mly-theme-input, #14251e)",
   overflow: "hidden",
 };
@@ -123,7 +142,10 @@ export const nearbyThumbnail: CSSProperties = {
   display: "block",
 };
 export const caption: CSSProperties = {
-  height: 30,
+  height: "var(--nearby-caption-height)",
+  display: "flex",
+  alignItems: "center",
+  gap: 6,
   boxSizing: "border-box",
   background: "var(--mly-theme-control, #214233)",
   padding: "2px 5px",
@@ -132,12 +154,18 @@ export const caption: CSSProperties = {
   lineHeight: 1.3,
 };
 export const creator: CSSProperties = {
+  minWidth: 0,
   fontWeight: 600,
   overflow: "hidden",
   textOverflow: "ellipsis",
   whiteSpace: "nowrap",
 };
-export const captureDate: CSSProperties = { color: "var(--mly-theme-muted, #b5ccbf)" };
+export const captureDate: CSSProperties = {
+  marginInlineStart: "auto",
+  flexShrink: 0,
+  whiteSpace: "nowrap",
+  color: "var(--mly-theme-muted, #b5ccbf)",
+};
 /** Hide the associated panel without discarding its scroll position. */
 export function associatedRow(visible: boolean): CSSProperties {
   return {

@@ -8,7 +8,7 @@ import { React, jsx } from 'jimu-core';
 import ReactDOM from 'react-dom';
 import { widgetThemeStyles } from '../../styles/appearance';
 import type { InfoBoxProps } from '../../components/types';
-import { routeControlsStyle, routeTimingActionsStyle, routeFocusCss, routeHeadingStyle, routeChoiceRowStyle, routeChoiceLabelStyle, getRouteEngineSelectStyle, routeOptionStyle, routeModeGroupStyle, getRouteModeSelectStyle, routeDraftStyle, routePointButtonsStyle, getRouteStartButtonStyle, getRouteEndButtonStyle, routeClearPointsStyle, routeBudgetStyle, routeBudgetLabelStyle, getRouteProgressStyle, routeGenerateLabelStyle, routeResultStyle, routeResultHeaderStyle, routeResultDurationStyle, routeResultDistanceStyle, routeUsefulCoverageStyle, routeMetricLabelStyle, routeUsefulDistanceStyle, routeRealizationStyle, routeMutedLabelStyle, routeMetricValueStyle, routeBreakdownStyle, routeMissingStyle, routeMissingLabelStyle, routeBreakdownValueStyle, routeStaleStyle, routeStaleLabelStyle, routeExtraTimeStyle, routeExtraTimeLabelStyle, getRouteExtraTimeValueStyle, routeResultActionsStyle, routeGpxStyle, routeResetStyle, routePointsCardStyle, routePointsHeadingStyle, routePointsRowStyle, getRoutePointAStyle, getRoutePointBStyle, routePointsClearStyle } from '../../styles/routing';
+import { routeControlsStyle, routeFocusCss, routeHeadingStyle, routeChoiceRowStyle, routeChoiceLabelStyle, getRouteEngineSelectStyle, routeOptionStyle, routeModeGroupStyle, getRouteModeSelectStyle, routeDraftStyle, routePointButtonsStyle, getRouteStartButtonStyle, getRouteEndButtonStyle, routeClearPointsStyle, routeBudgetStyle, routeBudgetLabelStyle, getRouteProgressStyle, routeGenerateLabelStyle, routeResultStyle, routeResultHeaderStyle, routeResultDurationStyle, routeResultDistanceStyle, routeUsefulCoverageStyle, routeMetricLabelStyle, routeUsefulDistanceStyle, routeRealizationStyle, routeMutedLabelStyle, routeMetricValueStyle, routeBreakdownStyle, routeMissingStyle, routeMissingLabelStyle, routeBreakdownValueStyle, routeStaleStyle, routeStaleLabelStyle, routeExtraTimeStyle, routeExtraTimeLabelStyle, getRouteExtraTimeValueStyle, routeResultActionsStyle, routeGpxStyle, routeResetStyle, routePointsCardStyle, routePointsHeadingStyle, routePointsRowStyle, getRoutePointAStyle, getRoutePointBStyle, routePointsClearStyle } from '../../styles/routing';
 
 interface ExtraTimePickerProps {
   value: number;
@@ -69,12 +69,14 @@ class ExtraTimePicker extends React.PureComponent<ExtraTimePickerProps, { open: 
     const { value, disabled, onChange } = this.props;
     const theme = this.state.open && this.trigger.current ? getComputedStyle(this.trigger.current) : undefined;
     const portalTheme = theme && Object.fromEntries(Object.keys(widgetThemeStyles.green).map(key => [key, theme.getPropertyValue(key)]));
-    return <div style={routeTimingActionsStyle}>
-      <button className="mly-route-action mly-route-step" type="button" aria-label={this.context.t('uiDecreaseExtraTimeBy5Minutes')} disabled={disabled || value <= 5} onClick={() => onChange?.(Math.max(5, value - 5))}>−</button>
-      <button className="mly-route-action mly-route-preset" type="button" ref={this.trigger} aria-haspopup="dialog" aria-expanded={this.state.open && !disabled} aria-label={this.context.t('uiExtraPreset',{minutes:value})} title={this.context.t('uiAddedTravelTimeBeyondTheDirectAB')} disabled={disabled}
-        onClick={() => this.setState({ open: !this.state.open }, () => { if (this.state.open) (this.menu.current?.querySelector<HTMLButtonElement>("button[aria-pressed='true']") || this.menu.current?.querySelector<HTMLButtonElement>("button[data-preset]"))?.focus(); })}
-        >{value}  {this.context.t('uiMin')} </button>
-      <button className="mly-route-action mly-route-step" type="button" aria-label={this.context.t('uiIncreaseExtraTimeBy5Minutes')} disabled={disabled || value >= 120} onClick={() => onChange?.(Math.min(120, value + 5))}>+</button>
+    return <div className="mly-route-timing">
+      <div className="mly-route-timing-actions">
+        <button className="mly-route-action mly-route-preset" type="button" ref={this.trigger} aria-haspopup="dialog" aria-expanded={this.state.open && !disabled} aria-label={this.context.t('uiExtraPreset',{minutes:value})} title={this.context.t('uiAddedTravelTimeBeyondTheDirectAB')} disabled={disabled}
+          onClick={() => this.setState({ open: !this.state.open }, () => { if (this.state.open) (this.menu.current?.querySelector<HTMLButtonElement>("button[aria-pressed='true']") || this.menu.current?.querySelector<HTMLButtonElement>("button[data-preset]"))?.focus(); })}
+          >{this.context.presentation.number(value)} {this.context.t('uiMin')}</button>
+        <button className="mly-route-action mly-route-step mly-route-step-decrease" type="button" aria-label={this.context.t('uiDecreaseExtraTimeBy5Minutes')} disabled={disabled || value <= 5} onClick={() => onChange?.(Math.max(5, value - 5))}>−</button>
+        <button className="mly-route-action mly-route-step mly-route-step-increase" type="button" aria-label={this.context.t('uiIncreaseExtraTimeBy5Minutes')} disabled={disabled || value >= 120} onClick={() => onChange?.(Math.min(120, value + 5))}>+</button>
+      </div>
       {this.state.open && !disabled && ReactDOM.createPortal(
         <div ref={this.menu} className="mly-route-extra-time-dialog" dir={this.context.direction} role="dialog" aria-label={this.context.t('uiChooseExtraRouteTime')} style={{ ...this.position(), ...portalTheme, background: "var(--mly-theme-panel, #10231c)", color: "var(--mly-theme-text, #effaf4)", border: "1px solid var(--mly-theme-border, #5d8871)", borderRadius: "8px", padding: "8px", boxShadow: "0 6px 24px rgba(0,0,0,0.45)", fontFamily: "'Segoe UI', system-ui, sans-serif" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "4px" }}>
@@ -91,7 +93,7 @@ class ExtraTimePicker extends React.PureComponent<ExtraTimePickerProps, { open: 
 }
 
 
-export type RouteControlsProps = Pick<InfoBoxProps, 'routePreviewHost' | 'runtimeRoutingEngine' | 'isGeneratingRoute' | 'onChangeRuntimeRoutingEngine' | 'runtimeTravelMode' | 'onChangeRuntimeTravelMode' | 'travelModeAvailability' | 'routeData' | 'routePickMode' | 'onSetRoutePickMode' | 'routeStartPoint' | 'routeEndPoint' | 'onResetRoutePoints' | 'routeSpareMinutes' | 'onChangeSpareMinutes' | 'onGenerateRoute' | 'routeGenerationProgress' | 'onDownloadRouteGPX'>;
+export type RouteControlsProps = Pick<InfoBoxProps, 'routePreviewHost' | 'runtimeRoutingEngine' | 'isGeneratingRoute' | 'onChangeRuntimeRoutingEngine' | 'runtimeTravelMode' | 'onChangeRuntimeTravelMode' | 'travelModeAvailability' | 'routeData' | 'routePickMode' | 'onSetRoutePickMode' | 'routeStartPoint' | 'routeEndPoint' | 'onResetRoutePoints' | 'routeSpareMinutes' | 'onChangeSpareMinutes' | 'onGenerateRoute' | 'routeGenerationProgress' | 'onDownloadRouteGPX'> & { hideHeading?: boolean };
 
 /** Render route drafting/progress/results and forward original callbacks; no requests or route calculation occur here. */
 export const RouteControls: React.FC<RouteControlsProps> = props => {
@@ -101,7 +103,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
   return (
     <div className="mly-route-controls" style={routeControlsStyle}>
       <style>{routeFocusCss}</style>
-      <h3 style={routeHeadingStyle}>{t('appPlanRoute')}</h3>
+      {!props.hideHeading && <h3 style={routeHeadingStyle}>{t('appPlanRoute')}</h3>}
       {/* Runtime Routing Engine */}
       {runtimeRoutingEngine && (
         <div

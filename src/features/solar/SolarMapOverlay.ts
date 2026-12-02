@@ -12,6 +12,7 @@ export class SolarMapOverlay<L extends SolarLayer, V extends SolarMapView<L>> {
   layer: L | null = null;
   view: V | null = null;
   revision = 0;
+  private map: SolarMap<L> | null = null;
 
   /** Record the creating view before constructing the original ground-draped solar layer. */
   create(view: V, createLayer: (properties: any) => L): void {
@@ -22,8 +23,11 @@ export class SolarMapOverlay<L extends SolarLayer, V extends SolarMapView<L>> {
   /** Prepare the existing layer using the map captured before SDK loading, preserving attachment order. */
   prepare(map: SolarMap<L> | null | undefined): void {
     const layer = this.layer!;
-    if (!map!.layers.includes(layer)) map!.add(layer);
-    map!.reorder(layer, map!.layers.length);
+    if (!map || !layer) return;
+    if (this.map !== map) this.map?.remove(layer);
+    this.map = map;
+    if (!map.layers.includes(layer)) map.add(layer);
+    if (map.layers.length > 1) map.reorder(layer, map.layers.length - 1);
     layer.removeAll();
   }
 
@@ -101,7 +105,7 @@ export class SolarMapOverlay<L extends SolarLayer, V extends SolarMapView<L>> {
         geometry: { type: "point", longitude: shadowEndLon, latitude: shadowEndLat, spatialReference: { wkid: 4326 } },
         symbol: {
           type: "text",
-          text: `🌑 ${Math.round(shadowAzimuth)}°`,
+          text: `${Math.round(shadowAzimuth)}°`,
           color: [30, 30, 30, 1],
           haloColor: [255, 255, 255, 1],
           haloSize: 1.5,
@@ -133,7 +137,7 @@ export class SolarMapOverlay<L extends SolarLayer, V extends SolarMapView<L>> {
         geometry: { type: "point", longitude: sunEndLon, latitude: sunEndLat, spatialReference: { wkid: 4326 } },
         symbol: {
           type: "text",
-          text: `☀️ ${Math.round(sun.azimuth)}°`,
+          text: `${Math.round(sun.azimuth)}°`,
           color: [220, 140, 0, 1],
           haloColor: [255, 255, 255, 1],
           haloSize: 1.5,
@@ -151,9 +155,10 @@ export class SolarMapOverlay<L extends SolarLayer, V extends SolarMapView<L>> {
     ++this.revision;
     const ownerView = this.view || fallbackView;
     if (this.layer) {
-      ownerView?.map?.remove(this.layer);
+      this.map?.remove(this.layer);
       this.layer.destroy(); this.layer = null;
     }
+    this.map = null;
     this.view = null;
     return ownerView;
   }

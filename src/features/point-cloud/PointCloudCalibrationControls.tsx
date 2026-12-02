@@ -13,10 +13,10 @@ export type PointCloudCalibrationControlsProps = Pick<InfoBoxProps, 'showCalibra
  * the existing shared joystick style for compatibility with legacy style layouts.
  */
 export const PointCloudCalibrationControls: React.FC<PointCloudCalibrationControlsProps> = ({ showCalibrationPanel, nudgeStep, onToggleCalibrationPanel, onJoystickNudge, onResetCalibration, onSetNudgeStep }) => { const { t, locale } = useWidgetLocale(); return (
-<div
+<div className="mly-cloud-calibration"
               style={calibrationPanelStyle(showCalibrationPanel)}
             >
-              <button className="mly-text-action"
+              <button className="mly-text-action mly-calibration-toggle" type="button" aria-expanded={!!showCalibrationPanel}
                 onClick={onToggleCalibrationPanel}
                 title={t('uiCalibratePointCloudGpsDrift')}
                 style={calibrationToggleStyle}
@@ -25,7 +25,7 @@ export const PointCloudCalibrationControls: React.FC<PointCloudCalibrationContro
                   <Icons.Crosshair size={12} style={calibrationIconStyle} />
                   <span className="mly-tool-text"> {t('uiCalibrate')} </span>
                 </span>
-                <div style={calibrationDisclosureStyle}>{showCalibrationPanel ? "▼" : "▲"}</div>
+                <span aria-hidden="true" style={calibrationDisclosureStyle}>{showCalibrationPanel ? "▼" : "▸"}</span>
               </button>
 
               {showCalibrationPanel && (
@@ -48,7 +48,7 @@ export const PointCloudCalibrationControls: React.FC<PointCloudCalibrationContro
                     <button onClick={() => onJoystickNudge?.("x", -1)} style={calibrationNudgeButtonStyle}>
                       ◀
                     </button>
-                    <button className="mly-text-action"
+                    <button className="mly-text-action mly-calibration-reset"
                       title={t('uiResetCalibration')} aria-label={t('uiResetCalibration')} onClick={onResetCalibration}
                       style={calibrationResetStyle}
                     >

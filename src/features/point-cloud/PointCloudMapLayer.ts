@@ -54,7 +54,7 @@ export interface PointCloudMapDependencies<L, V, R> {
 export class PointCloudMapLayer<L extends PointCloudMapResource, V extends PointCloudMapView<L>, R> {
   private currentLayer: L | null = null;
   private currentView: V | null = null;
-  private currentResult: R | null = null;
+  private currentMap: V['map'] = null;
   private request = 0;
   private editing = false;
   private task: Promise<void> = Promise.resolve();
@@ -100,20 +100,21 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
   update(input: PointCloudMapUpdate<V, R>): void {
     const { view, result, features, renderer: activeRenderer, request: renderRequest, silent } = input;
     // 1. Initialize layer completely EMPTY to prevent UI lockup
-    const reuse = this.currentLayer && !this.currentLayer.destroyed && this.currentResult === result && this.currentView === view;
+    const map = view.map!;
+    const reuse = this.currentLayer && !this.currentLayer.destroyed && this.currentView === view && this.currentMap === map;
     const layer: L = reuse ? this.currentLayer as L : this.dependencies.createLayer(pointCloudMapLayerProperties(activeRenderer, input.definitionExpression, this.currentLayer?.visible));
 
     layer.legendEnabled = false;
     this.dependencies.onSummary(result, features.length);
     if (!reuse) {
-      if (this.currentLayer) { this.currentView?.map?.remove(this.currentLayer); this.currentLayer.destroy(); }
-      view.map!.add(layer); this.currentLayer = layer; this.currentView = view; this.currentResult = result;
+      if (this.currentLayer) { this.currentMap?.remove(this.currentLayer); this.currentLayer.destroy(); }
+      map.add(layer); this.currentLayer = layer; this.currentView = view; this.currentMap = map;
       this.features = new Map();
     }
     this.dependencies.onLayerReady();
     this.indexByOriginal = new Map(features.map(feature => [feature.attributes.originalIndex + 1, feature.attributes.pointIndex]));
     this.viewerObjectIds = features.map(feature => this.features.get(feature.attributes.originalIndex + 1)?.attributes.ObjectID ?? NaN);
-    const current = () => this.currentLayer === layer && this.currentResult === result && this.dependencies.readView() === view && !view.destroyed && !layer.destroyed;
+    const current = () => this.currentLayer === layer && view.map === map && this.dependencies.readView() === view && !view.destroyed && !layer.destroyed;
     this.task = this.task.catch(() => {}).then(async () => {
       if (!current() || renderRequest !== this.request) return;
       layer.renderer = activeRenderer;
@@ -160,10 +161,10 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
   clear(): void {
     this.invalidate();
     if (this.currentLayer) {
-      this.currentView?.map?.remove(this.currentLayer);
+      this.currentMap?.remove(this.currentLayer);
       this.currentLayer.destroy(); this.currentLayer = null;
     }
     this.features.clear(); this.indexByOriginal.clear(); this.viewerObjectIds = [];
-    this.editing = false; this.currentResult = null; this.currentView = null;
+    this.editing = false; this.currentMap = null; this.currentView = null;
   }
 }

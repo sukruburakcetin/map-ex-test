@@ -9,31 +9,55 @@ export interface SequenceProfileHost<View> {
   clear(): void;
   disable(): void;
   notifyInsufficientRoute(): void;
-  update(view: View, images: readonly ElevationIndicatorImage[], current: () => boolean): Promise<void>;
+  notifyUnavailable(): void;
+  update(view: View, images: readonly ElevationIndicatorImage[], current: () => boolean): Promise<void | false>;
   indicator(): void;
   warn(error: unknown): void;
 }
 
-/** Prepare the selected route and update its profile with the original await/guard order.
- * The controller owns resource cancellation; no request revision or new post-update guard is added.
- */
+function retryableProfileStartup(error: unknown): boolean {
+  const name = (error as { name?: string } | null)?.name;
+  return name === 'view:no-layerview-for-layer' || name === 'AbortError';
+}
+
+/** Resolve the selected route and report failures only for the active view and sequence. */
 export async function updateSequenceProfile<View>(host: SequenceProfileHost<View>): Promise<void> {
   const { jimuMapView, sequenceId, isElevationProfileActive } = host.state();
   if (!host.enabled() || !isElevationProfileActive || !jimuMapView || !sequenceId) return;
   const view = jimuMapView.view;
+  const current = () => host.enabled() && host.state().isElevationProfileActive &&
+    host.state().jimuMapView?.view === view && host.state().sequenceId === sequenceId;
+  const unavailable = () => {
+    host.clear();
+    host.disable();
+    host.notifyUnavailable();
+  };
   try {
     if (!host.complete()) await host.ensureRoute();
-    if (host.state().sequenceId !== sequenceId || host.state().jimuMapView?.view !== view || !host.state().isElevationProfileActive) return;
+    if (!current()) return;
     const sequenceImages = host.complete();
-    if (!sequenceImages) return;
+    if (!sequenceImages) { unavailable(); return; }
     if (sequenceImages.length < 2) {
       host.clear(); host.disable();
       host.notifyInsufficientRoute(); return;
     }
-    await host.update(view, sequenceImages, () =>
-      host.enabled() && host.state().isElevationProfileActive && host.state().jimuMapView?.view === view);
+    let created: void | false;
+    try {
+      created = await host.update(view, sequenceImages, current);
+    } catch (error) {
+      if (!retryableProfileStartup(error) || !current()) throw error;
+      // The route is already available. Let ArcGIS finish its layer-view
+      // transition, then retry only the profile initialization once.
+      await new Promise<void>(resolve => setTimeout(resolve, 150));
+      if (!current()) return;
+      created = await host.update(view, sequenceImages, current);
+    }
+    if (!current()) return;
+    if (created === false) { unavailable(); return; }
     host.indicator();
   } catch (error) {
+    if (!current()) return;
     host.warn(error);
+    unavailable();
   }
 }

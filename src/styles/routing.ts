@@ -14,11 +14,30 @@ export const routeControlsStyle: React.CSSProperties = {
     marginTop: 3, border: `1px solid ${border}`, borderRadius: 6, padding: 4,
     background: panel, color: text, colorScheme: "var(--mly-theme-color-scheme, dark)",
 };
-export const routeTimingActionsStyle: React.CSSProperties = {
-    display: "grid", gridTemplateColumns: "24px minmax(0, 1fr) 24px",
-    gap: 2, width: "100%", minWidth: 0,
-};
 export const routeFocusCss = `
+.mly-route-controls .mly-route-timing {
+    container: mly-route-time / inline-size;
+    width: 100%;
+}
+.mly-route-controls .mly-route-timing-actions {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) 24px;
+    grid-template-areas: "decrease preset increase";
+    gap: 2px;
+}
+.mly-route-controls .mly-route-timing-actions > .mly-route-step-decrease { grid-area: decrease; }
+.mly-route-controls .mly-route-timing-actions > .mly-route-step-increase { grid-area: increase; }
+.mly-route-controls .mly-route-timing-actions > .mly-route-preset {
+    grid-area: preset;
+    overflow-wrap: normal;
+    white-space: nowrap;
+}
+@container mly-route-time (max-width: 105px) {
+    .mly-route-controls .mly-route-timing-actions {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-areas: "preset preset" "decrease increase";
+    }
+}
 .mly-route-controls .mly-route-action {
     box-sizing: border-box;
     min-width: 0;

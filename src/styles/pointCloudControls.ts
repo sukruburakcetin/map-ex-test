@@ -37,7 +37,7 @@ export const cloudCorridorPanelStyle: React.CSSProperties = {
     backdropFilter: "blur(10px)",
     borderRadius: "6px",
     padding: "6px",
-    width: "96px",
+    width: "100%",
     border: "1px solid rgba(255,255,255,0.15)",
     boxShadow: "0 4px 12px rgba(0,0,0,0.4)",
     display: "flex",
@@ -45,10 +45,10 @@ export const cloudCorridorPanelStyle: React.CSSProperties = {
     pointerEvents: "auto",
     boxSizing: "border-box",
 };
-export const cloudCorridorHeadingStyle: React.CSSProperties = { fontSize: "7px", fontWeight: 600, color: "rgba(255,255,255,0.7)", marginBottom: "4px", textAlign: "center" };
-export const cloudCorridorAxisStyle: React.CSSProperties = { fontWeight: 400, opacity: 0.55, fontSize: "6px" };
+export const cloudCorridorHeadingStyle: React.CSSProperties = { fontSize: "10px", fontWeight: 600, color: "rgba(255,255,255,0.7)", marginBottom: "4px", textAlign: "center" };
+export const cloudCorridorAxisStyle: React.CSSProperties = { fontWeight: 400, opacity: 0.8, fontSize: "8px" };
 export const cloudCorridorStepRowStyle: React.CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "5px", gap: "3px" };
-export function cloudCorridorLengthValueStyle(isLengthFull: boolean): React.CSSProperties { return { fontSize: "8px", fontWeight: "bold", color: isLengthFull ? "#37d582" : "#00FFFF", textAlign: "center", flex: 1 }; }
+export function cloudCorridorLengthValueStyle(isLengthFull: boolean): React.CSSProperties { return { fontSize: "10px", fontWeight: "bold", color: isLengthFull ? "#37d582" : "#00FFFF", textAlign: "center", flex: 1 }; }
 export function cloudCorridorLengthIncreaseStyle(isLengthFull: boolean, btnBase: React.CSSProperties): React.CSSProperties { return { ...btnBase, opacity: isLengthFull ? 0.35 : 1, cursor: isLengthFull ? "default" : "pointer" }; }
 export const cloudCorridorSliderTrackStyle: React.CSSProperties = { position: "relative", width: "100%" };
 export function cloudCorridorLengthMarkerStyle(pointCloudMaxLength: number, lengthSliderMax: number): React.CSSProperties {
@@ -66,7 +66,7 @@ export const cloudCorridorSliderStyle: React.CSSProperties = { width: "100%", ba
 export const cloudCorridorScaleStyle: React.CSSProperties = { display: "flex", justifyContent: "space-between", marginTop: "3px", fontSize: "6.5px", color: "rgba(255,255,255,0.5)" };
 export const cloudCorridorScaleMaximumStyle: React.CSSProperties = { color: "rgba(255,255,255,0.35)" };
 export function cloudCorridorWidthDecreaseStyle(widthValue: number, minWidth: number, btnBase: React.CSSProperties): React.CSSProperties { return { ...btnBase, opacity: widthValue <= minWidth ? 0.35 : 1, cursor: widthValue <= minWidth ? "default" : "pointer" }; }
-export function cloudCorridorWidthValueStyle(isWidthFull: boolean): React.CSSProperties { return { fontSize: "8px", fontWeight: "bold", color: isWidthFull ? "#37d582" : "#FFD700", textAlign: "center", flex: 1 }; }
+export function cloudCorridorWidthValueStyle(isWidthFull: boolean): React.CSSProperties { return { fontSize: "10px", fontWeight: "bold", color: isWidthFull ? "#37d582" : "#FFD700", textAlign: "center", flex: 1 }; }
 export function cloudCorridorWidthIncreaseStyle(isWidthFull: boolean, btnBase: React.CSSProperties): React.CSSProperties { return { ...btnBase, opacity: isWidthFull ? 0.35 : 1, cursor: isWidthFull ? "default" : "pointer" }; }
 export function cloudCorridorWidthMarkerStyle(minWidth: number, maxWidth: number, widthSliderMax: number): React.CSSProperties {
     return {

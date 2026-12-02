@@ -27,14 +27,16 @@ import { PointCloudMeasureTools, PointCloudLassoTools, PointCloudSightTools, Poi
 import { RouteControls, RoutePointControls } from '../features/routing/RouteControls';
 import { SolarToolsSection } from '../features/solar/SolarToolsSection';
 
-import { infoPanelShellStyle, infoControlsViewportStyle, infoStatusCardStyle, infoPanelResponsiveCss, infoDetailsCss } from '../styles/infoBox';
+import { infoPanelShellStyle, infoControlsViewportStyle, infoStatusCardStyle, infoPanelResponsiveCss, infoDetailsCss, infoTaskNavigationCss } from '../styles/infoBox';
 
 
 /** Extra-time presets are owned by features/routing/RouteControls.tsx. */
 
+type InfoBoxPage = 'home' | 'details' | 'coverage' | 'route' | 'cloud' | 'scene';
+
 interface InfoBoxState {
   detailsOpen: boolean;
-  toolsOpen: boolean;
+  page: InfoBoxPage;
   wide: boolean;
   isOverflowing: boolean;
   canScrollDown: boolean;
@@ -52,27 +54,76 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
  static contextType = WidgetLocaleContext;
  declare context: React.ContextType<typeof WidgetLocaleContext>;
 
-  private toolsDetailsRef=React.createRef<HTMLDetailsElement>();
-  private detectionControlsRef=React.createRef<HTMLDivElement>();
-  private revealDetectionTools=()=>{
-    this.setState({detailsOpen:true},()=>{
-      if(this.toolsDetailsRef.current)this.toolsDetailsRef.current.open=true;
-      this.detectionControlsRef.current?.scrollIntoView({block:'nearest',inline:'nearest'});
+  private taskBackRef = React.createRef<HTMLButtonElement>();
+  private pageScroll: Partial<Record<InfoBoxPage, number>> = {};
+  private showPage = (page: InfoBoxPage, returnTo?: InfoBoxPage) => {
+    const scroll = this.scrollContainerRef.current;
+    if (scroll) this.pageScroll[this.state.page] = scroll.scrollTop;
+    this.setState({ page, sliderDragValue: null, sliderDragWidthValue: null }, () => {
+      const viewport = this.scrollContainerRef.current;
+      const focus = returnTo ? viewport?.querySelector<HTMLButtonElement>(`[data-task-page="${returnTo}"]`) :
+        this.taskBackRef.current;
+      (focus || this.panelToggleRef.current)?.focus({ preventScroll: true });
+      if (viewport) {
+        viewport.scrollTop = this.pageScroll[page] ?? 0;
+        if (returnTo) focus?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+      this.checkOverflow();
+    });
+  };
+
+  private detectionControlsRef = React.createRef<HTMLDivElement>();
+  private revealDetectionTools = () => {
+    this.setState({ detailsOpen: true, page: 'details' }, () => {
+      this.detectionControlsRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       this.checkOverflow();
     });
   };
   private panelToggleRef = React.createRef<HTMLButtonElement>();
+  private panelRef = React.createRef<HTMLDivElement>();
   private scrollResizeObserver: ResizeObserver | null = null;
   private observedScrollContainer: HTMLDivElement | null = null;
+  private observedWorkspace: HTMLElement | null = null;
+  private observedDock: HTMLElement | null = null;
+  private updatePanelLayout = () => {
+    const panel = this.panelRef.current;
+    const workspace = this.observedWorkspace;
+    const dock = this.observedDock;
+    if (panel && workspace && dock?.dataset.mobile === 'true' && dock.getClientRects().length) {
+      const viewerBounds = workspace.getBoundingClientRect();
+      const panelBounds = panel.getBoundingClientRect();
+      const dockBounds = dock.getBoundingClientRect();
+      const overlaps = panelBounds.left < dockBounds.right && dockBounds.left < panelBounds.right;
+      const bottom = overlaps ? Math.min(viewerBounds.bottom, dockBounds.top) : viewerBounds.bottom;
+      const scale = workspace.offsetHeight ? viewerBounds.height / workspace.offsetHeight || 1 : 1;
+      const maxHeight = `${Math.max(0, Math.floor((bottom - panelBounds.top) / scale - 8))}px`;
+      if (panel.style.getPropertyValue('--mly-info-dock-limit') !== maxHeight) {
+        panel.style.setProperty('--mly-info-dock-limit', maxHeight);
+      }
+    } else {
+      panel?.style.removeProperty('--mly-info-dock-limit');
+    }
+    this.checkOverflow();
+  };
   private observeScrollContainer = () => {
     const target = this.scrollContainerRef.current;
-    if (target === this.observedScrollContainer) return;
-    this.scrollResizeObserver?.disconnect(); this.scrollResizeObserver = null;
+    const workspace = this.panelRef.current?.closest<HTMLElement>('.mly-viewer-workspace') ?? null;
+    const dock = workspace?.querySelector<HTMLElement>('.mly-utility-dock') ?? null;
+    if (target === this.observedScrollContainer && workspace === this.observedWorkspace && dock === this.observedDock) return false;
+    this.scrollResizeObserver?.disconnect();
+    this.scrollResizeObserver = null;
     this.observedScrollContainer = target;
+    this.observedWorkspace = workspace;
+    this.observedDock = dock;
     if (target && typeof ResizeObserver !== "undefined") {
-      this.scrollResizeObserver = new ResizeObserver(this.checkOverflow);
+      this.scrollResizeObserver = new ResizeObserver(this.updatePanelLayout);
       this.scrollResizeObserver.observe(target);
+      if (workspace && dock) {
+        this.scrollResizeObserver.observe(workspace);
+        this.scrollResizeObserver.observe(dock);
+      }
     }
+    return true;
   };
   private scrollContainerRef = React.createRef<HTMLDivElement>();
 
@@ -80,7 +131,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     super(props);
     this.state = {
       detailsOpen: false,
-      toolsOpen: false,
+      page: 'home',
       wide: false,
       isOverflowing: false,
       canScrollDown: false,
@@ -90,34 +141,39 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     };
   }
 
-  /** Observe viewport resizing after its ref is available; use the same callback for scroll and resize. */
+  /** Observe viewer, dock and scroll changes after the elements have mounted. */
   componentDidMount() {
-    this.checkOverflow();
-    if(this.props.detectionToolsRequest)this.revealDetectionTools();
-    window.addEventListener("resize", this.checkOverflow);
     this.observeScrollContainer();
+    this.updatePanelLayout();
+    if (this.props.detectionToolsRequest) this.revealDetectionTools();
+    window.addEventListener('resize', this.updatePanelLayout);
   }
 
-  componentDidUpdate(previous:InfoBoxProps) {
-    this.observeScrollContainer();
+  componentDidUpdate(previous: InfoBoxProps) {
+    const layoutChanged = this.observeScrollContainer();
     if (!hasImageToolsContent(this.props)) {
-      if (this.state.detailsOpen || this.state.toolsOpen) this.setState({ detailsOpen: false, toolsOpen: false });
+      if (this.state.detailsOpen || this.state.page !== 'home') this.setState({ detailsOpen: false, page: 'home' });
       return;
     }
-    this.checkOverflow();
-    if(this.props.detectionToolsRequest&&previous.detectionToolsRequest!==this.props.detectionToolsRequest)this.revealDetectionTools();
+    if (layoutChanged) this.updatePanelLayout();
+    else this.checkOverflow();
+    if (this.props.detectionToolsRequest && previous.detectionToolsRequest !== this.props.detectionToolsRequest) this.revealDetectionTools();
   }
 
-  /** Release every resize subscription owned by this panel before its viewport is discarded. */
   componentWillUnmount() {
-    window.removeEventListener("resize", this.checkOverflow); this.scrollResizeObserver?.disconnect(); this.scrollResizeObserver = null; this.observedScrollContainer = null;
+    window.removeEventListener('resize', this.updatePanelLayout);
+    this.scrollResizeObserver?.disconnect();
   }
 
   checkOverflow = () => {
     if (this.scrollContainerRef.current) {
       const { scrollHeight, clientHeight, scrollTop } = this.scrollContainerRef.current;
 
-      const isOverflowing = scrollHeight > clientHeight + 1;
+      // A visible footer occupies space that would otherwise be available to the list.
+      const adaptive = this.panelRef.current?.style.getPropertyValue('--mly-info-dock-limit');
+      const footer = adaptive ? this.scrollContainerRef.current.parentElement?.querySelector<HTMLElement>('.mly-info-footer') : null;
+      const footerSpace = footer ? footer.offsetHeight + (parseFloat(getComputedStyle(footer).marginTop) || 0) : 0;
+      const isOverflowing = scrollHeight > clientHeight + footerSpace + 1;
       const atBottom = Math.abs(scrollHeight - clientHeight - scrollTop) <= 2;
 
       const canScrollDown = isOverflowing && !atBottom;
@@ -133,9 +189,6 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     const { isOverflowing } = this.state;
     const {
       hideInfoBox,
-      turboCreator,
-      turboOrganization,
-      turboOrganizationName,
       imageId,
       address,
       currentZoom,
@@ -225,16 +278,46 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
 
     if (!hasImageToolsContent(this.props)) return null;
 
+    const showCoverageTrigger = !hideInfoBox && turboModeActive && !hideCoverageAnalysis;
     const currentImg = imageId && sequenceImages.length > 0 ? sequenceImages.find((img) => img.id === imageId) : null;
+    const hasDetails = !hideInfoBox || !!(trafficSignsActive || objectsActive);
+    const hasCoverage = !!(showCoverageTrigger || coverageAnalysisLoading || coverageResult);
+    const hasCloud = !!(pointCloudVisible || this.props.pointCloudSummary);
+    const hasScene = this.props.enableSolar === true || !!(this.props.enableElevationProfile === true && imageId);
+    const canPlanRoute = !!(coverageResult && !coverageAnalysisLoading && coverageSegmentsVisible &&
+      !coverageResult.regionalTiles?.some(tile => tile.status !== 'complete'));
+    let { page } = this.state;
+    if (page === 'route' && !canPlanRoute) page = 'coverage';
+    if ((page === 'details' && !hasDetails) || (page === 'coverage' && !hasCoverage) || (page === 'cloud' && !hasCloud) || (page === 'scene' && !hasScene)) page = 'home';
+    const parentPage = page === 'route' ? 'coverage' : 'home';
+    const labels = {
+      home: this.context.t('uiImageTools'),
+      details: this.context.t('uiToolsDetails'),
+      coverage: this.context.t('uiStreetCoverage'),
+      route: this.context.t('appPlanRoute'),
+      cloud: this.context.t('appInfoPointCloud'),
+      scene: this.context.t('appInfoSceneAnalysis'),
+    };
+    const taskButton = (target: InfoBoxPage) => (
+      <button className="mly-task-link" type="button" data-task-page={target} onClick={() => this.showPage(target)}>
+        <span>{labels[target]}</span><span className="mly-task-chevron" aria-hidden="true">›</span>
+      </button>
+    );
 
     return (
       <div
+        ref={this.panelRef}
         className={`mly-info-panel${this.state.detailsOpen ? " is-open" : ""}${this.state.wide ? " is-wide" : ""}`}
-        onKeyDown={event => { if (event.key === "Escape" && this.state.detailsOpen) { event.stopPropagation(); this.setState({ detailsOpen: false }, () => this.panelToggleRef.current?.focus()); } }}
+        onKeyDown={event => {
+          if (event.defaultPrevented || event.key !== "Escape" || !this.state.detailsOpen || !event.currentTarget.contains(event.target as Node)) return;
+          event.stopPropagation();
+          if (page !== 'home') this.showPage(parentPage, page);
+          else this.setState({ detailsOpen: false }, () => this.panelToggleRef.current?.focus());
+        }}
         dir={this.context.direction}
         style={infoPanelShellStyle(isOverflowing, this.context.direction)}
       >
-        <style>{infoPanelResponsiveCss}{infoDetailsCss}{imageInformationCss}{coverageActionCss}</style>
+        <style>{infoPanelResponsiveCss}{infoDetailsCss}{imageInformationCss}{coverageActionCss}{infoTaskNavigationCss}</style>
         <div className="mly-info-header">
         <button ref={this.panelToggleRef} type="button" className="mly-info-toggle"
           aria-expanded={this.state.detailsOpen} aria-label={this.state.detailsOpen ? this.context.t('uiCloseImageDetailsAndTools') : this.context.t('uiOpenImageDetailsAndTools')}
@@ -252,6 +335,10 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
         </button>
         </div>
         <div className="mly-info-body" hidden={!this.state.detailsOpen}>
+        {page !== 'home' && <button className="mly-task-back" ref={this.taskBackRef} type="button"
+          aria-label={`${this.context.owned('Back')} · ${labels[parentPage]}`} onClick={() => this.showPage(parentPage, page)}>
+          <span className="mly-task-chevron" aria-hidden="true">‹</span><span>{labels[page]}</span>
+        </button>}
         <div
           ref={this.scrollContainerRef}
           className="mly-info-scroll"
@@ -260,7 +347,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           style={infoControlsViewportStyle(isOverflowing)}
         >
           {/* STATUS CARD */}
-          {!hideInfoBox && (
+          {page === 'home' && !hideInfoBox && (
             <div
               className="info-box"
               style={infoStatusCardStyle}
@@ -281,86 +368,16 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
             </div>
           )}
 
-          <details ref={this.toolsDetailsRef} className="mly-info-more" onToggle={event => { const toolsOpen = event.currentTarget.open; if (toolsOpen !== this.state.toolsOpen) this.setState({ toolsOpen }); }}><summary> {this.context.t('uiToolsDetails')} </summary>
-              {!hideInfoBox && <div className="info-box"><StatusSummary currentImg={currentImg} currentZoom={currentZoom} jimuMapViewZoom={jimuMapViewZoom} address={null} turboCreator={turboCreator} turboOrganization={turboOrganization} turboOrganizationName={turboOrganizationName} onCopyCoordinates={this.props.onCopyCoordinates} /><ImageInformationSection host={this.props.imageInformationHost} viewer={this.props.imageInformationViewer} mapView={this.props.imageInformationMapView} active={this.state.detailsOpen && this.state.toolsOpen && this.props.imageInformationActive !== false} /></div>}
-              {!hideInfoBox && turboModeActive && !hideCoverageAnalysis && <CoverageAnalysisTrigger coverageAnalysisOfferRegion={this.props.coverageAnalysisOfferRegion} onRunRegionalCoverageAnalysis={this.props.onRunRegionalCoverageAnalysis} coverageAnalysisOfferSmallerArea={this.props.coverageAnalysisOfferSmallerArea} onRunSmallerCoverageAnalysis={this.props.onRunSmallerCoverageAnalysis} coverageAnalysisMeter={coverageAnalysisMeter} currentZoom={currentZoom} jimuMapViewZoom={jimuMapViewZoom} turboPointsAvailable={turboPointsAvailable} coverageAnalysisLoading={coverageAnalysisLoading} coverageResult={coverageResult} onRunCoverageAnalysis={onRunCoverageAnalysis} turboMinZoom={turboMinZoom} />}
+          {page === 'home' && <nav className="mly-task-list" aria-label={labels.home}>
+            {hasDetails && taskButton('details')}
+            {hasCoverage && taskButton('coverage')}
+            {hasCloud && taskButton('cloud')}
+            {hasScene && taskButton('scene')}
+          </nav>}
 
-          {/* 3D TAPE MEASURE */}
-          {pointCloudVisible && (
-            <PointCloudMeasureTools isMeasureMode={isMeasureMode} measurePoints={measurePoints} onToggleMeasureMode={onToggleMeasureMode} onClearMeasurement={onClearMeasurement} />
-          )}
+          {page === 'details' && <section className="mly-task-content mly-info-more" aria-label={labels.details}>
+              {!hideInfoBox && <div className="info-box"><StatusSummary currentImg={currentImg} currentZoom={currentZoom} jimuMapViewZoom={jimuMapViewZoom} address={null} onCopyCoordinates={this.props.onCopyCoordinates} /><ImageInformationSection host={this.props.imageInformationHost} viewer={this.props.imageInformationViewer} mapView={this.props.imageInformationMapView} active={this.state.detailsOpen && this.props.imageInformationActive !== false} /></div>}
 
-          {/* 3D LASSO SELECTION */}
-          {/* This panel allows users to draw a 2D shape over the panoramic image to select 3D points */}
-          {pointCloudVisible && (
-            <PointCloudLassoTools isLassoMode={isLassoMode} onToggleLassoMode={onToggleLassoMode} onClearLasso={onClearLasso} />
-          )}
-
-          {/* 3D LINE OF SIGHT */}
-          {pointCloudVisible && (
-            <PointCloudSightTools isSightMode={isSightMode} sightObserver={sightObserver} sightTargets={sightTargets} onToggleSightMode={onToggleSightMode} onClearSight={onClearSight} />
-          )}
-
-          {/* 3D VIEWSHED ANALYSIS */}
-          {pointCloudVisible && (
-            <PointCloudViewshedTools isViewshedMode={isViewshedMode} onToggleViewshedMode={onToggleViewshedMode} onClearViewshed={onClearViewshed} />
-          )}
-
-          {/* POINT CLOUD CALIBRATION MICRO-JOYSTICK */}
-          {pointCloudVisible && (
-            <PointCloudCalibrationControls
-              showCalibrationPanel={showCalibrationPanel}
-              nudgeStep={nudgeStep}
-              onToggleCalibrationPanel={onToggleCalibrationPanel}
-              onJoystickNudge={onJoystickNudge}
-              onResetCalibration={onResetCalibration}
-              onSetNudgeStep={onSetNudgeStep}
-            />
-          )}
-
-          {/* POINT CLOUD ELEVATION HEATMAP LEGEND */}
-          {pointCloudVisible && pointCloudColorMode === "elevation" && (
-            <PointCloudElevationLegend />
-          )}
-
-          {/* POINT CLOUD LENGTH + WIDTH SLIDERS */}
-
-          {this.props.pointCloudVisible && <PointCloudAdaptiveControl pointCloudAdaptive={this.props.pointCloudAdaptive} onPointCloudAdaptiveChange={this.props.onPointCloudAdaptiveChange} />}
-
-          {this.props.pointCloudSummary && <PointCloudStatus pointCloudSummary={this.props.pointCloudSummary} pointCloudIncomplete={this.props.pointCloudIncomplete} pointCloudPrevious={this.props.pointCloudPrevious} pointCloudLoading={this.props.pointCloudLoading} pointCloudAutoPaused={this.props.pointCloudAutoPaused} onRetryPointCloud={this.props.onRetryPointCloud} />}
-
-          {this.props.pointCloudVisible && <PointCloudCorridorControls
-            pointCloudLength={this.props.pointCloudLength}
-            pointCloudMaxLength={this.props.pointCloudMaxLength}
-            pointCloudActualLength={this.props.pointCloudActualLength}
-            onLengthChange={this.props.onLengthChange}
-            pointCloudWidth={this.props.pointCloudWidth}
-            pointCloudMaxWidth={this.props.pointCloudMaxWidth}
-            pointCloudActualWidth={this.props.pointCloudActualWidth}
-            onWidthChange={this.props.onWidthChange}
-            sliderDragValue={this.state.sliderDragValue}
-            sliderDragWidthValue={this.state.sliderDragWidthValue}
-            onLengthDragChange={value => this.setState({ sliderDragValue: value })}
-            onWidthDragChange={value => this.setState({ sliderDragWidthValue: value })}
-          />}
-
-          {/* POINT CLOUD EXPORT */}
-          {pointCloudVisible && (
-            <PointCloudExportControls
-              format={this.state.pointCloudExportFormat || "csv"}
-              onFormatChange={format => this.setState({ pointCloudExportFormat: format })}
-              pointCloudExportLoading={this.props.pointCloudExportLoading}
-              onDownloadPointCloud={onDownloadPointCloud}
-            />
-          )}
-
-          {/* SOLAR GLARE & SHADOW MODELING */}
-          {this.props.enableSolar === true && <SolarToolsSection isSolarMode={isSolarMode} onToggleSolarMode={onToggleSolarMode} />}
-
-          {/* ELEVATION PROFILE WIDGET TOGGLE */}
-          {this.props.enableElevationProfile === true && !!imageId && (
-            <ElevationToolsSection isElevationProfileActive={this.props.isElevationProfileActive} onToggleElevationProfile={this.props.onToggleElevationProfile} />
-          )}
 
           <div ref={this.detectionControlsRef} style={{display:"grid",gap:4,minWidth:0,paddingInline:4,paddingBottom:4,boxSizing:"border-box"}}>
           <DetectionToolsSection
@@ -379,13 +396,84 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           />
           </div>
 
-          </details>
+          </section>}
 
-          {(coverageAnalysisLoading || coverageResult) && (
-            <CoverageAnalysisResults onRetryFailedCoverageTiles={this.props.onRetryFailedCoverageTiles} coverageAnalysisLoading={coverageAnalysisLoading} coverageAnalysisProgress={coverageAnalysisProgress} coverageAnalysisMeter={coverageAnalysisMeter} onCancelCoverageAnalysis={onCancelCoverageAnalysis} coverageResult={coverageResult} coverageSegmentsVisible={coverageSegmentsVisible} onToggleCoverageSegments={onToggleCoverageSegments} onDismissCoverageResult={onDismissCoverageResult}
-              renderRoutingControls={() => (coverageSegmentsVisible && (
-                        <RouteControls routePreviewHost={this.props.routePreviewHost} runtimeRoutingEngine={runtimeRoutingEngine} isGeneratingRoute={isGeneratingRoute} onChangeRuntimeRoutingEngine={onChangeRuntimeRoutingEngine} runtimeTravelMode={runtimeTravelMode} onChangeRuntimeTravelMode={onChangeRuntimeTravelMode} travelModeAvailability={travelModeAvailability} routeData={routeData} routePickMode={routePickMode} onSetRoutePickMode={onSetRoutePickMode} routeStartPoint={routeStartPoint} routeEndPoint={routeEndPoint} onResetRoutePoints={onResetRoutePoints} routeSpareMinutes={routeSpareMinutes} onChangeSpareMinutes={onChangeSpareMinutes} onGenerateRoute={onGenerateRoute} routeGenerationProgress={routeGenerationProgress} onDownloadRouteGPX={onDownloadRouteGPX} />
-                      ))} />
+          {page === 'coverage' && (
+            <section className="mly-info-coverage" aria-label={this.context.t('uiStreetCoverage')}>
+              {showCoverageTrigger && <CoverageAnalysisTrigger coverageAnalysisOfferRegion={this.props.coverageAnalysisOfferRegion} onRunRegionalCoverageAnalysis={this.props.onRunRegionalCoverageAnalysis} coverageAnalysisOfferSmallerArea={this.props.coverageAnalysisOfferSmallerArea} onRunSmallerCoverageAnalysis={this.props.onRunSmallerCoverageAnalysis} coverageAnalysisMeter={coverageAnalysisMeter} currentZoom={currentZoom} jimuMapViewZoom={jimuMapViewZoom} turboPointsAvailable={turboPointsAvailable} coverageAnalysisLoading={coverageAnalysisLoading} coverageResult={coverageResult} onRunCoverageAnalysis={onRunCoverageAnalysis} turboMinZoom={turboMinZoom} />}
+              {(coverageAnalysisLoading || coverageResult) && (
+                <CoverageAnalysisResults onRetryFailedCoverageTiles={this.props.onRetryFailedCoverageTiles} coverageAnalysisLoading={coverageAnalysisLoading} coverageAnalysisProgress={coverageAnalysisProgress} coverageAnalysisMeter={coverageAnalysisMeter} onCancelCoverageAnalysis={onCancelCoverageAnalysis} coverageResult={coverageResult} coverageSegmentsVisible={coverageSegmentsVisible} onToggleCoverageSegments={onToggleCoverageSegments} />
+              )}
+              {canPlanRoute && taskButton('route')}
+              {coverageResult && !coverageAnalysisLoading && (
+                <button className="mly-coverage-clear" type="button" onClick={() => {
+                  this.taskBackRef.current?.focus({ preventScroll: true });
+                  const viewport = this.scrollContainerRef.current;
+                  if (viewport) viewport.scrollTop = 0;
+                  onDismissCoverageResult();
+                }}>{this.context.t('uiDismissStreetCoverageResults')}</button>
+              )}
+            </section>
+          )}
+
+          {page === 'route' && <section className="mly-task-content mly-info-route" aria-label={labels.route}>
+            <RouteControls hideHeading routePreviewHost={this.props.routePreviewHost} runtimeRoutingEngine={runtimeRoutingEngine} isGeneratingRoute={isGeneratingRoute} onChangeRuntimeRoutingEngine={onChangeRuntimeRoutingEngine} runtimeTravelMode={runtimeTravelMode} onChangeRuntimeTravelMode={onChangeRuntimeTravelMode} travelModeAvailability={travelModeAvailability} routeData={routeData} routePickMode={routePickMode} onSetRoutePickMode={onSetRoutePickMode} routeStartPoint={routeStartPoint} routeEndPoint={routeEndPoint} onResetRoutePoints={onResetRoutePoints} routeSpareMinutes={routeSpareMinutes} onChangeSpareMinutes={onChangeSpareMinutes} onGenerateRoute={onGenerateRoute} routeGenerationProgress={routeGenerationProgress} onDownloadRouteGPX={onDownloadRouteGPX} />
+          </section>}
+
+          {page === 'cloud' && (
+            <section className="mly-task-content mly-info-section mly-info-point-cloud" aria-label={labels.cloud}>
+              {this.props.pointCloudSummary && <PointCloudStatus pointCloudSummary={this.props.pointCloudSummary} pointCloudIncomplete={this.props.pointCloudIncomplete} pointCloudPrevious={this.props.pointCloudPrevious} pointCloudLoading={this.props.pointCloudLoading} pointCloudAutoPaused={this.props.pointCloudAutoPaused} onRetryPointCloud={this.props.onRetryPointCloud} />}
+              {pointCloudVisible && <>
+                <PointCloudCorridorControls
+                  pointCloudLength={this.props.pointCloudLength}
+                  pointCloudMaxLength={this.props.pointCloudMaxLength}
+                  pointCloudActualLength={this.props.pointCloudActualLength}
+                  onLengthChange={this.props.onLengthChange}
+                  pointCloudWidth={this.props.pointCloudWidth}
+                  pointCloudMaxWidth={this.props.pointCloudMaxWidth}
+                  pointCloudActualWidth={this.props.pointCloudActualWidth}
+                  onWidthChange={this.props.onWidthChange}
+                  sliderDragValue={this.state.sliderDragValue}
+                  sliderDragWidthValue={this.state.sliderDragWidthValue}
+                  onLengthDragChange={value => this.setState({ sliderDragValue: value })}
+                  onWidthDragChange={value => this.setState({ sliderDragWidthValue: value })}
+                />
+                <div className="mly-cloud-tools">
+                  <PointCloudMeasureTools isMeasureMode={isMeasureMode} measurePoints={measurePoints} onToggleMeasureMode={onToggleMeasureMode} onClearMeasurement={onClearMeasurement} />
+                  <PointCloudLassoTools isLassoMode={isLassoMode} onToggleLassoMode={onToggleLassoMode} onClearLasso={onClearLasso} />
+                  <PointCloudSightTools isSightMode={isSightMode} sightObserver={sightObserver} sightTargets={sightTargets} onToggleSightMode={onToggleSightMode} onClearSight={onClearSight} />
+                  <PointCloudViewshedTools isViewshedMode={isViewshedMode} onToggleViewshedMode={onToggleViewshedMode} onClearViewshed={onClearViewshed} />
+                </div>
+                <details className="mly-info-section mly-cloud-settings" onToggle={this.checkOverflow}>
+                  <summary>{this.context.t('appInfoCloudSettings')}</summary>
+                  <PointCloudCalibrationControls
+                    showCalibrationPanel={showCalibrationPanel}
+                    nudgeStep={nudgeStep}
+                    onToggleCalibrationPanel={onToggleCalibrationPanel}
+                    onJoystickNudge={onJoystickNudge}
+                    onResetCalibration={onResetCalibration}
+                    onSetNudgeStep={onSetNudgeStep}
+                  />
+                  {pointCloudColorMode === "elevation" && <PointCloudElevationLegend />}
+                  <PointCloudAdaptiveControl pointCloudAdaptive={this.props.pointCloudAdaptive} onPointCloudAdaptiveChange={this.props.onPointCloudAdaptiveChange} />
+                  <PointCloudExportControls
+                    format={this.state.pointCloudExportFormat || "csv"}
+                    onFormatChange={format => this.setState({ pointCloudExportFormat: format })}
+                    pointCloudExportLoading={this.props.pointCloudExportLoading}
+                    onDownloadPointCloud={onDownloadPointCloud}
+                  />
+                </details>
+              </>}
+            </section>
+          )}
+
+          {page === 'scene' && (
+            <section className="mly-task-content mly-info-section mly-info-scene" aria-label={labels.scene}>
+              {this.props.enableSolar === true && <SolarToolsSection isSolarMode={isSolarMode} onToggleSolarMode={onToggleSolarMode} onOpenSolarSettings={this.props.onOpenSolarSettings} />}
+              {this.props.enableElevationProfile === true && !!imageId && (
+                <ElevationToolsSection isElevationProfileActive={this.props.isElevationProfileActive} onToggleElevationProfile={this.props.onToggleElevationProfile} />
+              )}
+            </section>
           )}
 
           {/* PERSISTENT ROUTE POINT CONTROLS
@@ -396,12 +484,12 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                         This gives the user a way to remove those preserved points
                         without having to run Street Coverage Analysis again.
                     */}
-          {!coverageResult && !coverageAnalysisLoading && !routeData && (routeStartPoint || routeEndPoint) && (
+          {page === 'home' && !coverageResult && !coverageAnalysisLoading && !routeData && (routeStartPoint || routeEndPoint) && (
             <RoutePointControls routeStartPoint={routeStartPoint} routeEndPoint={routeEndPoint} onResetRoutePoints={onResetRoutePoints} />
           )}
         </div>
 
-        {(this.state.canScrollDown || this.state.canScrollUp) && <ScrollDiscoveryFooter canScrollDown={this.state.canScrollDown} canScrollUp={this.state.canScrollUp} isOverflowing={isOverflowing} scrollContainerRef={this.scrollContainerRef} />}
+        {page === 'home' && (this.state.canScrollDown || this.state.canScrollUp) && <ScrollDiscoveryFooter canScrollDown={this.state.canScrollDown} canScrollUp={this.state.canScrollUp} isOverflowing={isOverflowing} scrollContainerRef={this.scrollContainerRef} />}
         </div>
 
       </div>

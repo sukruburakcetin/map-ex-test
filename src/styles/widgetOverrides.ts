@@ -44,17 +44,6 @@ export const overrideStyles = `
             transform: translateX(-50%) scale(0.75) !important;
         }
     }
-    /* Elevation Profiles: reserve space for the SDK loading indicator above the chart.
-       Let content determine the panel height so the added space does not shrink the plot. */
-    .esri-elevation-profile{
-        margin-bottom: 75px !important;
-        padding-top: 24px !important;
-        height: auto !important;
-        box-sizing: border-box;
-    }
-
-    .esri-elevation-profile.esri-component.esri-widget--panel{ max-width: 50% !important; }
-
     /* MINI BUTTONS FOR SMALL WIDGETS */
     @container (max-width: 350px) {
         .unified-control-buttons-mapped, .unified-control-buttons { width: 24px !important; height: 24px !important; }
@@ -413,8 +402,6 @@ export const overrideStyles = `
         .nav-row span { font-size: 9px !important; }
         .today-btn { font-size: 8px !important; padding: 2px 0 !important; }
         .turbo-filter-container { gap: 0 !important; padding: 0 !important; border: none !important; }
-        .esri-elevation-profile{ margin-bottom: 0px !important; margin-left: 75px !important; }
-        .esri-elevation-profile-legend{ display: none !important }
     }
 
     /* Viewer chrome uses one surface and interaction palette across the three groups. */

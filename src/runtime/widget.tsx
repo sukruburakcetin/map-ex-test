@@ -4959,7 +4959,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         this.enforceMapillaryLayerOrder(view);
       },
       remove: layer => { if (view.map?.layers.includes(layer)) view.map.remove(layer); },
-    }, { version: 8, sources: { turbo: { type: 'vector', tiles: [`${TILE_URLS.COVERAGE}?access_token=${this.accessToken}`], minzoom: 0, maxzoom: 14 } }, layers: styles }) : null;
+    }, { version: 8, sources: { turbo: { type: 'vector', tiles: [`${TILE_URLS.COVERAGE}?access_token=${this.accessToken}`], minzoom: 0, maxzoom: 14 } }, layers: styles }, 80) : null;
     const selectedVisible = () => this.explorerLayerVisible('sequence');
     native?.setSelectedVisible(selectedVisible());
     this._nativeSequenceSelection.bind({
@@ -5444,13 +5444,21 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     return this.shouldShowCoverageNotice() && !!(this.state.turboModeActive || this.state.trafficSignsActive || this.state.objectsActive || this.state.zoomWarningMessage || this.state.turboUpdatingVisible);
   }
 
+  private getCoverageCreatorUsername(): string {
+    return (this.state.turboFilterUsername || this.props.config.turboCreator || "").trim();
+  }
+
   /** Describe active exploration settings for the coverage guide without changing those settings. */
   private getExplorerGuideContext(): string[] {
     const context: string[] = [];
-    const creator = this.state.turboFilterUsername || this.props.config.turboCreator;
+    const creator = this.getCoverageCreatorUsername();
     if (creator) context.push(this._t('uiCreator', { name: creator }));
     const organization = this.getTurboOrganizationId();
-    if (organization !== undefined) context.push(organization > 0 ? this._t('uiOrganization', { name: organization }) : this._t('uiInvalidOrganization'));
+    if (organization !== undefined) {
+      const name = this.getOrganizationDisplayName();
+      context.unshift(organization < 1 ? this._t('uiInvalidOrganization')
+        : name ? this._t('uiOrganization', { name }) : this._t('appOrganizationFilterActive'));
+    }
     const start = this.state.turboFilterStartDate, end = this.state.turboFilterEndDate;
     if (start || end) context.push(this._t('uiDateRange', { start: start || this._t('uiAnyDate'), end: end || this._t('uiLatest') }));
     if (this.state.turboFilterOnFoot !== undefined) context.push(this.state.turboFilterOnFoot ? this._t('uiTravelFoot') : this._t('uiTravelOther'));
@@ -6706,7 +6714,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   /** Forward pure geometry preparation and renderer policy; the map owner applies SDK edits. */
   private renderPointCloudMapLayer = (silent: boolean = false) => {
     const view = this.state.jimuMapView?.view;
-    if (!view?.map || view.destroyed || !this._pointCloudAcquisition.result) return;
+    if (view?.type !== "3d" || !view.map || view.destroyed || !this._pointCloudAcquisition.result) return;
     const owner = this.ensurePointCloudMapLayerOwner();
     const renderRequest = owner.beginUpdate();
 
@@ -7070,7 +7078,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   /** Bind the ring feature's live geometry and typed SDK factories once. */
   private ensureRingsOwner() {
     return this._rings ??= new PointCloudRings<__esri.Graphic, __esri.GraphicsLayer, __esri.MapView | __esri.SceneView, PointCloudResult>({
-      readContext: () => ({ view: this.state.jimuMapView?.view, result: this._pointCloudAcquisition.result, graphicsReady: !!this.ArcGISModules }),
+      readContext: () => {
+        const view = this.state.jimuMapView?.view;
+        return { view: view?.type === "3d" ? view : null, result: this._pointCloudAcquisition.result, graphicsReady: !!this.ArcGISModules };
+      },
       readGeometry: () => ({
         cameraLon: this._cameraLon, cameraLat: this._cameraLat, nudgeX: this._nudgeX, nudgeY: this._nudgeY,
         halfWidth: this.state.pointCloudWidth, actualLength: this.state.pointCloudActualLength, actualWidth: this.state.pointCloudActualWidth
@@ -7747,7 +7758,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     notify: reason => reason === 'missing-timestamp'
       ? this.showToast(this._t('appCannotModelSolarDataImageIsMissingATimestamp'), 3000)
       : this.showToast(this._t('appSunWasBelowTheHorizonWhenThisPhotoWas'), 4000),
-    clear: () => this.clearSolarGraphics(),
+    clearPhotoSun: () => this._solarViewer?.detach(this.mapillaryViewer),
+    currentPhoto: id => {
+      const frame = this._liveSequenceFrames?.current;
+      return frame?.id === id && frame.captured_at ? frame : undefined;
+    },
     loadModules: ids => loadArcGISJSAPIModules(ids),
     graphic: () => this.ArcGISModules.Graphic,
     viewerSun: sun => this.ensureSolarViewerOwner().update(this.mapillaryViewer, sun.azimuth, sun.altitude),
@@ -7765,8 +7780,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   /** Keep native lighting and delayed ShadowCast creation under one resource owner. */
   private ensureSolarSceneLighting(): SolarSceneLighting {
     return this._solarSceneLighting ??= new SolarSceneLighting(
-      () => loadArcGISJSAPIModules(["esri/widgets/ShadowCast"]),
-      error => console.error("ShadowCast Widget Error:", error),
+      () => loadArcGISJSAPIModules(["esri/widgets/ShadowCast/ShadowCastViewModel"]),
+      error => console.error("ShadowCast settings error:", error),
+      source => this._presentation.text(source),
     );
   }
   // #endregion SOLAR & SHADOW MODELING
@@ -7780,7 +7796,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     resetRouteFailure: () => { this._fullRouteFailure = ''; },
     update: () => this.updateElevationProfile(),
     complete: () => !!this._liveSequenceFrames.complete,
-    notify: complete => this.showToast(complete ? <OwnedMessage source={"Elevation profile enabled."} /> : <OwnedMessage source={"Loading route for elevation profile…"} />, 2500),
+    notify: complete => { if (!complete) this.showToast(<OwnedMessage source={"Loading route for elevation profile…"} />, 2500); },
     clear: () => this.clearElevationProfile(),
     state: () => this.state,
     coneLength: () => this.coneLengths[this.zoomStepIndex],
@@ -7817,6 +7833,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     clear: () => this.clearElevationProfile(),
     disable: () => this.setState({ isElevationProfileActive: false }),
     notifyInsufficientRoute: () => this.showToast(this._t('appThisSequenceNeedsAtLeastTwoLocatedImagesFor'), 3000),
+    notifyUnavailable: () => this.showToast(this._t('appElevationProfileUnavailable'), 4000),
     update: (view, images, current) => this.ensureElevationProfileOwner().update(view, images, current),
     indicator: () => this.updateProfileIndicator(),
     warn: error => console.warn("[Mapillary profile] Could not generate the current sequence profile:", error),
@@ -8088,6 +8105,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         }
         if (this.state.isSightMode && view.type === "3d") void this.ensureSightOwner().activate();
         if (this.state.isMeasureMode && this.state.measurePoints.length) void this.updateMeasurementGraphics();
+        if (this.state.isElevationProfileActive) void this.updateElevationProfile();
         void this.syncSharedFieldNotes();
       },
       featureLayers: () => this.restoreMapillaryFeatureLayersForView(jmv),
@@ -8222,6 +8240,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     this._mapFeatureClickAbort?.abort();
     if (this.state.coverageFrameResolving) this.setState({ coverageFrameResolving: false });
     this._placesExploreAbort?.abort(); this._placesExploreAbort = null;
+    if (!this.state.routePickMode && !this.state.isAnnotationMode && view.type === '3d' &&
+        this._solarSceneLighting?.pickExposure(view as any, evt)) {
+      evt.stopPropagation();
+      return;
+    }
     const clickStartedAt = performance.now();
     // Freeze the individual preview identity before hit tests or pointer movement.
     const coverageRevisionAtClick = this._turboRequestCount;
@@ -8289,6 +8312,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       get places() { return widget._places; },
       get tilePlaces() { return widget._placesVectorLayer; },
       get sharedNotesLayer() { return widget._sharedNotesLayer; },
+      get solarOverlayLayer() { return widget._solarMapOverlay?.layer; },
       get fieldNotes() { return widget._fieldNoteMap; },
       get pointCloudMapLayer() { return widget._pointCloudMapLayer; },
       get objectLayer() { return widget.mapillaryObjectsFeatureLayer; },
@@ -9264,9 +9288,6 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             imageInformationActive={this.props.state !== 'CLOSED' && this.props.visible !== false}
             detectionToolsRequest={this._detectionToolsRequest}
             hideInfoBox={this.props.config.hideInfoBox}
-            turboCreator={this.props.config.turboCreator}
-            turboOrganization={this.props.config.turboOrganization || this.state.turboFilterOrganization}
-            turboOrganizationName={this.getOrganizationDisplayName()}
             imageId={this.state.imageId}
             address={this.state.address}
             currentZoom={this.state.currentZoom}
@@ -9413,6 +9434,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             enableElevationProfile={this.props.config.enableElevationProfile === true}
             isSolarMode={this.state.isSolarMode}
             onToggleSolarMode={this.toggleSolarMode}
+            onOpenSolarSettings={this.state.jimuMapView?.view?.type === "3d" ? trigger => this._solarSceneLighting?.showSettings(trigger) : undefined}
             isElevationProfileActive={this.state.isElevationProfileActive}
             onToggleElevationProfile={this.toggleElevationProfile}
           />}

@@ -105,9 +105,6 @@ export interface InfoBoxProps {
   detectionToolsRequest?: number;
   // visibility / config
   hideInfoBox?: boolean;
-  turboCreator?: string;
-  turboOrganization?: string;
-  turboOrganizationName?: string;
   // state
   imageId: string | null;
   address: string | null;
@@ -234,6 +231,7 @@ export interface InfoBoxProps {
   enableElevationProfile?: boolean;
   isSolarMode?: boolean;
   onToggleSolarMode?: () => void;
+  onOpenSolarSettings?: (trigger: HTMLButtonElement) => void;
   isElevationProfileActive?: boolean;
   onToggleElevationProfile?: () => void;
   routeStartPoint?: [number, number] | null;

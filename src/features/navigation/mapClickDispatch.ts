@@ -48,6 +48,7 @@ export interface MapClickHost {
   readonly places: Places | null;
   readonly tilePlaces: Pick<PlacesVectorLayer, 'resolve'> | null;
   readonly sharedNotesLayer: __esri.FeatureLayer | null;
+  readonly solarOverlayLayer?: __esri.GraphicsLayer | null;
   readonly fieldNotes: Notes;
   readonly pointCloudMapLayer: { readonly layer: unknown } | null;
   readonly objectLayer: unknown;
@@ -106,9 +107,16 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
     return;
   }
 
+  // Solar arrows and text labels are decorative. Exclude the layer from SDK
+  // picking so SceneView does not calculate CIM text glyph bounds for them.
+  const solarOverlayLayer = host.solarOverlayLayer;
+  const hitTest = () => solarOverlayLayer
+    ? view.hitTest(evt, { exclude: [solarOverlayLayer] })
+    : view.hitTest(evt);
+
   // FIELD NOTES: annotation mode intercepts the click before anything else
   if (host.isAnnotationMode) {
-    await host.annotationPicker.pick(() => view.hitTest(evt), point as AnnotationMapPoint);
+    await host.annotationPicker.pick(hitTest, point as AnnotationMapPoint);
     return;
   }
 
@@ -126,7 +134,7 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
       pointCloud: !!host.pointCloudMapLayer?.layer,
       places: !!host.placesActive,
       detectionFeatures: !!host.objectLayer || !!host.signLayer,
-    }, () => view.hitTest(evt));
+    }, hitTest);
     if (typeof (evt as any).defer === 'function' && (host.trafficSignsActive || host.objectsActive) && (host.sharedNotesLayer || host.fieldNotes.hasPickTargets)) {
       deferNoteObjectPopup(evt as any, responsePromise, hit => hit.results.some((result: any) =>
         (!!host.sharedNotesLayer && (result.layer || result.graphic?.layer) === host.sharedNotesLayer) ||

@@ -3,17 +3,19 @@ import { useWidgetLocale } from '../../i18n/WidgetLocale';
 import { React, jsx } from 'jimu-core';
 import * as Icons from '../Icons';
 import type { InfoBoxProps } from '../types';
-import { infoStatusAddressStyle, infoStatusGlobeStyle, infoStatusCreatorStyle } from '../../styles/infoBox';
+import { infoStatusAddressStyle, infoStatusGlobeStyle } from '../../styles/infoBox';
 
-export type StatusSummaryProps = Pick<InfoBoxProps, 'currentZoom' | 'jimuMapViewZoom' | 'address' | 'turboCreator' | 'turboOrganization' | 'turboOrganizationName' | 'onCopyCoordinates'> & {
+export type StatusSummaryProps = Pick<InfoBoxProps, 'currentZoom' | 'jimuMapViewZoom' | 'address' | 'onCopyCoordinates'> & {
  currentImg: InfoBoxProps['sequenceImages'][number] | null | undefined;
 };
 
 /** Location and expandable six-decimal coordinates.
  * InfoBox selects the current image; coordinate clicks forward original numeric values to
- * the runtime clipboard callback. This component performs no lookup, geocoding or clipboard access.
+ * the runtime clipboard callback.
  */
-export const StatusSummary: React.FC<StatusSummaryProps> = ({ address, turboCreator, turboOrganization, turboOrganizationName, onCopyCoordinates, currentImg }) => { const { t, locale , owned} = useWidgetLocale(); return (
+export const StatusSummary: React.FC<StatusSummaryProps> = ({ address, onCopyCoordinates, currentImg }) => {
+ const { t } = useWidgetLocale();
+ return (
 <React.Fragment>
               {/* Address */}
               {address && (
@@ -42,19 +44,6 @@ export const StatusSummary: React.FC<StatusSummaryProps> = ({ address, turboCrea
                 </details>
               )}
 
-              {/* Locked creator tag */}
-              {turboCreator && (
-                <div
-                  style={infoStatusCreatorStyle}
-                >
-                  {turboCreator}
-                </div>
-              )}
-              {turboOrganization && <div
-                style={{ ...infoStatusCreatorStyle, maxWidth: "100%", minWidth: 0, boxSizing: "border-box", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
-                title={turboOrganizationName ? owned("{value0} · Organization ID: {value1}",{value0:String(turboOrganizationName),value1:String(turboOrganization)}) : owned("Organization ID: {value0}",{value0:String(turboOrganization)})}
-                aria-label={t('uiOrganization',{name:String(turboOrganizationName || turboOrganization)})}>
-                 {t('uiOrg')} {turboOrganizationName || turboOrganization}
-              </div>}
 </React.Fragment>
-); };
+ );
+};

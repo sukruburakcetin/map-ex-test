@@ -17,14 +17,6 @@ export const coverageNoticeStyles = {
 
 export const busyIcon: CSSProperties = { flexShrink: 0, display: 'block' };
 export const helpIcon: CSSProperties = { display: 'block', flexShrink: 0, pointerEvents: 'none' };
-export const filterHint: CSSProperties = {
-  ...coverageNoticeStyles.secondary,
-  minWidth: 0,
-  maxWidth: '38%',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-};
 export const selectionAlert: CSSProperties = { ...coverageNoticeStyles.helpPanel, zIndex: 1100 };
 export const selectionActions: CSSProperties = { display: 'flex', gap: 8, marginTop: 6 };
 export const helpHeader: CSSProperties = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 };
@@ -56,7 +48,23 @@ export const coverageBarCss = `
     .mly-coverage-touch-hint { display:none; }
     @media (pointer:coarse) { .mly-coverage-mouse-hint { display:none; } .mly-coverage-touch-hint { display:inline; } }
     @container (max-width:900px) { .mly-coverage-context-hint { display:none; } }
-    @container (max-width:400px) { .mly-coverage-filter-hint { max-width:28% !important; font-size:9px !important; } }
+    .mly-coverage-filters { flex:0 0 auto; min-inline-size:0; max-inline-size:28%; }
+    .mly-coverage-filter-count {
+        padding:3px 5px; border-radius:4px; color:var(--mly-theme-accent, #b5edcf);
+        cursor:pointer; list-style:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    }
+    .mly-coverage-filter-count::-webkit-details-marker { display:none; }
+    .mly-coverage-filter-count:focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
+    .mly-coverage-filters[open] > summary, .mly-coverage-filter-count:hover { background:var(--mly-theme-chrome, #203531); }
+    .mly-coverage-filters-panel {
+        position:absolute; inset-inline-end:6px; bottom:calc(100% + 4px);
+        inline-size:min(270px, calc(100% - 12px)); max-block-size:min(32cqb, 240px); overflow:auto;
+        box-sizing:border-box; padding:8px 10px; background:var(--mly-theme-panel, #142126);
+        border:1px solid var(--mly-theme-border, #52736b); border-radius:7px;
+        box-shadow:0 4px 14px #0004; overflow-wrap:anywhere; user-select:text;
+    }
+    .mly-coverage-active-settings { list-style:none; padding-inline-start:0 !important; }
+    .mly-coverage-active-settings li + li { margin-top:4px; }
     .mly-coverage-notice button:focus-visible, .mly-coverage-help button:focus-visible { outline:2px solid var(--mly-theme-accent, #91d9b5); outline-offset:-2px; }
     @container (max-width:600px) {
         .mly-coverage-logo { display:none; }
@@ -71,7 +79,7 @@ export const coverageBarCss = `
         padding-right:15px !important;
         pointer-events:none;
     }
-    .jimu-floating-panel:has(.resizer-0.bottom-right) .mly-coverage-notice button { pointer-events:auto; }
+    .jimu-floating-panel:has(.resizer-0.bottom-right) .mly-coverage-notice :is(button, .mly-coverage-filters) { pointer-events:auto; }
     .jimu-floating-panel:has(.mly-coverage-notice) .resizer-0.bottom-right {
         z-index:61;
         cursor:nwse-resize;

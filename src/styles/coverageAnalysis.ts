@@ -25,7 +25,7 @@ export const coverageAnalysisTriggerSpinnerStyle: React.CSSProperties = {
 /** Coverage-analysis progress and results card; routing is composed by the parent. */
 export const coverageResultsPanelStyle: React.CSSProperties = {
     marginTop: 0,
-    padding: "4px 5px 5px",
+    padding: "var(--mly-coverage-card-padding, 4px 5px 5px)",
     borderRadius: "6px",
     background: "var(--mly-theme-panel, #10231c)",
     border: "1px solid var(--mly-theme-border, #5d8871)",
@@ -36,33 +36,11 @@ export const coverageResultsPanelStyle: React.CSSProperties = {
     maxWidth: "100%",
     boxSizing: "border-box",
 };
-export const coverageResultsHeaderStyle: React.CSSProperties = {
-    fontSize: "11px",
-    fontWeight: 600,
-    color: "var(--mly-theme-text, #effaf4)",
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    borderBottom: "1px solid var(--mly-theme-border, #5d8871)",
-    marginBottom: "3px",
-    marginTop: 0,
-    gap: 2,
-};
-export const coverageResultsTitleStyle: React.CSSProperties = {
-    minWidth: 0, fontSize: 10, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-};
-export const coverageResultsDismissStyle: React.CSSProperties = {
-    display: "grid", placeItems: "center", flexShrink: 0, boxSizing: "border-box",
-    width: 24, height: 24, padding: 0, borderRadius: 5,
-    marginInlineEnd: -3, border: 0,
-    background: "transparent", color: "var(--mly-theme-text, #effaf4)",
-    cursor: "pointer", fontSize: 16, lineHeight: 1,
-};
-export const coverageResultsProgressStyle: React.CSSProperties = { textAlign: "left", fontSize: "11px", lineHeight: 1.4, color: "var(--mly-theme-muted, #b5d7c6)", padding: "1px 0 3px", overflowWrap: "anywhere" };
+export const coverageResultsProgressStyle: React.CSSProperties = { textAlign: "left", fontSize: "var(--mly-coverage-copy-size, 11px)", lineHeight: "var(--mly-coverage-copy-leading, 1.4)", color: "var(--mly-theme-muted, #b5d7c6)", padding: "var(--mly-coverage-copy-padding, 1px 0 3px)", overflowWrap: "anywhere" };
 export const coverageResultsDotsStyle: React.CSSProperties = { display: "inline-block", width: "12px", textAlign: "left" };
-export const coverageResultsCancelStyle: React.CSSProperties = { display: "block", width: "100%", boxSizing: "border-box", margin: "0", minHeight: 24, fontSize: "11px", padding: "3px 6px", background: "var(--mly-theme-control, #18382b)", color: "var(--mly-theme-text, #effaf4)", border: "1px solid var(--mly-theme-border, #5d8871)", borderRadius: "4px", cursor: "pointer" };
-export const coverageResultsTierRowStyle: React.CSSProperties = { marginBottom: "3px" };
-export const coverageResultsTierLineStyle: React.CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11px" };
+export const coverageResultsCancelStyle: React.CSSProperties = { display: "block", width: "100%", boxSizing: "border-box", margin: "0", minHeight: 24, fontSize: "var(--mly-coverage-copy-size, 11px)", padding: "3px 6px", background: "var(--mly-theme-control, #18382b)", color: "var(--mly-theme-text, #effaf4)", border: "1px solid var(--mly-theme-border, #5d8871)", borderRadius: "4px", cursor: "pointer" };
+export const coverageResultsTierRowStyle: React.CSSProperties = { marginBottom: "var(--mly-coverage-tier-gap, 3px)" };
+export const coverageResultsTierLineStyle: React.CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "var(--mly-coverage-copy-size, 11px)" };
 export const coverageResultsTierLabelGroupStyle: React.CSSProperties = { display: "flex", alignItems: "center", gap: "3px" };
 export const coverageResultsTierLabelStyle: React.CSSProperties = { color: "var(--mly-theme-text, #effaf4)", fontWeight: 500 };
 export const coverageResultsTierAgeStyle: React.CSSProperties = { color: "var(--mly-theme-muted, #b5d7c6)" };
@@ -77,7 +55,7 @@ export const coverageResultsBarStyle: React.CSSProperties = {
     marginBottom: "5px",
 };
 export const coverageResultsTotalsStyle: React.CSSProperties = { textAlign: "center", marginBottom: "5px" };
-export const coverageResultsCoveredStyle: React.CSSProperties = { fontWeight: 800, fontSize: "13px", color: "var(--mly-theme-text, #effaf4)" };
+export const coverageResultsCoveredStyle: React.CSSProperties = { fontWeight: 800, fontSize: "var(--mly-coverage-total-size, 13px)", color: "var(--mly-theme-text, #effaf4)" };
 export const coverageResultsSegmentsStyle: React.CSSProperties = { fontSize: "10px", color: "var(--mly-theme-muted, #b5d7c6)" };
 export function getCoverageResultsTierDotStyle(color: string): React.CSSProperties { return { width: 5, height: 5, borderRadius: "50%", background: color, flexShrink: 0 }; }
 export function getCoverageResultsBarPartStyle(percent: number, color: string): React.CSSProperties { return { width: `${percent}%`, background: color }; }
