@@ -43,6 +43,13 @@ const mobileProfileCss = `
 .mly-profile-flow-dock .esri-elevation-profile__header,
 .mly-profile-flow-dock .esri-elevation-profile-legend { display: none !important; }
 .mly-profile-frame-chart.mly-profile-mobile { padding: 0 !important; display: flex; flex-direction: column; min-height: 0; max-height: var(--mly-profile-max-height); overflow: hidden; }
+.mly-profile-flow-dock:has(.mly-profile-dedicated) {
+  position:absolute; inset:0; z-index:10010;
+  background:var(--calcite-color-foreground-1,#fff);
+}
+.mly-profile-flow-dock:has(.mly-profile-dedicated) > .mly-elevation-profile-panel { height:100% !important; }
+.mly-profile-frame-chart.mly-profile-mobile.mly-profile-dedicated { height:100%; max-height:100%; }
+.mly-profile-flow-dock:has(.mly-profile-dedicated) ~ .mly-viewer-workspace { visibility:hidden; }
 .mly-profile-mobile .mly-profile-header { display: flex; align-items: center; min-height: 44px; flex: 0 0 44px; min-width: 0; }
 .mly-profile-mobile .mly-profile-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 44px; flex: 1 1 0; padding: 0 8px; border: 0; background: transparent; color: inherit; font-size: 11px; font-weight: 600; line-height: 1.3; font-family: inherit; cursor: pointer; text-align: start; }
 .mly-profile-mobile:not(.mly-profile-collapsed) .mly-profile-summary span:first-child { white-space: normal; }
@@ -67,7 +74,7 @@ const mobileProfileCss = `
 .mly-profile-mobile-toolbar > button { display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; width:44px; min-height:30px; padding:0; color:inherit; background:transparent; border:0; border-radius:4px; font:inherit; font-size:18px; cursor:pointer; }
 .mly-profile-mobile .mly-profile-mobile-toolbar button:hover { background:rgba(127,127,127,.12); }
 .mly-profile-mobile .mly-profile-mobile-toolbar button:focus-visible { outline:2px solid #1684c4; outline-offset:-3px; }
-.mly-profile-mobile:has(.mly-profile-mobile-options:not([hidden])) { max-height:min(148px, var(--mly-profile-max-height)); }
+.mly-profile-mobile:not(.mly-profile-dedicated):has(.mly-profile-mobile-options:not([hidden])) { max-height:min(148px, var(--mly-profile-max-height)); }
 .mly-profile-mobile:has(.mly-profile-mobile-options:not([hidden])) .mly-profile-body > :not(.mly-profile-mobile-toolbar, .mly-profile-mobile-options),
 .mly-profile-mobile:has(.mly-profile-mobile-options:not([hidden])) .mly-profile-mobile-toolbar > button:not(.mly-profile-options-toggle) { display:none; }
 .mly-profile-mobile:has(.mly-profile-mobile-options:not([hidden])) .mly-profile-mobile-toolbar,
@@ -109,6 +116,9 @@ export class ProfileFrameChart {
   private height = 150;
   private mobile = false;
   private mobileExpanded = false;
+  private shortViewer = false;
+  private dedicatedOpen = false;
+  private observedViewer: HTMLElement | null = null;
   private mobileSummary: HTMLSpanElement | null = null;
   private mobileReadout: HTMLSpanElement | null = null;
   private summaryButton: HTMLButtonElement | null = null;
@@ -171,8 +181,20 @@ export class ProfileFrameChart {
     const chevron = doc.createElement('span'); chevron.textContent = '⌃'; chevron.setAttribute('aria-hidden', 'true');
     summary.append(summaryStack, chevron);
     summary.addEventListener('click', () => {
-      this.mobileExpanded = !this.mobileExpanded; this.layout?.setExpanded(this.mobileExpanded);
+      if (this.dedicatedOpen || this.shortViewer) {
+        this.dedicatedOpen = !this.dedicatedOpen;
+      } else {
+        this.mobileExpanded = !this.mobileExpanded;
+        this.layout?.setExpanded(this.mobileExpanded);
+      }
       this.updateResponsive(); this.refresh();
+    });
+    host.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !this.dedicatedOpen) return;
+      event.stopPropagation();
+      this.dedicatedOpen = false;
+      this.updateResponsive();
+      summary.focus({ preventScroll: true });
     });
     const body = doc.createElement('div'); body.className = 'mly-profile-body'; body.id = `mly-profile-body-${++mobileProfileId}`;
     summary.setAttribute('aria-controls', body.id);
@@ -319,7 +341,7 @@ export class ProfileFrameChart {
     if (!this.svg || !this.host || !this.root?.isConnected || this.disposed) return;
     for (const [line, check] of this.layerChecks) check.checked = line.visible;
     this.summaryButton?.setAttribute('aria-busy', String(this.widget.viewModel.progress < 1));
-    if (this.mobile && !this.mobileExpanded) { this.updateFrame(); return; }
+    if (this.mobile && !this.mobileExpanded && !this.dedicatedOpen) { this.updateFrame(); return; }
     // SVG viewBox coordinates use local CSS pixels, not transformed screen pixels.
     const measured = this.svg.clientWidth || this.svg.getBoundingClientRect().width;
     if (measured <= this.left + this.right) return;
@@ -362,7 +384,7 @@ export class ProfileFrameChart {
   }
   private updateFrame(): void {
     const frame = this.frame;
-    if (this.mobileSummary) this.l10n.bind(this.mobileSummary,"textContent",()=>frame
+    if (this.mobileSummary) this.l10n.bind(this.mobileSummary,"textContent",()=>this.dedicatedOpen ? this.l10n.text("Back to Imagery") : frame
       ? `${this.mobileExpanded ? 'Profile · Frame ' + this.l10n.number(frame.ordinal) : 'Profile · Frame ' + this.l10n.number(frame.ordinal) + '/' + this.l10n.number(this.index.images.length)} · ${frame.distance >= 1000 ? (frame.distance / 1000).toFixed(2) + ' km' : Math.round(frame.distance) + ' m'}`
       : this.l10n.text("Profile · Waiting for current image"));
     if (this.mobileReadout && this.mobile) {
@@ -381,7 +403,7 @@ export class ProfileFrameChart {
           this.l10n.text("Reported camera altitude: {value0}.",{value0:String(frame.reportedAltitude === undefined ? 'no data' : frame.reportedAltitude.toFixed(1) + ' m')}));
       }
     }
-    if (this.mobileAltitudes && this.mobile && this.mobileExpanded) {
+    if (this.mobileAltitudes && this.mobile && (this.mobileExpanded || this.dedicatedOpen)) {
       const chips: HTMLSpanElement[] = [];
       if (frame) for (const [name, value, color, fullName] of [
         ['Computed', frame.computedAltitude, '#9a5800', 'Computed camera altitude'],
@@ -452,26 +474,48 @@ export class ProfileFrameChart {
     if (!this.root || !this.host || this.disposed) return;
     const win = this.root.ownerDocument.defaultView; if (!win) return;
     const map = this.layout?.container;
-    const dockParent = this.layout?.getDock()?.parentElement || null;
-    if (dockParent !== this.observedDockParent) {
-      this.dockResize?.disconnect(); this.observedDockParent = dockParent;
+    const dock = this.layout?.getDock();
+    const dockParent = dock?.parentElement ?? null;
+    const viewer = dockParent?.querySelector<HTMLElement>(':scope > .mly-viewer-workspace') ?? null;
+    if (dockParent !== this.observedDockParent || viewer !== this.observedViewer) {
+      this.dockResize?.disconnect();
+      this.observedDockParent = dockParent;
+      this.observedViewer = viewer;
       if (dockParent) this.dockResize?.observe(dockParent);
+      if (viewer) this.dockResize?.observe(viewer);
     }
-    const mobile = useFlowProfile(map || null, this.layout?.getDock() || null, win);
+    const mobile = useFlowProfile(map || null, dock || null, win);
     this.mobile = mobile;
-    if (!mobile) this.mobileInspectionDistance = null;
+    if (!mobile) {
+      this.mobileInspectionDistance = null;
+      this.dedicatedOpen = false;
+    }
     this.layout?.move(mobile);
-    // Only mutate our own chart wrapper, never the SDK-managed class attribute.
-    this.host.classList.toggle('mly-profile-mobile', mobile);
-    this.host.classList.toggle('mly-profile-collapsed', mobile && !this.mobileExpanded);
-    this.summaryButton?.setAttribute('aria-expanded', String(this.mobileExpanded));
-    if (this.summaryButton?.lastElementChild) this.summaryButton.lastElementChild.textContent = this.mobileExpanded ? '⌄' : '⌃';
-    // Reserve at least 112px of the widget for imagery and its existing footer.
-    // Short panes scroll within the profile; the map never loses space or moves.
     const widgetHeight = dockParent?.clientHeight || win.innerHeight;
-    const panelMaxHeight = Math.max(44, Math.min(162, widgetHeight - 112));
+    // The inline dock and workspace share the same height budget. The dedicated dock overlays it.
+    const viewerBudget = viewer
+      ? viewer.clientHeight + (this.host.classList.contains('mly-profile-dedicated') ? 0 : dock?.offsetHeight ?? 0)
+      : widgetHeight;
+    const inlineHeight = 162;
+    this.shortViewer = mobile && viewerBudget - inlineHeight < 160;
+    if (this.shortViewer && this.mobileExpanded) {
+      this.mobileExpanded = false;
+      this.layout?.setExpanded(false);
+    }
+    const expanded = this.mobileExpanded || this.dedicatedOpen;
+    this.host.classList.toggle('mly-profile-mobile', mobile);
+    this.host.classList.toggle('mly-profile-dedicated', mobile && this.dedicatedOpen);
+    this.host.classList.toggle('mly-profile-collapsed', mobile && !expanded);
+    this.summaryButton?.setAttribute('aria-expanded', String(expanded));
+    if (this.summaryButton?.lastElementChild) this.summaryButton.lastElementChild.textContent = expanded ? '⌄' : '⌃';
+    if (this.summaryButton && this.mobileSummary) {
+      const summary = this.summaryButton;
+      this.l10n.bindAttribute(summary, 'aria-label', () => this.l10n.text(this.dedicatedOpen ? 'Back to Imagery' : this.shortViewer ? 'Open elevation chart' : 'Expand or collapse elevation profile'));
+    }
+    const panelMaxHeight = Math.max(44, Math.min(inlineHeight, viewerBudget - 160));
     const oldHeight = this.height;
-    this.height = mobile ? Math.max(64, Math.min(80, panelMaxHeight - 92)) : 150;
+    this.height = this.dedicatedOpen ? Math.max(64, Math.min(200, widgetHeight - 112))
+      : mobile ? Math.max(64, Math.min(80, panelMaxHeight - 92)) : 150;
     if (mobile) this.host.style.setProperty('--mly-profile-max-height', `${panelMaxHeight}px`);
     else this.host.style.removeProperty('--mly-profile-max-height');
     if (this.svg) {

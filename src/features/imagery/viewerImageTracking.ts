@@ -80,7 +80,7 @@ export interface ViewerImageTrackingHost<Viewer extends object, View extends obj
   clearDetectionMarkers(): void;
   clearDetectionImageData(): void;
   clearPanoramaLabels(): void;
-  publishPulse(frame: LiveSequenceFrame): void;
+  publishPulse(frame: LiveSequenceFrame, reuseDuringPlayback: boolean): void;
   rememberSelection(image: string): void;
 }
 
@@ -173,8 +173,8 @@ export async function trackViewerImage<Viewer extends object, View extends objec
       if (host.profileActive) {
         host.updateProfileIndicator();
       }
-      // Reuse the same-image marker; drawPulsingPoint replaces a different image.
-      host.publishPulse(activeImg);
+      // Keep the current view graphics for playback within the same sequence.
+      host.publishPulse(activeImg, !host.paused && !didLateralJump);
       host.rememberSelection(newId);
 
       redrawCone(activeImg.lon, activeImg.lat);

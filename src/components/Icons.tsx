@@ -21,22 +21,6 @@ export const Minimize = ({ size = 22, color = "white", ...props }: IconProps) =>
   </svg>
 );
 
-// 3. Map Layer (World)
-export const MapLayer = ({ size = 16, color = "white", ...props }: IconProps) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...props}>
-    <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z" />
-    <line x1="9" y1="4" x2="9" y2="20" />
-    <line x1="15" y1="4" x2="15" y2="20" />
-  </svg>
-);
-
-// 4. Turbo Mode (Lightning)
-export const Turbo = ({ size = 16, color = "white", ...props }: IconProps) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill={color} {...props}>
-    <path d="M7 2v11h3v9l7-12h-4l4-8z"/>
-  </svg>
-);
-
 // 5. Turbo Filter (Funnel / Magnifying Glass)
 export const Filter = ({ size = 14, color = "#fff", ...props }: IconProps) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" {...props}>
@@ -50,24 +34,6 @@ export const AllMapillaryTrafficSigns = ({ size = 16, ...props }: IconProps) => 
     <rect width="5" height="7" fill="var(--mly-theme-sign-yellow, #FFC01B)"/>
     <rect x="4" y="9" width="7" height="7" rx="3.5" fill="var(--mly-theme-sign-dot, white)"/>
     <path d="M12.5 0L15.5311 1.75V5.25L12.5 7L9.46891 5.25V1.75L12.5 0Z" fill="var(--mly-theme-sign-orange, #FF6D1B)"/>
-  </svg>
-);
-
-// 7. Search / Inspect (Magnifying Glass)
-export const Search = ({ size = 24, color = "currentColor", ...props }) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke={color}
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    {...props}
-  >
-    <circle cx="11" cy="11" r="7" />
-    <line x1="16.65" y1="16.65" x2="21" y2="21" />
   </svg>
 );
 
@@ -445,48 +411,6 @@ export const Camera = ({ size = 16, color = "currentColor", ...props }: IconProp
     <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
     <circle cx="12" cy="13" r="4"/>
   </svg>
-);
-
-// 30. Wireframe Globe (Splash Screen / Branding)
-export const WireframeGlobe = ({
-    size = 96,
-    style,
-    ...props
-}: { size?: number; style?: React.CSSProperties } & React.SVGProps<SVGSVGElement>) => (
-    <svg
-        viewBox="0 0 96 96"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        width={size}
-        height={size}
-        style={style}
-        {...props}
-    >
-        {/* Outer circle */}
-        <circle cx="48" cy="48" r="38"
-            stroke="rgba(55,213,130,0.28)" strokeWidth="1" />
-        {/* Meridian */}
-        <ellipse cx="48" cy="48" rx="18" ry="38"
-            stroke="rgba(55,213,130,0.18)" strokeWidth="0.8" />
-        {/* Equator */}
-        <ellipse cx="48" cy="48" rx="38" ry="13"
-            stroke="rgba(55,213,130,0.18)" strokeWidth="0.8" />
-        {/* Mid-latitude */}
-        <ellipse cx="48" cy="48" rx="38" ry="25"
-            stroke="rgba(55,213,130,0.11)" strokeWidth="0.8" />
-        {/* Axis lines */}
-        <line x1="10" y1="48" x2="86" y2="48"
-            stroke="rgba(55,213,130,0.11)" strokeWidth="0.8" />
-        <line x1="48" y1="10" x2="48" y2="86"
-            stroke="rgba(55,213,130,0.11)" strokeWidth="0.8" />
-        {/* Dashed outer ring accent */}
-        <circle cx="48" cy="48" r="38"
-            stroke="rgba(55,213,130,0.22)"
-            strokeWidth="0.8"
-            strokeDasharray="3.5 3"
-            fill="none"
-            opacity="0.5" />
-    </svg>
 );
 
 // 31. Notes (Document / Sticky Note)

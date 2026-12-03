@@ -97,6 +97,7 @@ export const FIELD_NOTE_CATEGORIES = DEFAULT_FIELD_NOTE_CATEGORIES;
 
 // InfoBox props
 export interface InfoBoxProps {
+    playbackActive?: boolean;
   imageInformationHost?: ImageInformationHost;
   imageInformationViewer?: InformationViewer | null;
   imageInformationActive?: boolean;

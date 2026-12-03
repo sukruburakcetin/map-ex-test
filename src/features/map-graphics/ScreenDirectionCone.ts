@@ -54,7 +54,8 @@ export class ScreenDirectionCone {
  constructor(private point: (properties: any) => any, private createElement: () => HTMLDivElement,
   private clock: { request(callback: FrameRequestCallback): number; cancel(frame: number): void },
   private onMarkerPresented?: (presented: boolean, view: any) => void,
-  private appearance={fill:"#ffb300",opacity:"0.55",stroke:"#ff9800",markerRadius:7}, private isVisible = () => true) {}
+  private appearance={fill:"#ffb300",opacity:"0.55",stroke:"#ff9800",markerRadius:7}, private isVisible = () => true,
+  private isEdgePanActive: (view: any) => boolean = () => false) {}
  show(view: any, lon: number, lat: number, heading: number, metres: number, spread: number): void {
   if(view!==this.view)this.clear();
   this.fanVisible=true;
@@ -62,9 +63,9 @@ export class ScreenDirectionCone {
   this.setModel(lon,lat,heading,radius,angle);
   if(this.ensureElement(view)){this.syncParts();this.start(view);}
  }
- showMarker(view: any, lon: number, lat: number, color: any, imageId: string): void {
+ showMarker(view: any, lon: number, lat: number, color: any, imageId: string, reuseDuringPlayback = false): void {
   if(view!==this.view)this.clear();
-  if(this.markerId!==String(imageId)){
+  if(this.markerId!==String(imageId)&&!reuseDuringPlayback){
    this.fanVisible=false;this.projectionCache=null;
    if(this.element)this.element.style.display='none';
    this.onMarkerPresented?.(false,view);
@@ -110,7 +111,9 @@ export class ScreenDirectionCone {
   let last=-Infinity;
   const track=(now:number)=>{
    if(this.view!==view||!this.element||view.destroyed){this.clear();return;}
-   if(now-last>=32){last=now;try{this.position();}catch{this.element.style.display='none';this.onMarkerPresented?.(false,view);}}
+   // Keep the overlay in step with the animated basemap during a 2D follow pan.
+   const interval = this.isEdgePanActive(view) ? 15 : 32;
+   if(now-last>=interval){last=now;try{this.position();}catch{this.element.style.display='none';this.onMarkerPresented?.(false,view);}}
    this.frame=this.clock.request(track);
   };
   this.frame=this.clock.request(track);

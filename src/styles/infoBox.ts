@@ -143,6 +143,21 @@ export const infoDetailsCss = `
   .mly-info-panel { max-height: min(58%, calc(100% - 12px)) !important; }
   .mly-info-panel .info-box button { min-height: 24px; }
 }
+.mly-info-panel:not(.is-open) {
+  /* Inline-size containment would hide the header's intrinsic width. */
+  container-type: normal;
+  width: var(--mly-info-playback-width, max-content);
+  min-width: min(88px, calc(100% - 44px));
+  max-width: min(112px, calc(100% - 44px));
+}
+.mly-info-panel.is-wide:not(.is-open) {
+  max-width: min(168px, calc(100% - 44px));
+}
+.mly-info-panel:not(.is-open) .mly-info-toggle { gap: 8px; }
+.mly-info-panel:not(.is-open) .mly-info-toggle > [aria-hidden="true"] { flex: 0 0 auto; }
+@container mly-viewer-pane (max-width: 480px) {
+  .mly-info-panel:not(.is-open) { min-width: min(64px, calc(100% - 44px)); }
+}
 @container (max-width: 480px) {
   .mly-info-panel { max-height: min(58%, calc(100% - 12px)) !important; }
   .mly-info-panel .info-box button { min-height: 24px; }

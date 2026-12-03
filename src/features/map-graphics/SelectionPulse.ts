@@ -45,17 +45,21 @@ export class SelectionPulse<G extends PulseGraphic, L extends PulseLayer<G>, V e
   this.bindings = bindings; this.factories = factories; this.clock = clock;
  }
 
- /** Reuse the same image/view pulse without restarting its phase; otherwise replace all owned resources.
+ /** Retain the same image pulse or reuse a steady marker during playback in the same view.
   * The caller supplies the WGS84 position and independent coverage anchor. Preserve the original
   * 1200 ms 2D pulse, screen projection and symbol fallback; 3D uses a steady 12 pt icon.
   */
- show(view: V, anchor: { geometry?: any }, lon: number, lat: number, baseColor: any, imageId: string | null, animate2D = true): G {
-    // Viewer events and route hydration may redraw the same image. Preserve its pulse phase.
-    if (this.view === view && this.bindings.graphic &&
-        this.bindings.graphic.attributes?.image_id === String(imageId) && this.layer) {
-      this.bindings.graphic.geometry = anchor.geometry || this.factories.point({ longitude: lon, latitude: lat, spatialReference: { wkid: 4326 } });
-      this.layer.elevationInfo = { mode: view.type === '3d' ? 'on-the-ground' : anchor.geometry ? "absolute-height" : "on-the-ground" };
-      return this.bindings.graphic;
+ show(view: V, anchor: { geometry?: any }, lon: number, lat: number, baseColor: any, imageId: string | null, animate2D = true, reuseDuringPlayback = false): G {
+    const existing = this.bindings.graphic;
+    const id = String(imageId);
+    const sameImage = existing?.attributes?.image_id === id;
+    const steadyPlayback = reuseDuringPlayback && !animate2D && !this.overlay && (existing as any)?._pulseFrame == null;
+    if (this.view === view && existing && this.layer && (sameImage || steadyPlayback)) {
+      existing.geometry = anchor.geometry || this.factories.point({ longitude: lon, latitude: lat, spatialReference: { wkid: 4326 } });
+      if (!sameImage) existing.attributes = { ...existing.attributes, image_id: id };
+      const mode = view.type === '3d' ? 'on-the-ground' : anchor.geometry ? 'absolute-height' : 'on-the-ground';
+      if (this.layer.elevationInfo?.mode !== mode) this.layer.elevationInfo = { mode };
+      return existing;
     }
     this.dispose();
     // Keep the geometry anchor independent from coverage rendering.

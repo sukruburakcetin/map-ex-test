@@ -28,8 +28,7 @@ export const solarToggleStyle: React.CSSProperties = { gap: "4px", minHeight: 16
     cursor: "pointer",
     color: "white",
 };
-export function solarHeadingStyle(isSolarMode: boolean | undefined): React.CSSProperties { return { gap: "4px", whiteSpace: "nowrap", fontSize: "7px", fontWeight: 600, color: isSolarMode ? "#ffd700" : "rgba(255,255,255,0.7)", display: "flex", alignItems: "center" }; }
-export const solarIconStyle: React.CSSProperties = { flexShrink: 0, marginRight: 0 };
+export function solarHeadingStyle(isSolarMode: boolean | undefined): React.CSSProperties { return { whiteSpace: "nowrap", fontSize: "7px", fontWeight: 600, color: isSolarMode ? "#ffd700" : "rgba(255,255,255,0.7)", display: "flex", alignItems: "center" }; }
 export function solarTrackStyle(isSolarMode: boolean | undefined): React.CSSProperties {
     return { flexShrink: 0,
         width: "16px",

@@ -92,8 +92,8 @@ export function CoverageGuide({
             }}>
               <summary className="mly-coverage-filter-count" title={filtersLabel}>{filtersLabel}</summary>
               <div className="mly-coverage-filters-panel">
-                <strong>{t('uiCoverageFilters')}</strong>
-                <ul className="mly-coverage-active-settings" style={guideStyles.settingsList}>
+                {settings.length > 1 && <strong>{t('uiCoverageFilters')}</strong>}
+                <ul className="mly-coverage-active-settings">
                   {settings.map(item => <li key={item}><bdi>{item}</bdi></li>)}
                 </ul>
               </div>

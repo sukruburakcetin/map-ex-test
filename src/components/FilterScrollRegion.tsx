@@ -103,22 +103,28 @@ export const FilterScrollRegion: React.FC<{ children: React.ReactNode }> = ({ ch
       observer?.disconnect(); win?.removeEventListener('resize', update);
     };
   }, []);
+  const scrollBehavior = (el: HTMLElement): ScrollBehavior =>
+    el.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
   const move = (direction: number) => {
     const el = viewport.current;
-    if (el) el.scrollBy({ left: direction * Math.max(120, el.clientWidth * .75), behavior: 'smooth' });
+    if (el) el.scrollBy({ left: direction * Math.max(120, el.clientWidth * .75), behavior: scrollBehavior(el) });
   };
   return <div dir="ltr" lang={locale} className={`mly-filter-panel${edges.overflow ? ' has-overflow' : ''}`}>
     <style>{filterPanelCss}</style>
-    {edges.overflow && <button type="button" className="mly-filter-nav" aria-label={t('scrollLeft')} aria-controls={id} disabled={!edges.left} onClick={() => move(-1)}>‹</button>}
+    {edges.overflow && <button type="button" className="mly-filter-nav" data-edge="left" aria-label={t('scrollLeft')} aria-controls={id} disabled={!edges.left} onClick={() => move(-1)}>
+      <svg aria-hidden="true" width="6" height="9" viewBox="0 0 8 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5.5 2.5 2 6l3.5 3.5" /></svg>
+    </button>}
     <div className="mly-filter-scroll-wrap">
     <div ref={viewport} id={id} className="mly-filter-scroll" role="region" aria-label={t('filters')} tabIndex={0} onKeyDown={event => {
       if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return;
       const el = event.currentTarget;
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); move(event.key === 'ArrowLeft' ? -1 : 1); }
-      else if (event.key === 'Home' || event.key === 'End') { event.preventDefault(); el.scrollTo({ left: event.key === 'Home' ? 0 : el.scrollWidth, behavior: 'smooth' }); }
+      else if (event.key === 'Home' || event.key === 'End') { event.preventDefault(); el.scrollTo({ left: event.key === 'Home' ? 0 : el.scrollWidth, behavior: scrollBehavior(el) }); }
     }}><div ref={row} className="mly-filter-row">{children}</div></div>
     <div ref={progressTrack} className="mly-filter-progress" role="scrollbar" aria-label={t('scrollFilters')} aria-orientation="horizontal" aria-controls={id} aria-valuemin={0} tabIndex={0} style={{ display: edges.overflow ? 'block' : 'none' }}><span ref={progressThumb} /></div>
     </div>
-    {edges.overflow && <button type="button" className="mly-filter-nav" aria-label={t('scrollRight')} aria-controls={id} disabled={!edges.right} onClick={() => move(1)}>›</button>}
+    {edges.overflow && <button type="button" className="mly-filter-nav" data-edge="right" aria-label={t('scrollRight')} aria-controls={id} disabled={!edges.right} onClick={() => move(1)}>
+      <svg aria-hidden="true" width="6" height="9" viewBox="0 0 8 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="m2.5 2.5 3.5 3.5-3.5 3.5" /></svg>
+    </button>}
   </div>;
 };

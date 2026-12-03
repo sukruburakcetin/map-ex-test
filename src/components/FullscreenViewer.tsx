@@ -1,6 +1,8 @@
 /** @jsx jsx */
 import { React, jsx } from "jimu-core";
 import * as styles from "../styles/fullscreenViewer";
+import { viewerCompactPlaybackCss } from "../styles/controlPanels";
+import { observeExpandedMinimapTop } from "./expandedMinimapPosition";
 import { FullscreenControls } from "./FullscreenControls";
 import * as Icons from "./Icons";
 import type { LocaleValue } from "../i18n/WidgetLocale";
@@ -42,16 +44,25 @@ export function FullscreenViewer({
   onToggleExpanded,
   onCopyCoordinates,
 }: FullscreenViewerProps) {
+  const fullscreen = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    if (showMinimap && minimapExpanded && fullscreen.current) {
+      return observeExpandedMinimapTop(fullscreen.current);
+    }
+  }, [showMinimap, minimapExpanded]);
   const overlayStyle = { ...styles.overlay, ...appearanceStyle };
   return (
     <div
+      ref={fullscreen}
       dir={direction}
       lang={formatLocale}
-      className={`mly-fullscreen-viewer${minimapExpanded ? " mly-minimap-expanded" : ""}`}
+      className={`mly-fullscreen-viewer${minimapExpanded ? " mly-minimap-expanded" : ""}${showMinimap ? " mly-minimap-visible" : ""}`}
       style={overlayStyle}
     >
-      <style>{styles.responsiveCss}</style>
-      {children}
+      <style>{viewerCompactPlaybackCss}{styles.responsiveCss}</style>
+      <div className={`mly-fullscreen-imagery${showMinimap && !minimapExpanded ? " mly-viewer-workspace" : ""}`}>
+        {children}
+      </div>
       <FullscreenControls
         showMinimap={showMinimap}
         onExit={onExit}
@@ -80,11 +91,13 @@ export function FullscreenViewer({
       <div
         className="minimap-container"
         style={styles.getMinimapContainerStyle(showMinimap)}
+        data-has-image-coordinates={!hideInfoBox && !!image ? "true" : undefined}
       >
-        {minimapExpanded && (
-          <div style={styles.minimapHeader}>
+        {(minimapExpanded || (!hideInfoBox && image)) && (
+          <div className="mly-fullscreen-map-header" style={styles.minimapHeader}>
             <div
               title={address || t("currentImage")}
+              className="mly-fullscreen-map-address"
               style={styles.locationTitle}
             >
               {address || t("currentImage")}
@@ -93,7 +106,9 @@ export function FullscreenViewer({
               <button
                 type="button"
                 title={t("appCopyLatitudeAndLongitude")}
+                aria-label={t("appCopyCurrentImageCoordinates")}
                 onClick={() => void onCopyCoordinates(image.lat, image.lon)}
+                className="mly-fullscreen-map-coordinates"
                 style={styles.coordinatesButton}
               >
                 {image.lat.toFixed(6)}, {image.lon.toFixed(6)}
@@ -101,7 +116,7 @@ export function FullscreenViewer({
             )}
           </div>
         )}
-        <div ref={minimapRef} style={styles.minimapViewport(minimapExpanded)} />
+        <div ref={minimapRef} className="mly-fullscreen-map-viewport" style={styles.minimapViewport(minimapExpanded)} />
         <button
           type="button"
           aria-label={
@@ -112,12 +127,27 @@ export function FullscreenViewer({
             minimapExpanded ? t("appCollapseMinimap") : t("appExpandMinimap")
           }
           onClick={onToggleExpanded}
+          className="mly-fullscreen-map-expand"
           style={styles.expandButton}
         >
           {minimapExpanded ? (
-            <Icons.Minimize size={16} color="currentColor" aria-hidden="true" focusable="false" />
+            <>
+              <Icons.Minimize className="mly-map-collapse-standard" size={16} color="currentColor" aria-hidden="true" focusable="false" />
+              <svg className="mly-map-collapse-chevron" width="16" height="16" viewBox="0 0 16 16"
+                fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
+                aria-hidden="true" focusable="false">
+                <path d="m4 10 4-4 4 4" />
+              </svg>
+            </>
           ) : (
-            <Icons.Maximize size={16} color="currentColor" aria-hidden="true" focusable="false" />
+            <>
+              <Icons.Maximize className="mly-map-expand-standard" size={16} color="currentColor" aria-hidden="true" focusable="false" />
+              <svg className="mly-map-expand-corner" width="15" height="15" viewBox="0 0 16 16"
+                fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+                aria-hidden="true" focusable="false">
+                <path d="M9.5 2h4.5v4.5M6.5 14H2V9.5" />
+              </svg>
+            </>
           )}
         </button>
       </div>

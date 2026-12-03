@@ -143,13 +143,33 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
 
   /** Observe viewer, dock and scroll changes after the elements have mounted. */
   componentDidMount() {
+    this.updateCollapsedWidth();
     this.observeScrollContainer();
     this.updatePanelLayout();
     if (this.props.detectionToolsRequest) this.revealDetectionTools();
     window.addEventListener('resize', this.updatePanelLayout);
   }
 
-  componentDidUpdate(previous: InfoBoxProps) {
+  getSnapshotBeforeUpdate(previous: InfoBoxProps, previousState: InfoBoxState): number | null {
+    if (!previous.playbackActive && this.props.playbackActive && !previousState.detailsOpen && !this.state.detailsOpen) {
+      return this.panelRef.current?.offsetWidth ?? null;
+    }
+    return null;
+  }
+
+  private updateCollapsedWidth(previousWidth?: number | null) {
+    const panel = this.panelRef.current;
+    if (!panel) return;
+    if (!this.props.playbackActive || this.state.detailsOpen) {
+      panel.style.removeProperty('--mly-info-playback-width');
+    } else if (!panel.style.getPropertyValue('--mly-info-playback-width')) {
+      const width = previousWidth || panel.offsetWidth;
+      if (width > 0) panel.style.setProperty('--mly-info-playback-width', `${width}px`);
+    }
+  }
+
+  componentDidUpdate(previous: InfoBoxProps, _previousState: InfoBoxState, previousWidth?: number | null) {
+    this.updateCollapsedWidth(previousWidth);
     const layoutChanged = this.observeScrollContainer();
     if (!hasImageToolsContent(this.props)) {
       if (this.state.detailsOpen || this.state.page !== 'home') this.setState({ detailsOpen: false, page: 'home' });

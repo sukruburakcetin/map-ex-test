@@ -56,6 +56,7 @@ export interface WidgetState {
   lon: number | null;
   lat: number | null;
   isFullscreen: boolean;
+  imagePlaybackActive?: boolean;
   address: string | null;
   state?: string; // e.g. 'OPENED' | 'CLOSED'
   visible?: boolean; // directly indicates visibility

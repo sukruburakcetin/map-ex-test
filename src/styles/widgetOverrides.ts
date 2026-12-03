@@ -16,6 +16,27 @@ export const overrideStyles = `
         bottom: 10px !important;
     }
 
+    /* Paint smaller arrows inside the SDK's existing navigation hit areas. */
+    .mapillary-js :is(
+        .mapillary-direction-arrow-step, .mapillary-direction-arrow-spherical, .mapillary-direction-arrow-inactive,
+        .mapillary-direction-turn-left, .mapillary-direction-turn-right, .mapillary-direction-turn-around
+    ) {
+        background-size: var(--mly-direction-glyph-size, auto);
+        background-position: var(--mly-direction-glyph-position, 0% 0%);
+    }
+    @media (max-width: 480px), (max-width: 950px) and (max-height: 440px) and (orientation: landscape) {
+        .mapillary-js {
+            --mly-direction-glyph-size: 80% 80%;
+            --mly-direction-glyph-position: center;
+        }
+    }
+    @container mly-viewer-pane (max-width: 480px) {
+        .mapillary-js {
+            --mly-direction-glyph-size: 80% 80%;
+            --mly-direction-glyph-position: center;
+        }
+    }
+
     /* Z-INDEX STACKING FIXES */
     .legend-container { display: flex !important; }
     .glass-scroll-container::-webkit-scrollbar { display: none; }
@@ -458,7 +479,7 @@ export const overrideStyles = `
         outline-offset: -2px;
     }
     :is(.mly-viewer-workspace, .mly-fullscreen-viewer)
-    :is(.mly-rail-button, .glass-image-utility-panel.mly-utility-dock .utility-button, .mly-info-quick button):enabled:is([aria-pressed="true"], [aria-expanded="true"]) {
+    :is(.mly-rail-button, .glass-image-utility-panel.mly-utility-dock .utility-button:not(.mly-dock-collapse), .mly-info-quick button):enabled:is([aria-pressed="true"], [aria-expanded="true"]) {
         background-color: var(--mly-theme-selected, #1b4936) !important;
         color: var(--mly-theme-text, #effaf4);
         box-shadow: inset 0 -2px var(--mly-theme-accent, #53dc9b) !important;
@@ -481,7 +502,7 @@ export const overrideStyles = `
     }
     @media (forced-colors: active) {
         :is(.mly-viewer-workspace, .mly-fullscreen-viewer)
-        :is(.mly-rail-button, .glass-image-utility-panel.mly-utility-dock .utility-button, .mly-info-quick button):enabled:is([aria-pressed="true"], [aria-expanded="true"]) {
+        :is(.mly-rail-button, .glass-image-utility-panel.mly-utility-dock .utility-button:not(.mly-dock-collapse), .mly-info-quick button):enabled:is([aria-pressed="true"], [aria-expanded="true"]) {
             border-block-end: 2px solid Highlight;
         }
         :is(.mly-viewer-workspace, .mly-fullscreen-viewer)

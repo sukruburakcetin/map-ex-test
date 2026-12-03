@@ -57,14 +57,16 @@ export const coverageBarCss = `
     .mly-coverage-filter-count:focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
     .mly-coverage-filters[open] > summary, .mly-coverage-filter-count:hover { background:var(--mly-theme-chrome, #203531); }
     .mly-coverage-filters-panel {
-        position:absolute; inset-inline-end:6px; bottom:calc(100% + 4px);
-        inline-size:min(270px, calc(100% - 12px)); max-block-size:min(32cqb, 240px); overflow:auto;
-        box-sizing:border-box; padding:8px 10px; background:var(--mly-theme-panel, #142126);
+        position:absolute; inset-inline-end:30px; bottom:calc(100% + 4px);
+        inline-size:max-content; max-inline-size:min(270px, calc(100% - 36px));
+        max-block-size:min(32cqb, 240px); overflow:auto;
+        box-sizing:border-box; padding:4px 7px; background:var(--mly-theme-panel, #142126);
         border:1px solid var(--mly-theme-border, #52736b); border-radius:7px;
         box-shadow:0 4px 14px #0004; overflow-wrap:anywhere; user-select:text;
     }
-    .mly-coverage-active-settings { list-style:none; padding-inline-start:0 !important; }
-    .mly-coverage-active-settings li + li { margin-top:4px; }
+    .mly-coverage-active-settings { list-style:none; margin:0; padding:0; }
+    .mly-coverage-filters-panel > strong + .mly-coverage-active-settings { margin-block-start:3px; }
+    .mly-coverage-active-settings li + li { margin-block-start:2px; }
     .mly-coverage-notice button:focus-visible, .mly-coverage-help button:focus-visible { outline:2px solid var(--mly-theme-accent, #91d9b5); outline-offset:-2px; }
     @container (max-width:600px) {
         .mly-coverage-logo { display:none; }

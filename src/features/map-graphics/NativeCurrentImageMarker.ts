@@ -13,15 +13,15 @@ export class NativeCurrentImageMarker {
   this.fallback=new ScreenDirectionCone(factory.point,factory.element,{request:cb=>{this.fallbackFrame=cb;return 1},cancel:()=>{this.fallbackFrame=null}},(active,view)=>{if(!this.nativeActive)this.presented(active,view)},undefined,isVisible);
  }
  private useView(view:any):void{if(this.view!==view){this.clear();this.view=view;}}
- showMarker(view:any,lon:number,lat:number,color:any,id:string):void{
-  this.useView(view);if(this.model?.id!==String(id)){
+ showMarker(view:any,lon:number,lat:number,color:any,id:string,reuseDuringPlayback=false):void{
+  this.useView(view);if(this.model?.id!==String(id)&&!reuseDuringPlayback){
    // Retire the previous selection synchronously; the replacement is projected
    // on the next frame and must not coexist with a stale mesh/SVG meanwhile.
    this.fan=false;this.nativeActive=false;this.key='';this.settled=null;
    if(this.layer)this.layer.visible=false;
    this.fallback.clear();this.presented(false,view);
   }
-  this.marker=true;this.model={...this.model,lon,lat,color:Array.isArray(color)?color:[0,255,0,1],id:String(id)};this.start();
+  this.marker=true;this.model={...this.model,lon,lat,color:Array.isArray(color)?color:[0,255,0,1],id:String(id),reuseDuringPlayback};this.start();
  }
  show(view:any,lon:number,lat:number,heading:number,metres:number,spread:number):void{
   this.useView(view);this.fan=true;this.model={...this.model,lon,lat,heading,metres,spread};this.start();
@@ -43,7 +43,7 @@ export class NativeCurrentImageMarker {
   const wasNative=this.nativeActive;this.nativeActive=false;
   if(hideMesh&&this.layer)this.layer.visible=false;
   if(wasNative)this.presented(false,view);
-  if(this.marker)this.fallback.showMarker(view,m.lon,m.lat,m.color,m.id||'');else this.fallback.hideMarker();
+  if(this.marker)this.fallback.showMarker(view,m.lon,m.lat,m.color,m.id||'',m.reuseDuringPlayback);else this.fallback.hideMarker();
   if(this.fan)this.fallback.show(view,m.lon,m.lat,m.heading||0,m.metres||10,m.spread||60);else this.fallback.hideCone();
  }
  private update():void{

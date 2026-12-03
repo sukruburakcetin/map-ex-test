@@ -29,7 +29,7 @@ export const elevationToggleStyle: React.CSSProperties = { gap: "4px", minHeight
     color: "white",
 };
 export function elevationHeadingStyle(isElevationProfileActive: boolean | undefined): React.CSSProperties {
-    return { gap: "4px", whiteSpace: "nowrap",
+    return { whiteSpace: "nowrap",
         fontSize: "7px",
         fontWeight: 600,
         color: isElevationProfileActive ? "#3498db" : "rgba(255,255,255,0.7)",
@@ -37,7 +37,6 @@ export function elevationHeadingStyle(isElevationProfileActive: boolean | undefi
         alignItems: "center",
     };
 }
-export const elevationIconStyle: React.CSSProperties = { flexShrink: 0, marginRight: 0 };
 export function elevationTrackStyle(isElevationProfileActive: boolean | undefined): React.CSSProperties {
     return { flexShrink: 0,
         width: "16px",

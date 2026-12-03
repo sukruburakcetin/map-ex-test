@@ -7,6 +7,7 @@ import { isWidgetTheme } from '../styles/appearance';
 import { utilityDockCss, utilityPreferenceCss } from '../styles/controlPanels';
 import * as Icons from "./Icons";
 import { ImageUtilityGroupProps } from "./types";
+import { mobileFullscreenUtilityQuery, observeFullscreenUtility } from "./fullscreenUtilityPlacement";
 
 /** Compact viewer actions. SDK work remains in the supplied runtime callbacks. */
 export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
@@ -20,6 +21,7 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
         try { return sessionStorage.getItem('mly-utility-collapsed-v1') === '1'; } catch { return false; }
     });
     const [mobile, setMobile] = React.useState(false);
+    const [mobileFullscreen, setMobileFullscreen] = React.useState(false);
     const [position, setPosition] = React.useState({ left: 0, top: 0, width: 148, maxHeight: 210 });
     const dock = React.useRef<HTMLDivElement>(null);
     const trigger = React.useRef<HTMLButtonElement>(null);
@@ -31,13 +33,18 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
     const cloudMode = props.is3D && !props.hidePointCloud;
     const hasMore = allowSwitch || !!props.onWidgetThemeChange || !props.hideShareButton || !props.hideImageDownload;
     const close = (focus = false) => { setOpen(null); if (focus) trigger.current?.focus(); };
-    const hasNavigation = (!!props.mapFollowEnabled && !props.hideMapFollowButton) || !props.hideCenterMapButton || (!props.hideTimeTravel && props.hasTimeTravel);
+    const hasMapTools = (!!props.mapFollowEnabled && !props.hideMapFollowButton) || !props.hideCenterMapButton;
+    const hasNavigation = hasMapTools || (!props.hideTimeTravel && props.hasTimeTravel);
     const hasSceneTools = props.is3D && (!props.hideSyncHeadingButton || !props.hidePointCloud);
+    const directFullscreenTools = mobileFullscreen && !hasMapTools && !hasSceneTools;
+    const dockCollapsed = mobile && collapsed && !directFullscreenTools;
     const toolsActive = (props.is3D && !props.hidePointCloud && cloudOn) || (props.is3D && !props.hideSyncHeadingButton && props.syncHeading);
     React.useLayoutEffect(() => {
         const host = dock.current?.parentElement;
         if (!host) return;
+        const fullscreenQuery = window.matchMedia(mobileFullscreenUtilityQuery);
         const update = () => {
+            setMobileFullscreen(fullscreenQuery.matches && !!host.closest('.mly-fullscreen-viewer'));
             const { width, height } = host.getBoundingClientRect();
             setMobile(window.matchMedia('(max-width: 480px)').matches ||
                 (width > 0 && width <= 480) ||
@@ -47,9 +54,17 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
         const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
         observer?.observe(host);
         window.addEventListener('resize', update);
-        return () => { observer?.disconnect(); window.removeEventListener('resize', update); };
+        fullscreenQuery.addEventListener('change', update);
+        return () => {
+            observer?.disconnect();
+            window.removeEventListener('resize', update);
+            fullscreenQuery.removeEventListener('change', update);
+        };
     }, [hasNavigation, hasSceneTools, hasMore]);
-    React.useLayoutEffect(() => { if (mobile && collapsed) setOpen(null); }, [mobile, collapsed]);
+    React.useLayoutEffect(() => {
+        if (dock.current) return observeFullscreenUtility(dock.current);
+    }, [hasNavigation, hasSceneTools, hasMore, travelOpen]);
+    React.useLayoutEffect(() => { if (dockCollapsed) setOpen(null); }, [dockCollapsed]);
 
 
     React.useLayoutEffect(() => { setOpen(null); setTravelOpen(false); setComparison(undefined); }, [props.imageId, props.is3D, props.hideTimeTravel]);
@@ -74,10 +89,13 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
         const maxHeight = Math.max(0, Math.min(260, bottom - top, Math.max(40, aboveSpace, belowSpace)));
         const height = Math.min(menu.current.scrollHeight + 2, maxHeight);
         const above = aboveSpace >= height || aboveSpace >= belowSpace;
-        setPosition({ width, maxHeight, left: Math.max(left, Math.min(anchor.right - width, right - width)),
-            top: Math.max(top, Math.min(above ? dockBounds.top - height - 6 : dockBounds.bottom + 6, bottom - height)) });
+        const beside = directFullscreenTools && anchor.left - left >= width + 6;
+        const menuLeft = beside ? anchor.left - width - 6 : anchor.right - width;
+        const menuTop = beside ? anchor.bottom - height : above ? dockBounds.top - height - 6 : dockBounds.bottom + 6;
+        setPosition({ width, maxHeight, left: Math.max(left, Math.min(menuLeft, right - width)),
+            top: Math.max(top, Math.min(menuTop, bottom - height)) });
         menu.current.querySelector<HTMLElement>('button:not(:disabled), select:not(:disabled)')?.focus();
-    }, [open, props.isDownloading, cloudMode, locale, allowSwitch, props.onWidgetThemeChange]);
+    }, [open, props.isDownloading, cloudMode, locale, allowSwitch, props.onWidgetThemeChange, directFullscreenTools]);
     React.useEffect(() => {
         if (!open) return;
         const outside = (event: Event) => {
@@ -116,7 +134,7 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
 
     const cloudLabel = props.pointCloudLoading ? t('cancelCloud') : cloudOn ? t('closeCloud') : cloudBlocked ? t('noCloud') : t('loadCloud');
     if (!hasNavigation && !hasSceneTools && !hasMore && !travelOpen) return null;
-    return <div lang={locale} ref={dock} className={`glass-image-utility-panel mly-utility-dock${mobile && collapsed ? ' is-collapsed' : ''}`} data-mobile={mobile ? 'true' : undefined} role="group" aria-label={t('imageActions')}>
+    return <div lang={locale} ref={dock} className={`glass-image-utility-panel mly-utility-dock${dockCollapsed ? ' is-collapsed' : ''}${directFullscreenTools ? ' mly-dock-direct' : ''}`} data-mobile={mobile ? 'true' : undefined} role="group" aria-label={t('imageActions')}>
         <style>{utilityDockCss}</style>
         {!props.hideCenterMapButton && <button type="button" className="utility-button" title={t('centerMap')} aria-label={t('centerMap')} onClick={props.onCenterMap}><Icons.Crosshair size={16}/></button>}
         {props.mapFollowEnabled && !props.hideMapFollowButton && <button type="button" className="utility-button" aria-label={t('lockImage')} aria-pressed={!!props.lockToImage}
@@ -141,12 +159,18 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
         </button></div>}
         {hasMore && <button type="button" className="utility-button" title={t('moreActions')} aria-label={t('moreActions')} aria-haspopup="dialog" aria-expanded={open === "more"} aria-controls={open === "more" ? menuId : undefined}
             onClick={event => { trigger.current = event.currentTarget; setOpen(value => value === "more" ? null : "more"); }}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><circle cx="4" cy="9" r="1.3"/><circle cx="9" cy="9" r="1.3"/><circle cx="14" cy="9" r="1.3"/></svg>{props.isDownloading && <span className="mly-dock-download-dot" aria-hidden="true"/>}</button>}
-        {mobile && <button type="button" className="utility-button mly-dock-collapse" aria-label={collapsed ? (toolsActive ? t('showToolsActive') : t('showTools')) : t('hideTools')}
+        {mobile && !directFullscreenTools && <button type="button" className="utility-button mly-dock-collapse" aria-label={collapsed ? (toolsActive ? t('showToolsActive') : t('showTools')) : t('hideTools')}
             title={collapsed ? t('showTools') : t('hideTools')} aria-expanded={!collapsed}
             onClick={() => { const next = !collapsed; setOpen(null); setCollapsed(next); try { sessionStorage.setItem('mly-utility-collapsed-v1', next ? '1' : '0'); } catch { /* Storage may be unavailable in embedded browsers. */ } }}>
-            <svg aria-hidden="true" width="18" height="16" viewBox="0 0 24 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                {collapsed ? <React.Fragment><path d="M2 4h12M2 9h12M2 14h12M5 2v4M11 7v4M6 12v4"/><path d="m21 5-4 4 4 4"/></React.Fragment> : <path d="M7 9h10"/>}
-            </svg>
+            {collapsed ? (
+                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                    <path d="M2.5 5h15m-15 5h15m-15 5h15M7 3v4m6 1v4m-5 1v4"/>
+                </svg>
+            ) : (
+                <svg aria-hidden="true" viewBox="0 0 24 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m10 5 4 4-4 4"/>
+                </svg>
+            )}
             {collapsed && toolsActive && <span className="mly-dock-collapsed-active" aria-hidden="true"/>}
         </button>}
         {travelOpen && props.imageId && props.loadTimeTravelPreview && <TimeTravelPreview key={props.imageId} appearanceStyle={props.appearanceStyle} imageId={props.imageId} load={props.loadTimeTravelPreview} onClose={closeTravel} comparison={comparison}

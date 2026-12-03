@@ -1848,7 +1848,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   /** Bind live playback/UI callbacks once; the owner manages listeners and recovery delays. */
   private readonly _playbackBindingsHost: PlaybackBindingsHost = {
     isPaused: () => this._userPaused,
-    setPaused: paused => { this._userPaused = paused; this._places?.controller.sync(); this._backgroundRequests?.setLimit(paused ? 2 : 1); if (paused) this._sequencePerformance?.playbackFrame(false); },
+    setPaused: paused => {
+      this._userPaused = paused;
+      this.setState(state => state.imagePlaybackActive === !paused ? null : { imagePlaybackActive: !paused });
+      this._places?.controller.sync();
+      this._backgroundRequests?.setLimit(paused ? 2 : 1);
+      if (paused) this._sequencePerformance?.playbackFrame(false);
+    },
     getLastInteraction: () => this._lastInteractionTime,
     recordInteraction: time => { this._lastInteractionTime = time; },
     onPlaying: () => {
@@ -2090,7 +2096,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       clearDetectionMarkers: () => { this._detectionViewerMarkers?.dispose(); this._detectionViewerMarkers = null; },
       clearDetectionImageData: () => { this._detectionImageData = null; },
       clearPanoramaLabels: () => { this._panoramaDetectionLabels?.dispose(); this._panoramaDetectionLabels = null; },
-      publishPulse: frame => { this.currentGreenGraphic = this.drawPulsingPoint(frame.lon, frame.lat, [0, 255, 0, 1], frame.id); },
+      publishPulse: (frame, reuseDuringPlayback) => {
+        this.currentGreenGraphic = this.drawPulsingPoint(frame.lon, frame.lat, [0, 255, 0, 1], frame.id, reuseDuringPlayback);
+      },
       rememberSelection: newId => { this._lastSuccessfulSelection = { sequenceImages: this.state.sequenceImages, imageId: newId, sequenceId: this.state.sequenceId, selectedSequenceId: this.state.selectedSequenceId }; },
     };
   }
@@ -2137,7 +2145,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       drawCone: (...args) => this.drawCone(...args),
       setupDirectionHover: (...args) => this.setupDirectionHover(...args),
       updateMinimapTracking: (...args) => this.updateMinimapTracking(...args),
-      navigateMapView: (...args) => this.navigateMapView(...args),
+      navigateMapView: (view, target, options) => {
+        // A heading-only write can interrupt the SDK pan before stationary changes.
+        const pan = this._edgeFollowPan;
+        if (!this.state.lockToImage && pan?.view === view && pan.map === view.map) return;
+        this.navigateMapView(view, target, options);
+      },
       imageTrackingHost: (...args) => this.viewerImageTrackingHost(...args),
       container: () => this.viewerContainer.current,
       debounce: debounceUtil,
@@ -4275,15 +4288,20 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   /** Observe fire-and-forget navigation at its owner; interruption is expected.
    * Unexpected errors on the active view remain visible with operation context.
    */
-  private navigateMapView(view: __esri.MapView | __esri.SceneView, target: any, options: any): void {
+  private navigateMapView(view: __esri.MapView | __esri.SceneView, target: any, options: any, settled?: (completed: boolean) => void): void {
     const map = view?.map;
     const current = () => !!map && !view.destroyed && view.map === map && this.state.jimuMapView?.view === view;
-    if (!current()) return;
+    if (!current()) {
+      settled?.(false);
+      return;
+    }
     const failed = (error: any) => {
       if (current() && error?.name !== "AbortError") console.warn("[MapView] Navigation failed:", error);
+      settled?.(false);
     };
-    try { void Promise.resolve(view.goTo(target, options)).catch(failed); }
-    catch (error) { failed(error); }
+    try {
+      void Promise.resolve(view.goTo(target, options)).then(() => settled?.(current())).catch(failed);
+    } catch (error) { failed(error); }
   }
 
   private ensureAlwaysOnCoverageLayer = () => {
@@ -7881,7 +7899,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     },
     getViewer: () => this.mapillaryViewer,
     isPaused: () => this._userPaused,
-    setPaused: paused => { this._userPaused = paused; this._places?.controller.sync(); this._backgroundRequests?.setLimit(paused ? 2 : 1); },
+    setPaused: paused => {
+      this._userPaused = paused;
+      this.setState(state => state.imagePlaybackActive === !paused ? null : { imagePlaybackActive: !paused });
+      this._places?.controller.sync();
+      this._backgroundRequests?.setLimit(paused ? 2 : 1);
+    },
     refreshNearbyAfterPause: () => this.refreshNearbyAfterPause(),
     warn: (...args) => console.warn(...args),
   };
@@ -8439,16 +8462,19 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   // - drawClickRipple → shows short-lived red ripple at click.
   // - drawPoint → draws static red point for clicked location.
   // - drawCone → draws camera direction cone based on bearing.
-  private drawPulsingPoint(lon: number, lat: number, baseColor: any = [0, 255, 0, 1], imageId = this.state.imageId) {
+  private _retainedPlaybackMarkerId: string | null = null;
+
+  private drawPulsingPoint(lon: number, lat: number, baseColor: any = [0, 255, 0, 1], imageId = this.state.imageId, reuseDuringPlayback = false) {
     const view = this.state.jimuMapView?.view;
     if (!view || !this.ArcGISModules || !Number.isFinite(lon) || !Number.isFinite(lat)) return null;
     if (this._currentImagePresentation && !this._currentImagePresentation.owns(view.map)) return null;
     const anchor = this.getCoverageDisplayPosition(String(imageId), lon, lat);
     if (!this._explorerLayerControls) this.syncExplorerLayerControls(view);
-    const graphic = this.ensureSelectionPulseOwner().show(view, anchor, lon, lat, baseColor, imageId, false);
+    const graphic = this.ensureSelectionPulseOwner().show(view, anchor, lon, lat, baseColor, imageId, false, reuseDuringPlayback);
+    this._retainedPlaybackMarkerId = reuseDuringPlayback && imageId != null ? String(imageId) : null;
     graphic.visible = this.explorerLayerVisible('currentView');
     {
-      try { this.ensureScreenDirectionCone()?.showMarker(view, anchor.lon, anchor.lat, baseColor, String(imageId)); }
+      try { this.ensureScreenDirectionCone()?.showMarker(view, anchor.lon, anchor.lat, baseColor, String(imageId), reuseDuringPlayback); }
       catch (error) { console.warn('[Mapillary] Combined marker unavailable; using native marker', error); }
     }
     if (this._imageInformationHost.isPaused()) this._imageInformationPositionChanged?.();
@@ -8587,7 +8613,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           const visible = !presented;
           if (this._selectionPulse.layer.visible !== visible) this._selectionPulse.layer.visible = visible;
         }
-      }, undefined, visible);
+      }, undefined, visible,
+      view => this._edgeFollowPan?.view === view && this._edgeFollowPan?.map === view.map);
   }
 
   /** Bind the SDK factory once; clearing before SDK readiness does not construct a layer. */
@@ -8595,20 +8622,56 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     return this._cameraCone ??= new CameraConeGraphics(properties => new this.ArcGISModules.GraphicsLayer(properties));
   }
 
+  private _edgeFollowPan?: {
+    view: __esri.MapView | __esri.SceneView;
+    map: __esri.MapView["map"];
+    latest?: { id: string; lon: number; lat: number };
+  };
+
   /** Keep visible by default; explicit lock reuses the existing center/direction navigation. */
   private syncMapToImage(activeImg: { id: string; lon: number; lat: number }, view: __esri.MapView | __esri.SceneView) {
+    if (this.props.config.syncMapWithImage !== true || this._isFlyInActive) return;
+    const locked = this.state.lockToImage;
+    const pending = this._edgeFollowPan;
+    if (pending?.view === view && pending.map === view.map) {
+      if (!locked) {
+        pending.latest = activeImg;
+        return;
+      }
+      this._edgeFollowPan = undefined;
+    }
     const followAnchor = this.getCoverageDisplayPosition(String(activeImg.id), activeImg.lon, activeImg.lat);
     const followPoint = followAnchor.geometry || new this.ArcGISModules.Point({ longitude: followAnchor.lon, latitude: followAnchor.lat });
-    if (this.props.config.syncMapWithImage === true && !this._isFlyInActive &&
-      shouldRecenterImage(view, followPoint, this.state.lockToImage)) {
+    if (shouldRecenterImage(view, followPoint, locked)) {
       const position = this.props.config.syncMapPosition || "center";
       // Profile tracking follows the image position without letting goTo resolve a new zoom.
       const followScale = view.scale;
       // Inset-triggered following should glide even during sequence playback.
       // Lock mode retains immediate tracking while playing; the SDK honors reduced motion.
-      const followOptions = this.state.lockToImage
+      const followOptions = locked
         ? { animate: this._userPaused, duration: this._userPaused ? 300 : 0 }
         : { animate: true, duration: 450, easing: "ease-in-out" };
+
+      const navigate = (target: any) => {
+        if (locked) {
+          this.navigateMapView(view, target, followOptions);
+          return;
+        }
+        const pan: NonNullable<typeof this._edgeFollowPan> = { view, map: view.map };
+        const viewer = this.mapillaryViewer, sequenceId = this.state.sequenceId;
+        this._edgeFollowPan = pan;
+        this.navigateMapView(view, target, followOptions, completed => {
+          if (this._edgeFollowPan !== pan) return;
+          this._edgeFollowPan = undefined;
+          const latest = pan.latest;
+          if (completed && latest && latest.id !== activeImg.id &&
+            String(latest.id) === String(this.state.imageId) && this.state.sequenceId === sequenceId &&
+            this.mapillaryViewer === viewer && this.state.jimuMapView?.view === view &&
+            view.map === pan.map && !view.destroyed && !this.state.lockToImage) {
+            this.syncMapToImage(latest, view);
+          }
+        });
+      };
 
       const targetPoint = new this.ArcGISModules.Point({
         longitude: activeImg.lon,
@@ -8618,7 +8681,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       // 3D SCENE: GPS NAVIGATION MODE
       if (view.type === "3d") {
         const camera = sceneFollowCamera(view, activeImg.lon, activeImg.lat);
-        if (camera) this.navigateMapView(view, camera, followOptions);
+        if (camera) navigate(camera);
       }
       else {
         followMapImage2D<__esri.Point>(
@@ -8628,7 +8691,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           () => view.extent,
           point => webMercatorUtils.geographicToWebMercator(point) as __esri.Point | null,
           properties => new this.ArcGISModules.Point(properties) as __esri.Point,
-          target => this.navigateMapView(view, target, followOptions),
+          navigate,
         );
       }
     }
@@ -8659,7 +8722,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (this._currentImagePresentation && !this._currentImagePresentation.owns(view.map)) return null;
     if (this.mapillaryViewer) {
       const confirmed = this._currentImageBearing?.read(this.mapillaryViewer, this.state.imageId);
-      if (confirmed === undefined) { this.clearConeGraphics(); return null; }
+      if (confirmed === undefined) {
+        // The bearing event will redraw the active playback frame once its camera is confirmed.
+        if (this._userPaused || this._retainedPlaybackMarkerId !== String(this.state.imageId)) this.clearConeGraphics();
+        return null;
+      }
       heading = this._sharedStartupBearing ?? confirmed;
     }
     const screenCone = this.ensureScreenDirectionCone();
@@ -8729,6 +8796,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * its animation interval.
    */
   private clearGreenPulse() {
+    this._retainedPlaybackMarkerId = null;
     this._nativeCurrentImageMarker?.hideMarker();
     this._screenDirectionCone?.hideMarker();
     this._nativeImageAnchorAbort?.abort(); this._nativeImageAnchorAbort = null; this._nativeImageAnchorKey = '';
@@ -9283,6 +9351,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
           {/* INFO BOX */}
           {!this.state.isFullscreen && <InfoBox
+            playbackActive={!this._userPaused}
             imageInformationHost={this._imageInformationHost} imageInformationViewer={this.mapillaryViewer}
             imageInformationMapView={this.state.jimuMapView?.view}
             imageInformationActive={this.props.state !== 'CLOSED' && this.props.visible !== false}
