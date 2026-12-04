@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
-export const container: CSSProperties = {
+export const nearbyContainer: CSSProperties = {
   position: "absolute",
-  height: "var(--tray-height)",
+  height: "auto",
   boxSizing: "border-box",
   bottom: 0,
   left: 0,
@@ -16,14 +16,14 @@ export const container: CSSProperties = {
   gap: "4px",
   animation: "nearbySlideUp 0.2s ease-out",
 };
-export const nearbyContainer: CSSProperties = { ...container, height: "auto" };
 export const responsiveCss = `
-                            .mapillary-image-tray { --tray-height:176px; --tray-image-height:104px; --nearby-caption-height:18px; --tray-card-width:clamp(140px,25vw,220px); }
-                            @media(max-width:600px),(max-height:500px) { .mapillary-image-tray { --tray-height:148px; --tray-image-height:76px; --tray-card-width:160px; } }
+                            .mapillary-image-tray { --tray-image-height:104px; --nearby-caption-height:18px; --tray-card-width:clamp(140px,25vw,220px); }
+                            @media(max-width:600px),(max-height:500px) { .mapillary-image-tray { --tray-image-height:76px; --tray-card-width:160px; } }
 
-                            .mapillary-nearby-card img, .mapillary-associated-image-frame { transition: transform 0.12s; }
+                            .mapillary-associated-card:focus-visible { outline:2px solid var(--mly-theme-accent, #05a056); outline-offset:-2px; }
                             @media (hover:hover) and (prefers-reduced-motion:no-preference) {
-                                .mapillary-nearby-card:hover img, .mapillary-associated-card:hover .mapillary-associated-image-frame { transform: scale(1.04); }
+                                .mapillary-nearby-card img { transition: transform 0.12s; }
+                                .mapillary-nearby-card:hover img { transform: scale(1.04); }
                             }
                             @keyframes nearbySlideUp {
                                 from { transform: translateY(100%); opacity: 0; }
@@ -100,8 +100,10 @@ export const nearbyClose: CSSProperties = {
 export function nearbyRow(hidden: boolean): CSSProperties {
   return {
     display: hidden ? "none" : "flex",
-    flex: "0 1 auto",
-    minHeight: 0,
+    flex: "0 0 auto",
+    boxSizing: "border-box",
+    // Reserve space for the card border and a native horizontal scrollbar in either tab.
+    height: "calc(var(--tray-image-height) + 18px)",
     alignItems: "flex-start",
     overflowY: "hidden",
     gap: "5px",
@@ -109,7 +111,7 @@ export function nearbyRow(hidden: boolean): CSSProperties {
     scrollSnapType: "x mandatory",
     scrollbarWidth: "thin",
     scrollbarColor: "var(--mly-theme-border, rgba(255,255,255,0.2)) transparent",
-    paddingBottom: "6px",
+    paddingBottom: "4px",
   };
 }
 export const nearbyLoading: CSSProperties = {
@@ -122,6 +124,7 @@ export function nearbyCard(isCurrent: boolean): CSSProperties {
   return {
     flex: "0 0 auto",
     width: "var(--tray-card-width)",
+    boxSizing: "border-box",
     scrollSnapAlign: "start",
     cursor: "pointer",
     borderRadius: "5px",
@@ -166,53 +169,36 @@ export const captureDate: CSSProperties = {
   whiteSpace: "nowrap",
   color: "var(--mly-theme-muted, #b5ccbf)",
 };
-/** Hide the associated panel without discarding its scroll position. */
-export function associatedRow(visible: boolean): CSSProperties {
-  return {
-    display: visible ? "flex" : "none",
-    gap: 6,
-    flex: "1 1 0",
-    minHeight: 0,
-    overflowX: "auto",
-    overflowY: "hidden",
-    alignItems: "flex-start",
-    color: "var(--mly-theme-text, #ddd)",
-    fontSize: 12,
-  };
-}
-export const associatedStatus: CSSProperties = { alignSelf: "center" };
-/** Mark the associated capture currently displayed in the viewer. */
+export const associatedStatus: CSSProperties = { ...nearbyLoading, alignSelf: "center" };
+/** Share the tray card geometry with Nearby while retaining native button behavior. */
 export function associatedCard(selected: boolean): CSSProperties {
   return {
-    flex: "0 0 auto",
-    width: "var(--tray-card-width)",
+    ...nearbyCard(selected),
     padding: 0,
-    background: "var(--mly-theme-control, #182321)",
-    color: "var(--mly-theme-text, #ddd)",
-    border: selected ? "2px solid var(--mly-theme-accent, #05a056)" : "2px solid transparent",
-    borderRadius: 5,
-    overflow: "hidden",
-    cursor: "pointer",
+    background: "var(--mly-theme-control, #214233)",
+    textAlign: "start",
   };
 }
 export const associatedPreview: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  height: "var(--tray-image-height)",
-  overflow: "hidden",
-  background: "var(--mly-theme-panel, #0f1618)",
-};
-export const associatedImageFrame: CSSProperties = {
-  display: "inline-block",
+  ...nearbyPhoto,
+  display: "block",
   position: "relative",
-  lineHeight: 0,
 };
+/** Move the full-width photo and outline together, keeping the crop within the image. */
+export function associatedImageFrame(focusY: number): CSSProperties {
+  const y = Number.isFinite(focusY) ? Math.max(0, Math.min(1, focusY)) : 0.5;
+  const halfPreview = `calc((${nearbyPhoto.height}) / 2)`;
+  return {
+    position: "absolute",
+    top: "50%",
+    insetInline: 0,
+    lineHeight: 0,
+    transform: `translateY(clamp(min(calc(${halfPreview} - 100%), -50%), ${-y * 100}%, max(calc(-1 * ${halfPreview}), -50%)))`,
+  };
+}
 export const associatedThumbnail: CSSProperties = {
-  width: "auto",
+  width: "100%",
   height: "auto",
-  maxWidth: "var(--tray-card-width)",
-  maxHeight: "var(--tray-image-height)",
   display: "block",
 };
 export const detectionOutline: CSSProperties = {
@@ -221,14 +207,4 @@ export const detectionOutline: CSSProperties = {
   width: "100%",
   height: "100%",
   pointerEvents: "none",
-};
-export const associatedCaption: CSSProperties = {
-  display: "block",
-  padding: "3px 4px",
-  height: 20,
-  boxSizing: "border-box",
-  fontSize: 10,
-  whiteSpace: "nowrap",
-  overflow: "hidden",
-  textOverflow: "ellipsis",
 };

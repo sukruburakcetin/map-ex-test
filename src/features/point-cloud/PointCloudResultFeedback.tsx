@@ -36,19 +36,21 @@ export function showPointCloudLoadedFeedback(showToast: Toast, result: PointClou
 export function showPointCloudProgressFeedback(showToast: Toast, status: string, automatic: boolean): void {
     const loadingPrefix = automatic ? "Auto-loading next segment" : "Downloading 3D Point Cloud";
     showToast(
-      <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-        <div
+      <span style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+        <span
+          aria-hidden="true"
           style={{
-            width: "12px",
-            height: "12px",
+            flex: "0 0 8px",
+            height: "8px",
             border: "2px solid rgba(255,255,255,0.3)",
             borderTopColor: "#fff",
             borderRadius: "50%",
             animation: "spin 1s linear infinite",
           }}
         />
-        <span>
-          <b><OwnedMessage source={loadingPrefix} />:</b> <OwnedMessage source={status} />
+        <span style={{ minWidth: 0 }}>
+          <b style={{ display: "block" }}><OwnedMessage source={loadingPrefix} /></b>
+          <span style={{ opacity: 0.8 }}><OwnedMessage source={status} /></span>
         </span>
       </span>,
       15000,

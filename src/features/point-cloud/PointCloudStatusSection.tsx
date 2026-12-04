@@ -4,7 +4,7 @@ import { OwnedMessage } from '../../i18n/WidgetLocale';
 import { useWidgetLocale } from '../../i18n/WidgetLocale';
 import { React, jsx } from 'jimu-core';
 import type { InfoBoxProps } from '../../components/types';
-import { getCloudAdaptiveButtonStyle, getCloudAdaptiveTrackStyle, getCloudAdaptiveThumbStyle, getCloudStatusCardStyle, cloudPreviousBadgeStyle, cloudStatusSummaryStyle, cloudStatusDetailsStyle, cloudStatusVisibleStyle, getCloudStatusRetryStyle } from '../../styles/pointCloudControls';
+import { getCloudAdaptiveButtonStyle, getCloudAdaptiveTrackStyle, getCloudAdaptiveThumbStyle, getCloudStatusCardStyle, cloudPreviousBadgeStyle, cloudStatusSummaryStyle, cloudStatusDetailsStyle, getCloudStatusRetryStyle } from '../../styles/pointCloudControls';
 
 export type PointCloudAdaptiveControlProps = Pick<InfoBoxProps, 'pointCloudAdaptive' | 'onPointCloudAdaptiveChange'>;
 
@@ -40,7 +40,6 @@ export const PointCloudStatus: React.FC<PointCloudStatusProps> = props => {
               <summary title={pointCloudSummary} style={cloudStatusSummaryStyle}> {t('uiCloud')} {pointCloudIncomplete ? t('uiPartial') : t('uiLoaded')}</summary>
               <div style={cloudStatusDetailsStyle}>{<OwnedMessage source={String(pointCloudSummary ?? "")}/>}</div>
             </details>
-            <div style={cloudStatusVisibleStyle}>{pointCloudSummary.split(" · ").find(part => part.includes(" visible"))?.replace(" visible", " corridor pts")}</div>
             {pointCloudIncomplete && <button className="mly-text-action" type="button" title={t('uiRetryMissingDiscoveryDownloadsTheDataBudgetsStill')} disabled={pointCloudLoading} onClick={onRetryPointCloud} style={getCloudStatusRetryStyle(pointCloudLoading)}>{pointCloudLoading ? t('uiRetrying') : pointCloudAutoPaused ? t('uiResume') : t('uiRetry')}</button>}
           </div>
   );

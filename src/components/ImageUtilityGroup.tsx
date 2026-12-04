@@ -37,7 +37,16 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
     const hasNavigation = hasMapTools || (!props.hideTimeTravel && props.hasTimeTravel);
     const hasSceneTools = props.is3D && (!props.hideSyncHeadingButton || !props.hidePointCloud);
     const directFullscreenTools = mobileFullscreen && !hasMapTools && !hasSceneTools;
-    const dockCollapsed = mobile && collapsed && !directFullscreenTools;
+    const toolCount = [
+        !props.hideCenterMapButton,
+        props.mapFollowEnabled && !props.hideMapFollowButton,
+        !props.hideTimeTravel && props.hasTimeTravel,
+        props.is3D && !props.hideSyncHeadingButton,
+        cloudMode,
+        hasMore,
+    ].filter(Boolean).length;
+    const canCollapse = !directFullscreenTools && (mobile || toolCount >= 4);
+    const dockCollapsed = canCollapse && collapsed;
     const toolsActive = (props.is3D && !props.hidePointCloud && cloudOn) || (props.is3D && !props.hideSyncHeadingButton && props.syncHeading);
     React.useLayoutEffect(() => {
         const host = dock.current?.parentElement;
@@ -145,10 +154,10 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
         {hasNavigation && hasSceneTools && <span className="mly-dock-divider" aria-hidden="true"/>}
         {props.is3D && !props.hideSyncHeadingButton && <button type="button" className="utility-button" aria-label={t('followHeading')} aria-pressed={props.syncHeading}
             title={props.syncHeading ? t('keepNorth') : t('followHeading')} onClick={props.onToggleSyncHeading}>{props.syncHeading ? <Icons.CompassLocked color="currentColor" style={{ filter: "none" }} /> : <Icons.CompassUnlocked color="currentColor" />}</button>}
-        {props.is3D && !props.hidePointCloud && <div className="mly-dock-cloud-group" role="group" aria-label={t('cloudControls')}><button type="button" className={`utility-button mly-dock-cloud${props.pointCloudLoading ? ' is-loading mly-text-action' : ''}`}
+        {props.is3D && !props.hidePointCloud && <div className="mly-dock-cloud-group" role="group" aria-label={t('cloudControls')}><button type="button" className="utility-button mly-dock-cloud"
             aria-label={cloudLabel} title={props.pointCloudLoading ? cloudLabel : cloudOn ? t('cloudTitle',{mode:props.pointCloudAutoPaused ? t('paused') : props.pointCloudFollowImages ? t('followImages') : t('currentImage')}) : cloudLabel}
             aria-pressed={cloudOn || !!props.pointCloudLoading} disabled={cloudBlocked} onClick={props.onTogglePointCloud}>
-            {props.pointCloudLoading ? <React.Fragment><span className="mly-dock-spinner" aria-hidden="true"/><span>{t('cancel')} </span></React.Fragment>
+            {props.pointCloudLoading ? <span className="mly-dock-spinner" aria-hidden="true"/>
                 : <React.Fragment><Icons.PointCloud size={16}/><span className="mly-dock-mode" aria-hidden="true">{props.pointCloudAutoPaused ? t('paused') : props.pointCloudFollowImages ? t('auto') : t('image')}</span></React.Fragment>}
         </button>
         <button type="button" className="utility-button mly-dock-mode-trigger" aria-label={t('chooseCloudMode')}
@@ -159,7 +168,7 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
         </button></div>}
         {hasMore && <button type="button" className="utility-button" title={t('moreActions')} aria-label={t('moreActions')} aria-haspopup="dialog" aria-expanded={open === "more"} aria-controls={open === "more" ? menuId : undefined}
             onClick={event => { trigger.current = event.currentTarget; setOpen(value => value === "more" ? null : "more"); }}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><circle cx="4" cy="9" r="1.3"/><circle cx="9" cy="9" r="1.3"/><circle cx="14" cy="9" r="1.3"/></svg>{props.isDownloading && <span className="mly-dock-download-dot" aria-hidden="true"/>}</button>}
-        {mobile && !directFullscreenTools && <button type="button" className="utility-button mly-dock-collapse" aria-label={collapsed ? (toolsActive ? t('showToolsActive') : t('showTools')) : t('hideTools')}
+        {canCollapse && <button type="button" className="utility-button mly-dock-collapse" aria-label={collapsed ? (toolsActive ? t('showToolsActive') : t('showTools')) : t('hideTools')}
             title={collapsed ? t('showTools') : t('hideTools')} aria-expanded={!collapsed}
             onClick={() => { const next = !collapsed; setOpen(null); setCollapsed(next); try { sessionStorage.setItem('mly-utility-collapsed-v1', next ? '1' : '0'); } catch { /* Storage may be unavailable in embedded browsers. */ } }}>
             {collapsed ? (

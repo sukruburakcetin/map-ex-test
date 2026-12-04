@@ -37,6 +37,8 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
   _program: WebGLProgram | null;
   _positionBuffer: WebGLBuffer | null;
   _highlightBuffer: WebGLBuffer | null;
+  _pinnedBuffer: WebGLBuffer | null;
+  _pinnedPoint: PointCloudPoint | null;
   _colorBuffer: WebGLBuffer | null;
   _lassoBuffer: WebGLBuffer | null;
   _vertexCount: number;
@@ -60,6 +62,7 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
   updatePoints(points: PointCloudPoint[]): void;
   setHighlight(index: number): void;
   updateHighlightBuffer(): void;
+  updatePinnedBuffer(): void;
 }
 export interface PointCloudProjection {
   readonly viewMatrix: Float32Array;
@@ -113,6 +116,13 @@ export class PointCloudViewerRenderer {
   /** Update one viewer highlight; callers retain their existing resize policy. */
   setHighlight(index: number): void { this.renderer?.setHighlight(index); }
 
+  /** Keep click selection independent of the transient filtered-array hover index. */
+  setPinnedPoint(point: PointCloudPoint | null): void {
+    if (!this.renderer || this.renderer._pinnedPoint === point) return;
+    this.renderer._pinnedPoint = point;
+    this.renderer.updatePinnedBuffer();
+  }
+
   /** Replace the previous registration before constructing the next callback object.
    * Point arrays retain identity/order. A failed registration keeps the prior
    * cached callback state and warning behavior, without claiming an active owner.
@@ -161,8 +171,9 @@ export class PointCloudViewerRenderer {
             void main(void) {
                 gl_Position = uProjectionMatrix * uViewMatrix * uModelMatrix * vec4(aPosition, 1.0);
                 if (uIsHighlightDraw > 0.5) {
-                    gl_PointSize = 20.0 * uPixelRatio;
-                    vIsHighlight = 1.0;
+                    gl_PointSize = 16.0 * uPixelRatio;
+                    if (uIsHighlightDraw > 1.5) gl_PointSize = 20.0 * uPixelRatio;
+                    vIsHighlight = uIsHighlightDraw;
                 } else {
                     gl_PointSize = 1.0 * uPixelRatio;
                     vIsHighlight = 0.0;
@@ -190,13 +201,17 @@ export class PointCloudViewerRenderer {
                 if (dist > 0.5) discard;
 
                 if (vIsHighlight > 0.5) {
-                    if (dist > 0.40) {
-                        gl_FragColor = vec4(0.0, 0.0, 0.0, 0.8);
-                    } else if (dist > 0.30) {
-                        gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0);
-                    } else {
-                        gl_FragColor = vec4(1.0, 0.9, 0.0, 1.0);
-                    }
+                    // Open space around the center dot keeps the hovered detail visible.
+                    if (dist > 0.48 || (dist > 0.16 && dist < 0.31)) discard;
+
+                    vec3 markerColor = vIsHighlight > 1.5
+                        ? vec3(0.48, 0.91, 0.98)
+                        : vec3(1.0, 0.78, 0.36);
+                    vec3 edge = vec3(0.14, 0.10, 0.07);
+                    float dotFill = 1.0 - smoothstep(0.10, 0.15, dist);
+                    float ringFill = smoothstep(0.32, 0.36, dist) *
+                        (1.0 - smoothstep(0.43, 0.47, dist));
+                    gl_FragColor = vec4(mix(edge, markerColor, max(dotFill, ringFill)), 1.0);
                 } else {
                     // Soft point splatting for a dense cloud look
                     float alpha = (0.5 - dist) * 2.0;
@@ -214,6 +229,8 @@ export class PointCloudViewerRenderer {
       _program: null,
       _positionBuffer: null,
       _highlightBuffer: null,
+      _pinnedBuffer: null,
+      _pinnedPoint: null,
       _vertexCount: 0,
       _modelMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
       _points: points,
@@ -358,6 +375,18 @@ export class PointCloudViewerRenderer {
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(enu), gl.DYNAMIC_DRAW);
       },
 
+      updatePinnedBuffer() {
+        const gl = this._gl;
+        const point = this._pinnedPoint;
+        const reference = this._currentReference;
+        if (!gl || !point || !reference) return;
+        this._pinnedBuffer ??= gl.createBuffer();
+        if (!this._pinnedBuffer) return;
+        const enu = geodeticToEnu(point.rawLon, point.rawLat, point.alt, reference.lng, reference.lat, reference.alt);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._pinnedBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(enu), gl.DYNAMIC_DRAW);
+      },
+
       /** SDK attachment callback: compile the existing shaders and allocate buffers in original order. */
       onAdd(viewer: unknown, reference: PointCloudReference, context: PointCloudGL) {
         const gl = context;
@@ -412,6 +441,7 @@ export class PointCloudViewerRenderer {
         this._lassoBuffer = gl.createBuffer()!;
         gl.bindBuffer(gl.ARRAY_BUFFER, this._lassoBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this._vertexCount), gl.DYNAMIC_DRAW);
+        this.updatePinnedBuffer();
       },
 
       /** SDK reference change: rebuild positions/highlight in the new ENU origin without reordering points. */
@@ -429,6 +459,7 @@ export class PointCloudViewerRenderer {
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
 
         this.updateHighlightBuffer();
+        this.updatePinnedBuffer();
       },
 
       /** SDK removal callback: retain the original GL deletion list and invalidate the live context. */
@@ -437,6 +468,8 @@ export class PointCloudViewerRenderer {
         if (this._program) gl.deleteProgram(this._program);
         if (this._positionBuffer) gl.deleteBuffer(this._positionBuffer);
         if (this._highlightBuffer) gl.deleteBuffer(this._highlightBuffer);
+        if (this._pinnedBuffer) gl.deleteBuffer(this._pinnedBuffer);
+        this._pinnedBuffer = null;
         if (this._colorBuffer) gl.deleteBuffer(this._colorBuffer);
         this._gl = null;
         this._program = null;
@@ -484,14 +517,23 @@ export class PointCloudViewerRenderer {
         gl.drawArrays(gl.POINTS, 0, this._vertexCount);
         gl.depthMask(true);
 
-        if (this._selectedIndex >= 0 && this._highlightBuffer) {
-          gl.uniform1f(this._uIsHighlightDrawLoc, 1.0);
-          gl.bindBuffer(gl.ARRAY_BUFFER, this._highlightBuffer);
+        const pinned = this._pinnedPoint ? this._pinnedBuffer : null;
+        const hover = this._selectedIndex >= 0 && (!pinned || this._points[this._selectedIndex] !== this._pinnedPoint)
+          ? this._highlightBuffer : null;
+        if (hover || pinned) {
+          gl.uniform1f(this._uIsHighlightDrawLoc, hover ? 1.0 : 2.0);
+          gl.bindBuffer(gl.ARRAY_BUFFER, hover ?? pinned);
           gl.vertexAttribPointer(this._aPositionLoc, 3, gl.FLOAT, false, 0, 0);
           gl.disableVertexAttribArray(this._aColorLoc);
           gl.vertexAttrib4f(this._aColorLoc, 255, 255, 0, 255);
           gl.disable(gl.DEPTH_TEST);
           gl.drawArrays(gl.POINTS, 0, 1);
+          if (hover && pinned) {
+            gl.uniform1f(this._uIsHighlightDrawLoc, 2.0);
+            gl.bindBuffer(gl.ARRAY_BUFFER, pinned);
+            gl.vertexAttribPointer(this._aPositionLoc, 3, gl.FLOAT, false, 0, 0);
+            gl.drawArrays(gl.POINTS, 0, 1);
+          }
           gl.enable(gl.DEPTH_TEST);
         }
 

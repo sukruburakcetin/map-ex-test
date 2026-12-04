@@ -52,7 +52,13 @@ export function cloudMeasureThumbStyle(isMeasureMode: boolean | undefined): Reac
     };
 }
 export const cloudToolHelpStyle: React.CSSProperties = { marginTop: "4px", fontSize: "7.5px", color: "#ccc", textAlign: "left" };
-export const cloudMeasureReadyStyle: React.CSSProperties = { color: "#37d582", fontWeight: "bold" };
+export const cloudToolNextStepStyle: React.CSSProperties = {
+  color: "var(--mly-theme-text, #e0eee5)",
+  fontSize: 10,
+  lineHeight: 1.4,
+  textAlign: "start",
+  overflowWrap: "anywhere",
+};
 export const cloudToolClearStyle: React.CSSProperties = {
     marginTop: "5px",
     width: "100%",

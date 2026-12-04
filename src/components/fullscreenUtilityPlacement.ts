@@ -2,7 +2,7 @@ export const mobileFullscreenUtilityQuery = "(max-width: 768px), (max-width: 950
 
 const zoomSelector = ".mapillary-zoom-container";
 const compassSelector = ".mapillary-bearing-indicator-container";
-const navigationSelector = [
+export const navigationSelector = [
   ".mapillary-direction-perspective [class*='mapillary-direction-circle']",
   "[class*='mapillary-direction-turn-circle']",
   ".DirectionsPerspectiveArrow",
@@ -33,7 +33,9 @@ export function bottomClearance(
 
 export function observeFullscreenUtility(dock: HTMLElement) {
   const host = dock.parentElement;
-  if (!host?.closest(".mly-fullscreen-viewer")) return;
+  if (!host) return;
+  const fullscreen = !!host.closest(".mly-fullscreen-viewer");
+  if (!fullscreen && !host.closest(".mly-viewer-workspace")) return;
   const media = window.matchMedia(mobileFullscreenUtilityQuery);
   const controlSelector = `${zoomSelector}, ${compassSelector}, ${navigationSelector}`;
   let frame = 0;
@@ -45,7 +47,7 @@ export function observeFullscreenUtility(dock: HTMLElement) {
   };
   const update = () => {
     frame = 0;
-    if (!media.matches) return clear();
+    if (fullscreen && !media.matches) return clear();
     const viewer = host.getBoundingClientRect();
     const panel = dock.getBoundingClientRect();
     if (!viewer.width || !viewer.height || !panel.width || !panel.height) return;
@@ -53,12 +55,20 @@ export function observeFullscreenUtility(dock: HTMLElement) {
       .filter(element => getComputedStyle(element).visibility === "visible")
       .map(element => element.getBoundingClientRect())
       .filter(bounds => bounds.width > 0 && bounds.height > 0);
-    const anchor = visibleBounds(zoomSelector)[0] ?? visibleBounds(compassSelector)[0];
-    const right = Math.min(viewer.right - gap, anchor?.right ?? viewer.right - gap);
-    const bottom = bottomClearance(right, panel.width, panel.height,
-      Math.min(viewer.bottom, anchor?.top ?? viewer.bottom) - gap, visibleBounds(navigationSelector));
+    const zoom = visibleBounds(zoomSelector)[0];
+    const bearing = visibleBounds(compassSelector)[0];
+    const sideAnchor = fullscreen ? undefined : bearing;
+    if (!fullscreen && !sideAnchor) return clear();
     const scaleX = viewer.width / host.offsetWidth || 1;
     const scaleY = viewer.height / host.offsetHeight || 1;
+    const anchor = zoom ?? bearing;
+    const right = sideAnchor
+      ? Math.min(sideAnchor.left, zoom?.left ?? sideAnchor.left) - gap * scaleX
+      : Math.min(viewer.right - gap, anchor?.right ?? viewer.right - gap);
+    const preferredBottom = sideAnchor
+      ? Math.min(viewer.bottom, sideAnchor.bottom)
+      : Math.min(viewer.bottom, anchor?.top ?? viewer.bottom) - gap;
+    const bottom = bottomClearance(right, panel.width, panel.height, preferredBottom, visibleBounds(navigationSelector));
     dock.style.setProperty("top", "auto", "important");
     dock.style.setProperty("left", "auto", "important");
     dock.style.setProperty("right", `${(viewer.right - right) / scaleX}px`, "important");

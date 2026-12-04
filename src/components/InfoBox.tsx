@@ -2,7 +2,7 @@
 /** @jsxFrag React.Fragment */
 import { hasImageToolsContent } from './info-box/infoBoxVisibility';
 import { imageInformationCss } from '../styles/infoBox';
-import { ImageInformationSection } from '../features/image-information/ImageInformationSection';
+import { ImageInformationSection, imageInformationPageLabels, type ImageInformationPage } from '../features/image-information/ImageInformationSection';
 import { WidgetLocaleContext } from '../i18n/WidgetLocale';
 import { React, jsx } from 'jimu-core';
 
@@ -32,7 +32,7 @@ import { infoPanelShellStyle, infoControlsViewportStyle, infoStatusCardStyle, in
 
 /** Extra-time presets are owned by features/routing/RouteControls.tsx. */
 
-type InfoBoxPage = 'home' | 'details' | 'coverage' | 'route' | 'cloud' | 'scene';
+type InfoBoxPage = 'home' | 'details' | 'coverage' | 'route' | 'cloud' | 'scene' | ImageInformationPage;
 
 interface InfoBoxState {
   detailsOpen: boolean;
@@ -56,14 +56,14 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
 
   private taskBackRef = React.createRef<HTMLButtonElement>();
   private pageScroll: Partial<Record<InfoBoxPage, number>> = {};
-  private showPage = (page: InfoBoxPage, returnTo?: InfoBoxPage) => {
+  private showPage = (page: InfoBoxPage, returnTo?: InfoBoxPage, revealPanel = false) => {
     const scroll = this.scrollContainerRef.current;
     if (scroll) this.pageScroll[this.state.page] = scroll.scrollTop;
-    this.setState({ page, sliderDragValue: null, sliderDragWidthValue: null }, () => {
+    this.setState({ page, detailsOpen: revealPanel || this.state.detailsOpen, sliderDragValue: null, sliderDragWidthValue: null }, () => {
       const viewport = this.scrollContainerRef.current;
       const focus = returnTo ? viewport?.querySelector<HTMLButtonElement>(`[data-task-page="${returnTo}"]`) :
         this.taskBackRef.current;
-      (focus || this.panelToggleRef.current)?.focus({ preventScroll: true });
+      if (!revealPanel) (focus || this.panelToggleRef.current)?.focus({ preventScroll: true });
       if (viewport) {
         viewport.scrollTop = this.pageScroll[page] ?? 0;
         if (returnTo) focus?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -178,6 +178,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     if (layoutChanged) this.updatePanelLayout();
     else this.checkOverflow();
     if (this.props.detectionToolsRequest && previous.detectionToolsRequest !== this.props.detectionToolsRequest) this.revealDetectionTools();
+    else if (this.props.pointCloudVisible && !previous.pointCloudVisible) this.showPage('cloud', undefined, true);
   }
 
   componentWillUnmount() {
@@ -309,7 +310,11 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     let { page } = this.state;
     if (page === 'route' && !canPlanRoute) page = 'coverage';
     if ((page === 'details' && !hasDetails) || (page === 'coverage' && !hasCoverage) || (page === 'cloud' && !hasCloud) || (page === 'scene' && !hasScene)) page = 'home';
-    const parentPage = page === 'route' ? 'coverage' : 'home';
+    const isImageInformationPage = (target: InfoBoxPage): target is ImageInformationPage =>
+      Object.prototype.hasOwnProperty.call(imageInformationPageLabels, target);
+    if (isImageInformationPage(page) && (hideInfoBox || !this.props.imageInformationHost)) page = hasDetails ? 'details' : 'home';
+    const imageInformationPage = isImageInformationPage(page) ? page : null;
+    const parentPage = page === 'route' ? 'coverage' : page === 'image-info' ? 'details' : imageInformationPage ? 'image-info' : 'home';
     const labels = {
       home: this.context.t('uiImageTools'),
       details: this.context.t('uiToolsDetails'),
@@ -318,9 +323,11 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       cloud: this.context.t('appInfoPointCloud'),
       scene: this.context.t('appInfoSceneAnalysis'),
     };
+    const pageLabel = (target: InfoBoxPage) => isImageInformationPage(target) ?
+      this.context.t(imageInformationPageLabels[target]) : labels[target];
     const taskButton = (target: InfoBoxPage) => (
       <button className="mly-task-link" type="button" data-task-page={target} onClick={() => this.showPage(target)}>
-        <span>{labels[target]}</span><span className="mly-task-chevron" aria-hidden="true">›</span>
+        <span>{pageLabel(target)}</span><span className="mly-task-chevron" aria-hidden="true">›</span>
       </button>
     );
 
@@ -356,13 +363,13 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
         </div>
         <div className="mly-info-body" hidden={!this.state.detailsOpen}>
         {page !== 'home' && <button className="mly-task-back" ref={this.taskBackRef} type="button"
-          aria-label={`${this.context.owned('Back')} · ${labels[parentPage]}`} onClick={() => this.showPage(parentPage, page)}>
-          <span className="mly-task-chevron" aria-hidden="true">‹</span><span>{labels[page]}</span>
+          aria-label={`${this.context.owned('Back')} · ${pageLabel(parentPage)}`} onClick={() => this.showPage(parentPage, page)}>
+          <span className="mly-task-chevron" aria-hidden="true">‹</span><span>{pageLabel(page)}</span>
         </button>}
         <div
           ref={this.scrollContainerRef}
           className="mly-info-scroll"
-          tabIndex={0} role="region" aria-label={this.context.t('uiToolsDetails')}
+          tabIndex={0} role="region" aria-label={imageInformationPage ? pageLabel(imageInformationPage) : this.context.t('uiToolsDetails')}
           onScroll={this.checkOverflow}
           style={infoControlsViewportStyle(isOverflowing)}
         >
@@ -374,7 +381,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
             >
               <div className="mly-info-quick" role="group" aria-label={this.context.t('uiImageActions')}>
                 {!hideCoverageAnalysis && <button className="mly-text-action" type="button" aria-label={this.context.t('uiColorCoverageByQuality')} aria-pressed={!!qualityViewActive} title={this.context.t('uiColorCoverageByQuality')} onClick={onToggleQualityView}><span className="mly-quick-label">{this.context.t('uiQuality')}</span><span className="mly-quick-state" aria-hidden="true"/></button>}
-                {imageId && <button className="mly-text-action" type="button" aria-label={this.context.t('uiNearbyImages')} aria-expanded={!!nearbyStripOpen} title={this.context.t('uiNearbyImages')} onClick={onToggleNearbyStrip}><span className="mly-quick-label">{this.context.t('uiNearby')}</span><span className="mly-quick-count">{nearbyLoading ? "…" : nearbyCount || ""}</span></button>}
+                {imageId && <button className="mly-text-action mly-quick-nearby" type="button" aria-label={this.context.t('uiNearbyImages')} aria-expanded={!!nearbyStripOpen} title={this.context.t('uiNearbyImages')} onClick={onToggleNearbyStrip}><span className="mly-quick-label">{this.context.t('uiNearby')}</span><span className="mly-quick-count">{nearbyLoading ? "…" : nearbyCount || ""}</span></button>}
                 <button className="mly-text-action" type="button" aria-label={isAnnotationMode ? this.context.t('uiStopAddingNotes') : this.context.t('uiAddNote')} aria-pressed={!!isAnnotationMode} onClick={onToggleAnnotationMode}>{isAnnotationMode ? this.context.t('uiFinishNote') : this.context.t('uiNote')}</button>
                 <button className="mly-text-action" type="button" aria-label={this.context.t('uiViewNotes')} aria-expanded={!!fieldNotesListOpen} onClick={onToggleFieldNotesList}> {this.context.t('uiNotes')} <span className="mly-quick-count">{fieldNotesCount || ""}</span></button>
               </div>
@@ -388,7 +395,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
             </div>
           )}
 
-          {page === 'home' && <nav className="mly-task-list" aria-label={labels.home}>
+          {page === 'home' && <nav className="mly-task-list mly-home-tasks" aria-label={labels.home}>
             {hasDetails && taskButton('details')}
             {hasCoverage && taskButton('coverage')}
             {hasCloud && taskButton('cloud')}
@@ -396,10 +403,10 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           </nav>}
 
           {page === 'details' && <section className="mly-task-content mly-info-more" aria-label={labels.details}>
-              {!hideInfoBox && <div className="info-box"><StatusSummary currentImg={currentImg} currentZoom={currentZoom} jimuMapViewZoom={jimuMapViewZoom} address={null} onCopyCoordinates={this.props.onCopyCoordinates} /><ImageInformationSection host={this.props.imageInformationHost} viewer={this.props.imageInformationViewer} mapView={this.props.imageInformationMapView} active={this.state.detailsOpen && this.props.imageInformationActive !== false} /></div>}
+              {!hideInfoBox && <div className="info-box"><StatusSummary currentImg={currentImg} currentZoom={currentZoom} jimuMapViewZoom={jimuMapViewZoom} address={null} onCopyCoordinates={this.props.onCopyCoordinates} />{this.props.imageInformationHost && taskButton('image-info')}</div>}
 
 
-          <div ref={this.detectionControlsRef} style={{display:"grid",gap:4,minWidth:0,paddingInline:4,paddingBottom:4,boxSizing:"border-box"}}>
+          <div ref={this.detectionControlsRef} className="mly-info-detection-actions" style={{display:"grid",gap:4,minWidth:0,paddingInline:4,paddingBottom:4,boxSizing:"border-box"}}>
           <DetectionToolsSection
             trafficSignsActive={trafficSignsActive}
             objectsActive={objectsActive}
@@ -417,6 +424,15 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           </div>
 
           </section>}
+
+          {!hideInfoBox && (page === 'details' || imageInformationPage) && <ImageInformationSection
+            host={this.props.imageInformationHost}
+            viewer={this.props.imageInformationViewer}
+            mapView={this.props.imageInformationMapView}
+            page={imageInformationPage}
+            active={this.state.detailsOpen && this.props.imageInformationActive !== false}
+            renderPageLink={taskButton}
+          />}
 
           {page === 'coverage' && (
             <section className="mly-info-coverage" aria-label={this.context.t('uiStreetCoverage')}>
@@ -445,6 +461,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               {this.props.pointCloudSummary && <PointCloudStatus pointCloudSummary={this.props.pointCloudSummary} pointCloudIncomplete={this.props.pointCloudIncomplete} pointCloudPrevious={this.props.pointCloudPrevious} pointCloudLoading={this.props.pointCloudLoading} pointCloudAutoPaused={this.props.pointCloudAutoPaused} onRetryPointCloud={this.props.onRetryPointCloud} />}
               {pointCloudVisible && <>
                 <PointCloudCorridorControls
+                  pointCloudCorridorPointCount={this.props.pointCloudCorridorPointCount}
                   pointCloudLength={this.props.pointCloudLength}
                   pointCloudMaxLength={this.props.pointCloudMaxLength}
                   pointCloudActualLength={this.props.pointCloudActualLength}

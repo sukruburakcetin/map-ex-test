@@ -31,7 +31,8 @@ export interface PointCloudResultDependencies {
   renderMap(silent: boolean): void;
   drawRings(radius: number): void;
   setFilteredPoints(points: PointCloudPoint[]): void;
-  readViewerRenderer(): { readonly ready: boolean; setHighlight(index: number): void; updatePoints(points: PointCloudPoint[]): void } | null;
+  clearMapSelection?(): void;
+  readViewerRenderer(): { readonly ready: boolean; setHighlight(index: number): void; setPinnedPoint?(point: PointCloudPoint | null): void; updatePoints(points: PointCloudPoint[]): void } | null;
   resizeViewer(): void;
   attachViewer(result: PointCloudResult, imageId: string): void;
   recordIssue(message: string, automatic: boolean, toast?: string): void;
@@ -71,6 +72,10 @@ export class PointCloudResultApplication {
     d.setState({ pointCloudActualLength: actualLength, pointCloudActualWidth: actualWidth });
     const preserveCalibration = isAutoLoading && d.readAcquisition().result?.sfmClusterUrl.split('?')[0] === result.sfmClusterUrl.split('?')[0];
     if (d.readAcquisition().result && d.readState().isLassoMode) d.clearLasso();
+    if (d.readAcquisition().result?.imageId !== result.imageId) {
+      d.readViewerRenderer()?.setPinnedPoint?.(null);
+      d.clearMapSelection?.();
+    }
     d.readAcquisition().retain(result);
     if (!preserveCalibration) d.resetOffsets();
     d.setState({ pointCloudMaxLength: d.config.LENGTH_MAX });

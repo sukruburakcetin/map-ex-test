@@ -53,9 +53,9 @@ export function ImageTray({
   const isNearby = state.imageTrayTab !== "object";
   const nearbyLabel = <OwnedMessage source="Nearby ({value0})" values={{ value0: String(state.nearbyImages?.length ?? 0) }} />;
   return (
-    <div className="mapillary-image-tray" style={isNearby ? styles.nearbyContainer : styles.container}>
+    <div className="mapillary-image-tray" style={styles.nearbyContainer}>
       <style>{styles.responsiveCss}</style>
-      <div style={isNearby ? styles.nearbyHeader : styles.header}>
+      <div style={styles.nearbyHeader}>
         {state.selectedFeatureMetadata ? (
           <div role="tablist" aria-label={t("appImageSources")} style={styles.tabs}>
             {(["nearby", "object"] as const).map((tab) => {
@@ -82,7 +82,7 @@ export function ImageTray({
             {t("appNearbySearchMore")}
           </button>
         )}
-        <button type="button" onClick={onClose} style={isNearby ? styles.nearbyClose : styles.close} aria-label={t("uiClose")} title={t("uiClose")}>
+        <button type="button" onClick={onClose} style={styles.nearbyClose} aria-label={t("uiClose")} title={t("uiClose")}>
           ✕
         </button>
       </div>
@@ -144,9 +144,8 @@ export function ImageTray({
       <div
         role="tabpanel"
         aria-label={t("appSelectedObjectImages")}
-        style={styles.associatedRow(
-          state.imageTrayTab === "object" && !!state.selectedFeatureMetadata,
-        )}
+        aria-busy={state.isFetchingAlternates}
+        style={styles.nearbyRow(isNearby || !state.selectedFeatureMetadata)}
       >
         {state.isFetchingAlternates && (
           <span style={styles.associatedStatus} role="status">
@@ -173,7 +172,8 @@ export function ImageTray({
           )}
         {state.alternateImages.map((img) => (
           <button
-            className="mly-text-action mapillary-associated-card"
+            className="mapillary-associated-card"
+            type="button"
             key={img.id}
             onClick={() => void onSelectAssociated(img)}
             aria-label={owned("Open associated image {value0}", {
@@ -183,7 +183,9 @@ export function ImageTray({
             style={styles.associatedCard(img.id === state.imageId)}
           >
             <span style={styles.associatedPreview}>
-              <span className="mapillary-associated-image-frame" style={styles.associatedImageFrame}>
+              <span style={styles.associatedImageFrame(
+                img.detectionBounds ? img.detectionBounds.y + img.detectionBounds.height / 2 : 0.5,
+              )}>
                 <img
                   src={img.thumbUrl}
                   alt={t("appAssociatedCameraCapture")}
@@ -215,14 +217,15 @@ export function ImageTray({
                 )}
               </span>
             </span>
-            <span style={styles.associatedCaption}>
-              {img.detectionBounds
-                ? t("appOutlined")
-                : t("appOutlineUnavailable")}{"  "}
-              {t("appCaptured")}{" "}
-              {Number.isFinite(img.capturedAt)
-                ? new Date(img.capturedAt).toLocaleDateString(formatLocale)
-                : t("appDateUnavailable")}
+            <span style={styles.caption}>
+              <span dir="auto" style={styles.creator}>
+                {img.detectionBounds ? t("appOutlined") : t("appOutlineUnavailable")}
+              </span>
+              <span style={styles.captureDate}>
+                {Number.isFinite(img.capturedAt)
+                  ? new Date(img.capturedAt).toLocaleDateString(formatLocale, { year: "numeric", month: "short", day: "numeric" })
+                  : t("appDateUnavailable")}
+              </span>
             </span>
           </button>
         ))}

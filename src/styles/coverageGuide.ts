@@ -9,7 +9,6 @@ export const coverageNoticeStyles = {
     helpButton: { display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, width: 26, height: 24, minWidth: 24, padding: 0, border: 0, borderRadius: 6, background: "transparent", color: "var(--mly-theme-muted, #b0c3cb)", fontSize: 11, whiteSpace: "nowrap", cursor: "pointer", touchAction: "manipulation" } as CSSProperties,
     helpPanel: { position: "absolute", top: 8, left: "50%", transform: "translateX(-50%)", width: "min(420px, calc(100% - 16px))", maxHeight: "calc(100% - 52px)", overflowY: "auto", overflowWrap: "anywhere", overscrollBehavior: "contain", padding: "6px 12px 10px", boxSizing: "border-box", border: "1px solid var(--mly-theme-border, rgba(145,217,181,0.3))", borderRadius: 8, background: "var(--mly-theme-panel, #142126)", color: "var(--mly-theme-text, #fff)", boxShadow: "0 6px 24px rgba(0,0,0,0.4)", zIndex: 1000 } as CSSProperties,
     brand: { fontSize: 9, fontWeight: 600, letterSpacing: "0.25px", color: "var(--mly-theme-accent, #91d9b5)" } as CSSProperties,
-    message: { fontSize: 11, lineHeight: 1.45, color: "var(--mly-theme-muted, rgba(255,255,255,0.85))" } as CSSProperties,
     close: { flexShrink: 0, width: 36, height: 36, padding: 0, border: 0, borderRadius: 6, background: "transparent", color: "var(--mly-theme-muted, #c6d5dc)", fontSize: 20, cursor: "pointer", touchAction: "manipulation" } as CSSProperties,
     optOut: { display: "flex", alignItems: "center", gap: 8, minHeight: 36, fontSize: 11, color: "var(--mly-theme-muted, #bdcdd3)", cursor: "pointer", touchAction: "manipulation", marginTop: 6 } as CSSProperties,
     action: { flexShrink: 0, height: 24, padding: "0 5px", border: 0, borderRadius: 6, background: "transparent", color: "var(--mly-theme-accent, #b5edcf)", fontSize: 10, whiteSpace: "nowrap", cursor: "pointer", touchAction: "manipulation" } as CSSProperties,
@@ -17,13 +16,9 @@ export const coverageNoticeStyles = {
 
 export const busyIcon: CSSProperties = { flexShrink: 0, display: 'block' };
 export const helpIcon: CSSProperties = { display: 'block', flexShrink: 0, pointerEvents: 'none' };
-export const selectionAlert: CSSProperties = { ...coverageNoticeStyles.helpPanel, zIndex: 1100 };
-export const selectionActions: CSSProperties = { display: 'flex', gap: 8, marginTop: 6 };
 export const helpHeader: CSSProperties = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 };
 export const helpBrand: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6 };
 export const helpVersion: CSSProperties = { color: "var(--mly-theme-muted, #9cb6ad)", fontSize: 10, lineHeight: 1.3 };
-export const helpStatus: CSSProperties = { ...coverageNoticeStyles.message, marginBottom: 6 };
-export const helpSection: CSSProperties = { ...coverageNoticeStyles.message, marginTop: 8 };
 export const lineLegendRow: CSSProperties = { display: 'flex', alignItems: 'center', gap: 7 };
 export const pointLegendRow: CSSProperties = { ...lineLegendRow, marginTop: 3 };
 export const lineSwatch: CSSProperties = { width: 18, borderTop: '2px solid #739dff', flexShrink: 0 };
@@ -45,6 +40,79 @@ export const optOutCheckbox: CSSProperties = { margin: 0, width: 16, height: 16,
 export const coverageBarCss = `
 .mly-guide-licenses > summary { cursor: pointer; }
 .mly-guide-licenses a { color: inherit; text-decoration: underline; }
+    .mly-image-selection-alert {
+        position:absolute; inset-block-start:clamp(40px, 16%, 95px); left:50%; transform:translateX(-50%);
+        inline-size:min(276px, calc(100% - 92px)); max-block-size:64%; overflow:auto;
+        box-sizing:border-box; padding:7px 9px 4px;
+        border:1px solid var(--mly-theme-border, #52736b); border-radius:8px;
+        background:var(--mly-theme-panel, #142126); color:var(--mly-theme-text, #fff);
+        box-shadow:0 4px 14px #0004; font:11px/1.4 "Inter", "Segoe UI", sans-serif;
+        overflow-wrap:anywhere; z-index:1100;
+    }
+    .mly-image-selection-actions { display:flex; flex-wrap:wrap; gap:0 4px; margin-block-start:3px; }
+    .mly-image-selection-actions button {
+        min-block-size:28px; max-inline-size:100%; padding:2px 5px; border:0; border-radius:5px;
+        background:transparent; color:var(--mly-theme-accent, #b5edcf);
+        font:inherit; cursor:pointer; touch-action:manipulation;
+    }
+    .mly-image-selection-actions button:hover { background:var(--mly-theme-hover, #203531); }
+    .mly-image-selection-actions button:focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
+    @container (max-width:300px) {
+        .mly-image-selection-alert {
+            left:auto; right:auto; inset-inline:46px 8px; transform:none; inline-size:auto;
+        }
+    }
+    @media (any-pointer:coarse) {
+        .mly-image-selection-actions button { min-block-size:44px; min-inline-size:44px; }
+    }
+    .mly-coverage-help { font:11px/1.45 "Inter", "Segoe UI", sans-serif; }
+    .mly-coverage-help {
+        scrollbar-width:thin;
+        scrollbar-color:var(--mly-theme-border, #648b73) transparent;
+    }
+    @media (forced-colors: none) {
+        @supports selector(::-webkit-scrollbar) {
+            .mly-coverage-help { scrollbar-width:auto; scrollbar-color:auto; }
+            .mly-coverage-help::-webkit-scrollbar { width:4px; }
+            .mly-coverage-help::-webkit-scrollbar-track { background:transparent; }
+            .mly-coverage-help::-webkit-scrollbar-thumb { background:var(--mly-theme-border, #648b73); border-radius:4px; }
+            .mly-coverage-help::-webkit-scrollbar-thumb:hover { background:var(--mly-theme-muted, #9cb6ad); }
+            .mly-coverage-help::-webkit-scrollbar-button { display:none; }
+        }
+    }
+    @media (forced-colors: active) {
+        .mly-coverage-help { scrollbar-color:auto; }
+    }
+    .mly-coverage-help h2, .mly-coverage-help h3, .mly-coverage-help p { margin:0; }
+    .mly-coverage-help-title { font-size:14px; line-height:1.3; font-weight:650; }
+    .mly-coverage-help h3 { font-size:11px; line-height:1.35; font-weight:650; }
+    .mly-coverage-next {
+        padding:8px 9px; border:1px solid var(--mly-theme-border, #52736b);
+        border-radius:6px; background:var(--mly-theme-control, #203531);
+    }
+    .mly-coverage-next > h3 { color:var(--mly-theme-accent, #91d9b5); margin-block-end:3px; }
+    .mly-coverage-bar-explained { margin-block:10px 6px; }
+    .mly-coverage-bar-explained dl { margin:4px 0 0; }
+    .mly-coverage-bar-explained dl > div {
+        display:grid; grid-template-columns:minmax(0, 30%) minmax(0, 1fr);
+        gap:6px; padding-block:4px; border-block-start:1px solid var(--mly-theme-border, #52736b);
+    }
+    .mly-coverage-bar-explained dt { font-weight:600; }
+    .mly-coverage-bar-explained dd { margin:0; color:var(--mly-theme-muted, #9cb6ad); }
+    .mly-coverage-help-active-filters {
+        list-style:none; margin:0; padding:4px 7px; border-radius:4px;
+        background:var(--mly-theme-input, #14251e); color:var(--mly-theme-muted, #9cb6ad);
+    }
+    .mly-coverage-help-active-filters li + li { margin-block-start:2px; }
+    .mly-coverage-help .mly-coverage-help-warning {
+        margin-block:6px; padding-inline-start:7px;
+        border-inline-start:2px solid var(--mly-theme-border, #52736b);
+        color:var(--mly-theme-muted, #9cb6ad);
+    }
+    .mly-coverage-help-section { border-block-start:1px solid var(--mly-theme-border, #52736b); }
+    .mly-coverage-help-section > summary { cursor:pointer; padding-block:5px; font-weight:600; }
+    .mly-coverage-help-section > summary:focus-visible { outline:2px solid var(--mly-theme-accent, #91d9b5); outline-offset:-2px; }
+    .mly-coverage-help-section > p, .mly-coverage-help-section > h3 { margin-block:4px; color:var(--mly-theme-muted, #9cb6ad); }
     .mly-coverage-touch-hint { display:none; }
     @media (pointer:coarse) { .mly-coverage-mouse-hint { display:none; } .mly-coverage-touch-hint { display:inline; } }
     @container (max-width:900px) { .mly-coverage-context-hint { display:none; } }
@@ -69,11 +137,18 @@ export const coverageBarCss = `
     .mly-coverage-active-settings li + li { margin-block-start:2px; }
     .mly-coverage-notice button:focus-visible, .mly-coverage-help button:focus-visible { outline:2px solid var(--mly-theme-accent, #91d9b5); outline-offset:-2px; }
     @container (max-width:600px) {
-        .mly-coverage-logo { display:none; }
+        .mly-coverage-logo { width:14px !important; height:14px !important; margin-inline-end:2px; }
         .mly-coverage-notice { height:24px !important; min-height:24px !important; max-height:24px !important; flex-basis:24px !important; gap:4px !important; padding:0 4px !important; }
         .mly-coverage-notice [role="status"] > span:last-child { font-size:10.5px !important; }
         .mly-coverage-notice button { min-width:24px; font-size:10px !important; }
         .mly-coverage-notice button[aria-label="Dismiss coverage message"] { width:30px !important; font-size:18px !important; }
+    }
+
+    @container (max-width:400px) {
+        .mly-coverage-notice:has(.mly-coverage-bar-action) > .mly-coverage-logo { display:none; }
+    }
+    @container (max-width:280px) {
+        .mly-coverage-logo { display:none; }
     }
 
     /* Reserve only the host grip's 15px footprint when Explorer is in a resizable panel. */
@@ -86,16 +161,6 @@ export const coverageBarCss = `
         z-index:61;
         cursor:nwse-resize;
     }
-    .jimu-floating-panel:has(.mly-coverage-notice) .resizer-0.bottom-right::after {
-        content:"";
-        position:absolute;
-        right:2px;
-        bottom:2px;
-        width:9px;
-        height:9px;
-        background:linear-gradient(135deg, transparent 48%, #c1ebd8 49% 56%, transparent 57% 72%, #c1ebd8 73% 80%, transparent 81%);
-        pointer-events:none;
-    }
 
     .mly-coverage-bar-action {
         box-sizing: border-box;
@@ -107,6 +172,16 @@ export const coverageBarCss = `
         overflow: hidden;
         text-overflow: ellipsis;
     }
+    .mly-viewer-workspace:has(> .mly-intro) ~ .mly-coverage-notice::before {
+        content:"";
+        position:absolute;
+        inset-inline:0;
+        inset-block-start:-1px;
+        block-size:1px;
+        background:inherit;
+        pointer-events:none;
+    }
+
     .mly-coverage-action-short { display: none; }
     @container (max-width:280px) {
         .mly-coverage-action-has-short .mly-coverage-action-full { display: none; }

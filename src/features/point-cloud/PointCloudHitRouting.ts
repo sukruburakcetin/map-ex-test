@@ -1,4 +1,4 @@
-import type { PointCloudResult } from '../../utils/pointCloudUtils';
+import type { PointCloudPoint, PointCloudResult } from '../../utils/pointCloudUtils';
 import type { MeasurementPoint } from './MeasurementViewerRenderer';
 
 /** Geometry borrowed from the existing point-cloud graphic; coordinates are not reprojected here. */
@@ -20,14 +20,15 @@ export interface PointCloudHitRoutingDependencies<G extends PointCloudHitGeometr
   updateMeasurement(): void;
   readSight(): { readonly ready: boolean; place(geometry: G): void } | null;
   placeViewshed(geometry: G): Promise<unknown>;
-  readRenderer(): { setHighlight(index: number): void } | null;
+  readRenderer(): { setHighlight(index: number): void; setPinnedPoint?(point: PointCloudPoint | null): void } | null;
   readViewer(): { resize(): void; getCenter(): Promise<number[]>; setCenter(center: number[]): void } | null;
   notifyUpdating(): void;
+  highlightMapSelection?(objectId: number | null): void;
 }
 
 /** Dispatch already-tested SDK hits; no hitTest, event listener, navigation or resource ownership.
  * The caller keeps enterprise-note precedence and later image selection. A consumed cloud hit
- * returns true; a miss clears viewer highlight then returns false so normal navigation continues.
+ * returns true; a miss clears the pinned point then returns false so normal navigation continues.
  */
 export class PointCloudHitRouting<G extends PointCloudHitGeometry> {
   constructor(private readonly dependencies: PointCloudHitRoutingDependencies<G>) {}
@@ -72,8 +73,11 @@ export class PointCloudHitRouting<G extends PointCloudHitGeometry> {
       if (d.readState().isViewshedMode && d.readState().jimuMapView) {
         void d.placeViewshed(geom); return true;
       }
-      if (d.readRenderer()) {
-        d.readRenderer()!.setHighlight(idx);
+      d.highlightMapSelection?.(typeof rawObjectId === "number" && Number.isFinite(rawObjectId) ? rawObjectId : null);
+      const renderer = d.readRenderer();
+      if (renderer) {
+        if (renderer.setPinnedPoint) renderer.setPinnedPoint(d.readResult()?.points[originalIdx] ?? null);
+        else renderer.setHighlight(idx);
         if (d.readViewer()) {
           d.readViewer()!.resize();
           d.readViewer()!.getCenter().then(c => {
@@ -84,8 +88,11 @@ export class PointCloudHitRouting<G extends PointCloudHitGeometry> {
       }
       return true;
     }
-    if (d.readRenderer()) {
-      d.readRenderer()!.setHighlight(-1);
+    d.highlightMapSelection?.(null);
+    const renderer = d.readRenderer();
+    if (renderer) {
+      renderer.setPinnedPoint?.(null);
+      renderer.setHighlight(-1);
       if (d.readViewer()) d.readViewer()!.resize();
     }
     return false;

@@ -194,6 +194,7 @@ export interface InfoBoxProps {
   onPointCloudFollowImagesChange?: (enabled: boolean) => void;
   onCopyCoordinates?: (latitude: number, longitude: number) => void;
   pointCloudColorMode?: "rgb" | "elevation";
+  pointCloudCorridorPointCount?: number;
   pointCloudLength: number;
   pointCloudMaxLength: number;
   pointCloudActualLength: number;

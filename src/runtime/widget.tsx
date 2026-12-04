@@ -15,7 +15,7 @@ import { executeCaptureRoute, type CaptureRouteExecutionHost } from '../features
 import { coverageZoneProperties } from "../features/coverage/coverageZoneProperties";
 import { ZoomWarningTimer } from "../features/coverage/ZoomWarningTimer";
 import { downloadImageFile } from "../features/imagery/downloadImageFile";
-import { zoomToImagesTarget } from "../features/navigation/zoomToImagesTarget";
+import { selectedImageZoomTarget, zoomToImagesTarget } from "../features/navigation/zoomToImagesTarget";
 import { SequenceDiagnostics } from "../features/imagery/SequenceDiagnostics";
 import { fetchCoverageTile } from "../features/coverage/coverageTileTransport";
 import { waitForCoverageReady } from "../features/coverage/coverageReadiness";
@@ -29,6 +29,7 @@ import { TurboViewBindings } from "../features/coverage/TurboViewBindings";
 import { ViewZoomBindings } from "../features/navigation/ViewZoomBindings";
 import type { WidgetState as State } from "./widgetState";
 import { ViewerSurface } from "../components/ViewerSurface";
+import { PointCloudProgressToast } from "../components/PointCloudProgressToast";
 import { FullscreenViewer } from "../components/FullscreenViewer";
 import { ImageTray } from "../features/imagery/ImageTray";
 import { buildMinimapViewOptions } from "../features/minimap/minimapViewOptions";
@@ -294,6 +295,11 @@ import { NearbyImageDiscovery } from '../features/imagery/nearbyDiscovery';
 import { NearbyImageSelection } from '../features/imagery/NearbyImageSelection';
 import { NearbyImageHighlight, nearbyImagePose } from '../features/imagery/nearbyHighlight';
 import type { SequenceCoordinate, SequenceProgress } from '../features/imagery/sequenceCoordinates';
+
+interface CoverageZoomDiscovery {
+  coverageSeen?: boolean;
+  image?: { id: string; sequenceId: string; geometry: __esri.Point };
+}
 
 /**
  * Experience Builder runtime coordinator. Feature modules own bounded resources;
@@ -1517,6 +1523,29 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     annotate: (lon, lat, altitude) => this.handleAnnotationMapClick(lon, lat, altitude),
     warn: error => console.warn("HitTest failed for Point Cloud", error),
   });
+  private pointCloudMapSelection: { remove(): void } | null = null;
+  private pointCloudMapSelectionRevision = 0;
+
+  private highlightPointCloudMapSelection(objectId: number | null): void {
+    const revision = ++this.pointCloudMapSelectionRevision;
+    this.pointCloudMapSelection?.remove();
+    this.pointCloudMapSelection = null;
+    if (objectId === null) return;
+
+    const owner = this._pointCloudMapLayer;
+    const view = this.state.jimuMapView?.view;
+    const layer = owner?.layer;
+    const result = this._pointCloudAcquisition.result;
+    if (!view || view.destroyed || !layer || owner?.view !== view) return;
+    void view.whenLayerView(layer).then(layerView => {
+      if (revision !== this.pointCloudMapSelectionRevision || this.state.jimuMapView?.view !== view ||
+          view.destroyed || owner.layer !== layer || this._pointCloudAcquisition.result !== result) return;
+      this.pointCloudMapSelection = (layerView as __esri.FeatureLayerView).highlight(objectId);
+    }).catch(error => {
+      if (revision === this.pointCloudMapSelectionRevision && !view.destroyed) console.warn('Could not highlight the selected cloud point:', error);
+    });
+  }
+
   /** Route existing SDK hits; enterprise notes, annotation picking and image navigation stay outside. */
   private _pointCloudHits = new PointCloudHitRouting<__esri.Point & PointCloudHitGeometry>({
     readState: () => this.state,
@@ -1529,6 +1558,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     readRenderer: () => this._pointCloudViewerRenderer,
     readViewer: () => this.mapillaryViewer,
     notifyUpdating: () => this.showToast(this._t('appUpdatingPointCloudDisplaySelectThePointAgainIn'), 2000),
+    highlightMapSelection: objectId => {
+      if (this._pointCloudMapLayer?.layer) this.highlightPointCloudMapSelection(objectId);
+    },
   });
   /** Bind tool policy to live React state and existing feature owners; no new resources. */
   private _pointCloudTools = new PointCloudTools({
@@ -1555,6 +1587,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     dismissProgress: () => this._toastNotifications.dismiss("point-cloud-progress"),
     cancelNudge: () => this._debouncedNudgeRender?.cancel?.(),
     clearViewerData: () => {
+      this.highlightPointCloudMapSelection(null);
       this._pointCloudSequenceContext = null;
       this.removeViewerPointCloudRenderer(); this._filteredPointCloudPoints = [];
     },
@@ -1570,6 +1603,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private _pointCloudResult = new PointCloudResultApplication({
     readState: () => this.state,
     readAcquisition: () => this._pointCloudAcquisition,
+    clearMapSelection: () => this.highlightPointCloudMapSelection(null),
     readCamera: () => ({ lon: this._cameraLon, lat: this._cameraLat }),
     setCamera: (lon, lat) => { this._cameraLon = lon; this._cameraLat = lat; },
     readBearing: () => this.getStreetBearing(),
@@ -5297,8 +5331,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     for (const point of resolved) visit(point);
   }
 
-  private async visitTurboPickCoverage(bbox: TurboBbox, filters: TurboFilters, signal: AbortSignal, visit: (point: TurboPoint) => void) {
-    for (const coordinates of turboTiles(bbox, Math.min(ZOOM.TILE_FETCH, Math.max(0, Math.floor(this.state.jimuMapView?.view?.zoom ?? ZOOM.TILE_FETCH))))) {
+  private async visitTurboPickCoverage(bbox: TurboBbox, filters: TurboFilters, signal: AbortSignal, visit: (point: TurboPoint) => void, tileZoom = Math.min(ZOOM.TILE_FETCH, Math.max(0, Math.floor(this.state.jimuMapView?.view?.zoom ?? ZOOM.TILE_FETCH)))) {
+    for (const coordinates of turboTiles(bbox, tileZoom)) {
       if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
       const key = coordinates.join("/");
       let index = this._turboIndexCache.get(key);
@@ -5423,6 +5457,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private getCoverageBarPresentation(): CoverageGuideStatus {
     const view = this.state.jimuMapView?.view;
     const zoom = view?.zoom ?? 0;
+    const findImagery = this.state.imageId ? undefined : this._owned("Find imagery");
     if (this.state.coverageFrameResolving) return { text: this._t('appFindingNearbyImage'), busy: true };
     if (this.state.isLoading) return { text: this._t('appOpeningImage'), busy: true };
     const signsLoading = this.state.trafficSignsActive && this.state.signSpritesStatus === 'loading', objectsLoading = this.state.objectsActive && this.state.objectSpritesStatus === 'loading';
@@ -5431,14 +5466,14 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (this.state.imageId && this.state.sequenceRouteLoading) return { text: this.state.sequenceRouteProgress ? this._t('uiProfileRoute', { progress: this.state.sequenceRouteProgress }) : this._t('uiLoadingProfileRoute'), busy: true };
     if (this.state.turboLoading || this.state.turboUpdatingVisible) return { text: this._t('appLoadingCoverage'), busy: !!this.state.turboUpdatingVisible };
     if (this.state.turboModeActive && this.getTurboOrganizationId() === -1) return { text: this._t('appEnterAValidOrganizationId') };
-    if (this.state.turboModeActive && this.getTurboOrganizationId() !== undefined && zoom < 6) return { text: this._t('appZoomCloserForOrganizationCoverage'), action: "show", label: this._t('appZoomToCoverage') };
+    if (this.state.turboModeActive && this.getTurboOrganizationId() !== undefined && zoom < 6) return { text: this._t('appZoomCloserForOrganizationCoverage'), action: "show", label: findImagery ?? this._t('appZoomToCoverage'), shortLabel: findImagery };
     if (this.state.imageId && this.state.selectionError) return { text: this.state.selectionError.startsWith("Image is open") ? this._t('uiImageReadyNoSequence') : this._t('uiImageCouldNotLoad') };
     if (this.state.turboModeActive && this.state.hoverPreviewLoading) return { text: this._t('uiFindingPreview'), busy: true };
-    if (this.state.turboModeActive && this.state.turboFilterOnFoot !== undefined && zoom < 6) return { text: this._t('appZoomCloserForTravelMethodCoverage'), action: "show", label: this._t('appZoomToImages') };
+    if (this.state.turboModeActive && this.state.turboFilterOnFoot !== undefined && zoom < 6) return { text: this._t('appZoomCloserForTravelMethodCoverage'), action: "show", label: findImagery ?? this._t('appZoomToImages'), shortLabel: findImagery };
     if ((this.state.trafficSignsActive || this.state.objectsActive) && zoom + 1e-4 < ZOOM.FEATURES_INTERACTIVE) {
-      return { text: this._t(this.state.trafficSignsActive && this.state.objectsActive ? 'uiExploreSignsObjects' : this.state.trafficSignsActive ? 'uiExploreSigns' : 'uiExploreObjects'), action: "data", label: this._t('appZoomCloser') };
+      return { text: this._t(this.state.trafficSignsActive && this.state.objectsActive ? 'uiExploreSignsObjects' : this.state.trafficSignsActive ? 'uiExploreSigns' : 'uiExploreObjects'), action: "data", label: findImagery ?? this._t('appZoomCloser'), shortLabel: findImagery };
     }
-    if (this.state.turboModeActive && zoom < 14) return { text: this._t('appZoomCloserForImagePoints'), action: "show", label: this._t('appZoomToImages') };
+    if (this.state.turboModeActive && zoom < 14) return { text: this._t('appZoomCloserForImagePoints'), action: "show", label: findImagery ?? this._t('appZoomToImages'), shortLabel: findImagery };
     const error = !!this.state.zoomWarningMessage && this.shouldShowCoverageNotice() && !this.state.turboWarningIsHelp;
     if (error && this.state.turboWarningAction === "retry") return { text: this._t('appCoverageUnavailable'), action: "retry", label: this._t('appRetry') };
     if (!this.state.turboModeActive) return { text: error ? this._t('appCoverageNeedsAttention') : this._t('uiMapillaryCoverage') };
@@ -5450,12 +5485,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       }
       if (valid < 5) return { text: this._t('appTiltHidesImagePoints'), action: "tilt", label: this._t('appReduceTilt') };
     }
-    if (zoom < 14) return { text: this._t('appZoomCloserForImagePoints'), action: "show", label: this._t('appZoomToImages') };
-    if (error) return { text: this._t('appCoverageNeedsAttention'), ...(this.state.turboWarningAction === "zoom" ? { action: "zoom" as const, label: this._t('appMoveCloser') } : {}) };
+    if (zoom < 14) return { text: this._t('appZoomCloserForImagePoints'), action: "show", label: findImagery ?? this._t('appZoomToImages'), shortLabel: findImagery };
+    if (error) return { text: this._t('appCoverageNeedsAttention'), ...(this.state.turboWarningAction === "zoom" ? { action: "zoom" as const, label: findImagery ?? this._t('appMoveCloser'), shortLabel: findImagery } : {}) };
     if (this.state.trafficSignsActive || this.state.objectsActive) return { text: this.state.trafficSignsActive && this.state.objectsActive ? this._t('uiSelectSignObjectImage') : this.state.trafficSignsActive ? this._t('uiSelectSignImage') : this._t('uiSelectObjectImage') };
     if (!this.state.turboModeActive && this.state.imageId && this.state.nearbyFramesHintVisible) return { text: this._t('appBlueDotsNearbyFrames') };
     if (this.state.imageId) return { text: this._t('appSelectAnotherPointToExplore') };
-    return { text: this.state.imageId ? this._t('appSelectAnotherPointToExplore') : this._t('uiSelectImagePoint') };
+    return { text: this._t('uiSelectImagePoint'), action: "zoom", label: findImagery };
   }
 
   private shouldShowCoverageBar(): boolean {
@@ -5583,20 +5618,125 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   private readonly _zoomToImagesTargetHost = {
     imageId: () => this.state.imageId,
+    anchor: (imageId: string) => this._coverageSelectionTargets.anchor(this.coverageSelectionContext(), imageId)?.geometry,
     images: () => this.state.sequenceImages,
     fallbackImages: () => this._lastSuccessfulSelection?.sequenceImages,
     graphic: () => this.currentGreenGraphic,
     hasCoverage: () => !!this.turboCoverageLayer,
-    pick: (pixel: { x: number; y: number }, view: __esri.MapView | __esri.SceneView, signal: AbortSignal, radius: number) => this.pickTurboRepresentative(pixel, view, signal, false, radius),
+    pick: (pixel: { x: number; y: number }, view: __esri.MapView | __esri.SceneView, signal: AbortSignal, radius: number) =>
+      this.pickCoverageZoomImage(pixel, view, signal, radius),
   };
 
-  private getZoomToImagesTarget(view: __esri.MapView | __esri.SceneView, signal: AbortSignal): Promise<number[] | __esri.Point | null> {
-    return zoomToImagesTarget<__esri.Point, __esri.MapView | __esri.SceneView>(view, signal, this._zoomToImagesTargetHost);
+  /** Verify a low-zoom coverage hint against the same image tiles used for point picking. */
+  private async pickCoverageZoomImage(pixel: { x: number; y: number }, view: __esri.MapView | __esri.SceneView, signal: AbortSignal, radius: number, discovery?: CoverageZoomDiscovery): Promise<Pick<__esri.Graphic, "geometry"> | null> {
+    if (view.zoom >= ZOOM.TILE_FETCH) {
+      const graphic = await this.pickTurboGraphic(pixel, view, signal, radius, false);
+      if (!discovery) return graphic;
+      if (signal.aborted || graphic?.geometry?.type !== "point") return null;
+      discovery.coverageSeen = true;
+      const { image_id, sequence_id } = graphic.attributes ?? {};
+      if (!image_id || !sequence_id) return null;
+      discovery.image = { id: String(image_id), sequenceId: String(sequence_id), geometry: graphic.geometry as __esri.Point };
+      return graphic;
+    }
+    const hint = await this.pickTurboRepresentative(pixel, view, signal, false, radius);
+    if (signal.aborted || hint?.geometry?.type !== "point") return null;
+    if (discovery) discovery.coverageSeen = true;
+    const { longitude, latitude } = hint.geometry as __esri.Point;
+    if (typeof longitude !== "number" || typeof latitude !== "number" || !Number.isFinite(longitude) || !Number.isFinite(latitude)) return null;
+    const bufferMeters = 200;
+    const dy = bufferMeters / 111320;
+    const dx = dy / Math.max(.01, Math.cos(latitude * Math.PI / 180));
+    const boxes = turboFootprintBboxes([
+      { lon: longitude - dx, lat: latitude - dy },
+      { lon: longitude + dx, lat: latitude + dy },
+    ]);
+    if (boxes.flatMap(box => Array.from(turboTiles(box, ZOOM.TILE_FETCH))).length > 4) return null;
+    const filters = this.getTurboFilters();
+    const best: { point?: TurboPoint; distance: number } = { distance: bufferMeters };
+    for (const box of boxes) {
+      await this.visitTurboPickCoverage(box, filters, signal, point => {
+        if (discovery && (!point.imageId || !point.sequenceId)) return;
+        const meters = distanceMeters(latitude, longitude, point.lat, point.lon);
+        if (meters <= best.distance) { best.point = point; best.distance = meters; }
+      }, ZOOM.TILE_FETCH);
+    }
+    if (!best.point || signal.aborted) return null;
+    const anchor = lonLatToWebMercator(best.point.lon, best.point.lat);
+    if (!anchor) return null;
+    const offset = nativeCoverageOffsetMeters(ZOOM.TILE_FETCH);
+    const geometry = new this.ArcGISModules.Point({ x: anchor.x + offset, y: anchor.y - offset, spatialReference: { wkid: 3857 } });
+    if (discovery && best.point.sequenceId) discovery.image = { id: best.point.imageId, sequenceId: best.point.sequenceId, geometry };
+    return { geometry };
+  }
+
+  private getZoomToImagesTarget(view: __esri.MapView | __esri.SceneView, signal: AbortSignal, discovery?: CoverageZoomDiscovery): Promise<number[] | __esri.Point | null> {
+    const host = discovery ? {
+      ...this._zoomToImagesTargetHost,
+      pick: (pixel: { x: number; y: number }, currentView: __esri.MapView | __esri.SceneView, currentSignal: AbortSignal, radius: number) =>
+        this.pickCoverageZoomImage(pixel, currentView, currentSignal, radius, discovery),
+    } : this._zoomToImagesTargetHost;
+    return zoomToImagesTarget<__esri.Point, __esri.MapView | __esri.SceneView>(view, signal, host, true);
+  }
+
+  private _coverageZoomLookup: AbortController | null = null;
+
+  private async findCoverageZoomCenter(view: __esri.MapView | __esri.SceneView, discovery?: CoverageZoomDiscovery): Promise<number[] | __esri.Point | null> {
+    const selected = selectedImageZoomTarget(this._zoomToImagesTargetHost);
+    if (selected) return selected;
+    const isStationary = () => view.stationary !== false;
+    if (!isStationary()) return null;
+
+    const request = new AbortController();
+    this._coverageZoomLookup = request;
+    const { map, scale } = view, x = view.center?.x, y = view.center?.y, revision = this._turboRequestCount;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timeout = new Promise<null>(resolve => {
+        deadline = setTimeout(() => { resolve(null); request.abort(); }, 2500);
+        request.signal.addEventListener("abort", () => resolve(null), { once: true });
+      });
+      const center = await Promise.race([this.getZoomToImagesTarget(view, request.signal, discovery), timeout]);
+      if (this._coverageZoomLookup !== request || this.state.jimuMapView?.view !== view ||
+        view.destroyed || view.map !== map || !this.state.turboModeActive || revision !== this._turboRequestCount ||
+        !isStationary() || view.scale !== scale || view.center?.x !== x || view.center?.y !== y) return null;
+      const target = selectedImageZoomTarget(this._zoomToImagesTargetHost) ?? center;
+      if (!target) this.showToast(this._owned(discovery?.coverageSeen
+        ? "Select a coverage line or point to open imagery."
+        : "Search for an address or place to find imagery."));
+      return target;
+    } finally {
+      if (deadline !== undefined) clearTimeout(deadline);
+      if (this._coverageZoomLookup === request) this._coverageZoomLookup = null;
+    }
+  }
+
+  private async openFoundCoverage(
+    view: __esri.MapView | __esri.SceneView,
+    center: number[] | __esri.Point,
+    discovery: CoverageZoomDiscovery,
+    selectionRevision: number,
+  ) {
+    const image = discovery.image;
+    if (!image || center !== image.geometry || this.state.imageId || !this.state.turboModeActive ||
+      this._selectionRequestId !== selectionRevision || this.state.jimuMapView?.view !== view || view.destroyed) return;
+    const { longitude, latitude } = image.geometry;
+    if (typeof longitude !== "number" || typeof latitude !== "number" ||
+      !Number.isFinite(longitude) || !Number.isFinite(latitude)) return;
+    this._coverageSelectionTargets.retain(this.coverageSelectionContext(), image.id, image.geometry, image.sequenceId);
+    await this.loadSequenceById(image.sequenceId, image.id, { lon: longitude, lat: latitude });
+    if (this.state.imageId === image.id && this.state.jimuMapView?.view === view && !this.state.selectionError) {
+      this.showToast(this._owned("Select another map point or press Play to follow the street."));
+    }
   }
 
   private async handleTurboWarningAction(action: "show" | "data" | "tilt" | "zoom" | "retry" | undefined = this.state.turboWarningAction) {
+    this._coverageZoomLookup?.abort();
+    this._coverageZoomLookup = null;
     const view = this.state.jimuMapView?.view;
     if (!view || !this.state.turboModeActive) return;
+    const discovery: CoverageZoomDiscovery | undefined = this.state.imageId ? undefined : {};
+    const selectionRevision = this._selectionRequestId;
     if (action === "show" || action === "data" || action === "tilt") {
       try {
         if (action === "show" || action === "data") {
@@ -5605,24 +5745,18 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           const targetZoom = action === "data"
             ? (view.type === "3d" ? Math.max(17, ZOOM.FEATURES_INTERACTIVE) : ZOOM.FEATURES_INTERACTIVE)
             : 14;
-          let center: number[] | __esri.Point | null = null;
-          if (action === "show") {
-            const controller = new AbortController();
-            const deadline = setTimeout(() => controller.abort(), 2500);
-            try { center = await this.getZoomToImagesTarget(view, controller.signal); }
-            finally { clearTimeout(deadline); }
-            if (this.state.jimuMapView?.view !== view || view.destroyed) return;
-          }
-          const location = center ? { center } : {};
+          const center = await this.findCoverageZoomCenter(view, discovery);
+          if (!center || this.state.jimuMapView?.view !== view || view.destroyed) return;
           if (view.type === "3d") {
-            await view.goTo({ ...location, zoom: targetZoom + 0.5, tilt: 0 });
+            await view.goTo({ center, zoom: targetZoom + 0.5, tilt: 0 });
             if (this.state.jimuMapView?.view !== view) return;
-            if (view.zoom < targetZoom) await view.goTo({ ...location, zoom: targetZoom + 1, tilt: 0 });
+            if (view.zoom < targetZoom) await view.goTo({ center, zoom: targetZoom + 1, tilt: 0 });
             if (view.zoom < targetZoom) {
               this.updateTurboPickWarning(this._t('appTheSceneCannotReachTheRequiredSelectionZoomCheck'));
               return;
             }
-          } else await view.goTo({ ...location, zoom: targetZoom });
+          } else await view.goTo({ center, zoom: targetZoom });
+          if (discovery) await this.openFoundCoverage(view, center, discovery, selectionRevision);
         }
         else if (view.type === "3d") await view.goTo({ tilt: 0 });
         if (this.state.jimuMapView?.view === view && this.state.turboModeActive) await this.enableTurboCoverageLayer();
@@ -5641,12 +5775,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     } else if (action === "zoom") {
       if (!Number.isFinite(view.scale) || view.scale <= 0) return;
       const targetScale = Math.max(view.scale / 2, (view as any).constraints?.maxScale || 0);
-      if (targetScale >= view.scale) {
+      if (targetScale >= view.scale && this.state.imageId) {
         this.updateTurboPickWarning(this._t('appTheMapIsAlreadyAtItsClosestAllowedScale'));
         return;
       }
-      try { await view.goTo({ scale: targetScale }); }
-      catch (error) {
+      try {
+        const center = await this.findCoverageZoomCenter(view, discovery);
+        if (!center || this.state.jimuMapView?.view !== view || view.destroyed) return;
+        await view.goTo({ center, scale: Math.min(targetScale, view.scale) });
+        if (discovery) await this.openFoundCoverage(view, center, discovery, selectionRevision);
+      } catch (error) {
         if ((error as any)?.name !== "AbortError" && this.state.jimuMapView?.view === view && this.state.turboModeActive) {
           this.updateTurboPickWarning(this._t('appTheMapCouldNotZoomCloserUseTheMap'));
         }
@@ -5729,7 +5867,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     return new this.ArcGISModules.Graphic({ geometry: selected.geometry, attributes: { image_id: selected.id, sequence_id: selected.sequence, turbo_representative: true, turbo_nearest_sequence: !!selected.sequence, turbo_sequence_hover: preview && !!selected.sequence, turbo_screen_x: selected.pixel.x, turbo_screen_y: selected.pixel.y } });
   }
 
-  private async pickTurboGraphic(screen: { x: number; y: number }, view: __esri.MapView | __esri.SceneView, signal: AbortSignal, radius: number = TURBO_LIMITS.pickRadiusPx): Promise<__esri.Graphic | null> {
+  private async pickTurboGraphic(screen: { x: number; y: number }, view: __esri.MapView | __esri.SceneView, signal: AbortSignal, radius: number = TURBO_LIMITS.pickRadiusPx, announce = true): Promise<__esri.Graphic | null> {
     if (!this.turboCoverageLayer || view.zoom < 14 || view.map.findLayerById(LAYER_IDS.COVERAGE_VT) !== this.turboCoverageLayer) return null;
     const corners = [[-radius, -radius], [radius, -radius], [radius, radius], [-radius, radius], [0, 0]]
       .map(([dx, dy]) => view.toMap({ x: screen.x + dx, y: screen.y + dy }) as __esri.Point | null)
@@ -5761,7 +5899,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (distance <= bestDistance) { nearest = point; nearestScreen = { x: pixel.x, y: pixel.y }; nearestGeometry = projection.clone(); bestDistance = distance; }
     });
     if (signal.aborted || revision !== this._turboRequestCount || !nearest || !nearestScreen) return null;
-    this.showTurboInteractionHelp();
+    if (announce) this.showTurboInteractionHelp();
     const selected = nearest as TurboPoint;
     return new this.ArcGISModules.Graphic({
       geometry: nearestGeometry,
@@ -6707,13 +6845,100 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     this._pointCloudAdaptiveDisplay.update();
   };
 
+  private readonly pointCloudGroups = new WeakMap<__esri.Map, __esri.GroupLayer>();
+
+  private attachPointCloudLayer(map: __esri.Map, layer: __esri.Layer): void {
+    let group = this.pointCloudGroups.get(map);
+    if (!group || group.destroyed) {
+      group = new this.ArcGISModules.GroupLayer({
+        id: `mapillary-point-cloud-${this.props.id}`,
+        title: this._owned("Mapillary Point Cloud"),
+        visibilityMode: "independent",
+      });
+      this.pointCloudGroups.set(map, group);
+    }
+    if (!map.layers.includes(group)) map.add(group);
+    if (!group.layers.includes(layer)) group.add(layer);
+  }
+
+  private detachPointCloudLayer(map: __esri.Map, layer: __esri.Layer): void {
+    const group = this.pointCloudGroups.get(map);
+    if (!group || group.destroyed || !group.layers.includes(layer)) {
+      map.remove(layer);
+      return;
+    }
+    group.remove(layer);
+    if (!group.layers.length) {
+      this.pointCloudGroups.delete(map);
+      map.remove(group);
+      group.destroy();
+    }
+  }
+
+  private pointCloudPopupContent(event: { graphic?: __esri.Graphic }): HTMLElement {
+    const content = document.createElement("div");
+    const graphic = event.graphic;
+    const attributes = graphic?.attributes ?? {};
+    const point = graphic?.geometry as __esri.Point | undefined;
+    const addRow = (label: string, value: string) => {
+      const row = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = this._owned(label) + ": ";
+      row.append(title, value);
+      content.append(row);
+    };
+    for (const [label, rawValue, note] of [
+      ["Horizontal Distance", attributes.distanceFromCamera ?? attributes.distancefromcamera, "(From camera GPS origin)"],
+      ["Height Above Road", attributes.relativeHeight ?? attributes.relativeheight, undefined],
+      ["Absolute Altitude", attributes.absoluteAltitude ?? attributes.absolutealtitude, undefined],
+    ] as const) {
+      const value = typeof rawValue === "string" && rawValue.trim() ? Number(rawValue) : rawValue;
+      if (typeof value !== "number" || !Number.isFinite(value)) continue;
+      addRow(label, this._presentation.number(value, { style: "unit", unit: "meter", maximumFractionDigits: 2 }));
+      if (note) {
+        const detail = document.createElement("small");
+        detail.style.display = "block";
+        detail.textContent = this._owned(note);
+        content.append(detail);
+      }
+    }
+    const latitude = point?.latitude;
+    const longitude = point?.longitude;
+    if (typeof latitude === "number" && Number.isFinite(latitude) &&
+        typeof longitude === "number" && Number.isFinite(longitude)) {
+      const options = { maximumFractionDigits: 6, useGrouping: false };
+      addRow("Latitude", this._presentation.number(latitude, options));
+      addRow("Longitude", this._presentation.number(longitude, options));
+
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "esri-button esri-button--secondary";
+      button.style.marginBlockStart = "8px";
+      button.textContent = this._owned("Copy coordinates");
+      button.addEventListener("click", () => void this.copyImageCoordinates(latitude, longitude));
+      content.append(button);
+    }
+    return content;
+  }
+
   /** Bind scene SDK operations and current UI callbacks once for this widget.
    * Plain feature properties cross the SDK boundary only in applyEdits. Geometry and
    * display policy come from feature helpers; this adapter keeps UI/SDK callback order.
    */
   private ensurePointCloudMapLayerOwner() {
     return this._pointCloudMapLayer ??= new PointCloudMapLayer<__esri.FeatureLayer, __esri.MapView | __esri.SceneView, PointCloudResult>({
-      createLayer: properties => new this.ArcGISModules.FeatureLayer(properties),
+      createLayer: properties => {
+        const layer = new this.ArcGISModules.FeatureLayer(this.ArcGISModules?.GroupLayer
+          ? { ...properties, title: this._owned("Cloud points") } : properties) as __esri.FeatureLayer;
+        if (layer.popupTemplate) {
+          layer.popupTemplate.outFields = ["distanceFromCamera", "relativeHeight", "absoluteAltitude"];
+          layer.popupTemplate.returnGeometry = true;
+          layer.popupTemplate.content = event => this.pointCloudPopupContent(event);
+        }
+        return layer;
+      },
+      attachLayer: (map, layer) => this.ArcGISModules?.GroupLayer ? this.attachPointCloudLayer(map, layer) : map.add(layer),
+      detachLayer: (map, layer) => this.ArcGISModules?.GroupLayer ? this.detachPointCloudLayer(map, layer) : map.remove(layer),
       applyEdits: (layer, edits) => layer.applyEdits(edits as __esri.FeatureLayerApplyEditsEdits),
       readView: () => this.state.jimuMapView?.view,
       diff: diffPointCloudFeatures,
@@ -7105,9 +7330,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         halfWidth: this.state.pointCloudWidth, actualLength: this.state.pointCloudActualLength, actualWidth: this.state.pointCloudActualWidth
       }),
       readBearing: () => this.getStreetBearing(),
+      attachLayer: (map, layer) => {
+        if (this.ArcGISModules?.GroupLayer) this.attachPointCloudLayer(map, layer);
+        else if (!map.layers.includes(layer)) map.add(layer);
+      },
+      detachLayer: (map, layer) => this.ArcGISModules?.GroupLayer ? this.detachPointCloudLayer(map, layer) : map.remove(layer),
       loadFactory: async () => {
         const [GraphicsLayer] = await loadArcGISJSAPIModules(['esri/layers/GraphicsLayer']);
-        return properties => new GraphicsLayer(properties as __esri.GraphicsLayerProperties) as __esri.GraphicsLayer;
+        return properties => new GraphicsLayer((this.ArcGISModules?.GroupLayer
+          ? { ...properties, title: this._owned("Distance guides") } : properties) as __esri.GraphicsLayerProperties) as __esri.GraphicsLayer;
       },
       createGraphic: properties => new this.ArcGISModules.Graphic(properties as __esri.GraphicProperties),
       warn: (...args) => console.warn(...args),
@@ -8164,6 +8395,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         this._sight?.onViewChange(view);
         this._measurement?.onViewChange(view);
         this._pointCloudAcquisition.cancel('view-transfer');
+        this.highlightPointCloudMapSelection(null);
         this._pointCloudMapLayer?.invalidate();
         this._rings?.onViewChange(view);
       },
@@ -9305,10 +9537,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         <div className="mly-viewer-workspace" style={widgetLayout.viewerWorkspace}>
           {viewerArea}
 
-          {(this.state.toastMessage || this.state.pointCloudLoading) && <div style={this.state.isLoading ? widgetLayout.loadingToastContainer : widgetLayout.toastContainer}>
-            <div style={widgetLayout.toastMessage}>{this.state.toastMessage || <OwnedMessage source={"Loading point cloud…"} />}</div>
-
-          </div>}
+          {this.state.pointCloudLoading ? (
+            <PointCloudProgressToast cancelLabel={this._t('uiCancel')} onCancel={this.togglePointCloud}>
+              {this.state.toastMessage || <OwnedMessage source={"Loading point cloud…"} />}
+            </PointCloudProgressToast>
+          ) : this.state.toastMessage && (
+            <div style={this.state.isLoading ? widgetLayout.loadingToastContainer : widgetLayout.toastContainer}>
+              <div style={widgetLayout.toastMessage}>{this.state.toastMessage}</div>
+            </div>
+          )}
 
           <FieldNotesOverlay state={this.state} settings={this.props.config} appearanceStyle={appearanceStyle}
             detectionActions={{
@@ -9414,6 +9651,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             pointCloudAdaptive={!!this.state.pointCloudAdaptive}
             onPointCloudAdaptiveChange={(enabled: boolean) => this.setState({ pointCloudAdaptive: enabled })}
             pointCloudVisible={this.state.pointCloudVisible}
+            pointCloudCorridorPointCount={this._filteredPointCloudPoints.length}
             isMeasureMode={this.state.isMeasureMode}
             measurePoints={this.state.measurePoints}
             onToggleMeasureMode={this.toggleMeasureMode}
@@ -9672,6 +9910,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         </div>
         <CoverageGuide
           t={this._t} visible={coverageBarVisible} version={this.props.manifest?.version} status={coveragePresentation}
+          stage={this.state.imageId ? "image" : (this.state.jimuMapView?.view?.zoom ?? 0) < 6 ? "overview" :
+            (this.state.jimuMapView?.view?.zoom ?? 0) < ZOOM.TILE_FETCH ? "sequences" : "points"}
           usesOverture={this.props.config.enablePlaces === true || this.state.coverageResult?.roadSource === 'overture'}
           usesOpenStreetMap={!!this.state.coverageResult && !this.state.coverageResult.roadSource && !this.props.config.coverageRoadEndpoint?.trim()}
           settings={guideContext} mouseHint={coverageBarHint}

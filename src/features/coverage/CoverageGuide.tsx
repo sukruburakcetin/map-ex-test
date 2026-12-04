@@ -5,6 +5,7 @@ import { MAPILLARY_IMAGE } from "../../utils/mapillary-image-base64";
 import * as guideStyles from "../../styles/coverageGuide";
 const { coverageNoticeStyles } = guideStyles;
 
+type CoverageGuideStage = "overview" | "sequences" | "points" | "image";
 type CoverageGuideAction = "show" | "data" | "tilt" | "zoom" | "retry";
 
 export interface CoverageGuideStatus {
@@ -12,6 +13,7 @@ export interface CoverageGuideStatus {
   action?: CoverageGuideAction;
   label?: string;
   busy?: boolean;
+  shortLabel?: string;
 }
 
 interface CoverageGuideProps {
@@ -21,6 +23,7 @@ interface CoverageGuideProps {
   usesOpenStreetMap?: boolean;
   version?: string;
   status: CoverageGuideStatus;
+  stage?: CoverageGuideStage;
   settings: string[];
   mouseHint: string;
   touchHint: string;
@@ -43,9 +46,36 @@ interface CoverageGuideProps {
   onDismissImageError(): void;
 }
 
+function nextCoverageStep(status: CoverageGuideStatus, stage: CoverageGuideStage, turboActive: boolean): string {
+  if (status.busy) return "Wait for the current operation to finish. The status below shows what the widget is doing.";
+  switch (status.action) {
+    case "show":
+      return stage === "image"
+        ? "Use the bottom bar action to zoom toward the current image."
+        : "Use Find imagery to open a capture in this view. You can also search for an address or place.";
+    case "data":
+      return stage === "image"
+        ? "Use the bottom bar action to zoom in far enough to select traffic signs and objects."
+        : "Use Find imagery to open a capture and zoom in far enough to select traffic signs and objects.";
+    case "tilt":
+      return "Use Reduce tilt to look down at the map and make coverage points easier to select.";
+    case "zoom":
+      return stage === "image"
+        ? "Use the bottom bar action to zoom closer to the current image."
+        : "Use Find imagery to open a nearby capture that matches your filters.";
+    case "retry":
+      return "Use Retry to try loading coverage again.";
+  }
+  if (stage === "image") return "Select another map point or press Play in the viewer to follow the street.";
+  if (!turboActive) return "Select a visible image point to open its street-level capture.";
+  if (stage === "overview") return "Select an overview dot or search for an address or place to find imagery.";
+  if (stage === "sequences") return "Select a coverage line to open imagery from that sequence.";
+  return "Select a coverage point to open its street-level capture.";
+}
+
 /** Embedded coverage status, explorer help, and imagery-selection feedback. */
 export function CoverageGuide({
-  t, visible, version, status, settings, mouseHint, touchHint, helpOpen, helpId, helpButtonRef, helpPanelRef,
+  t, visible, version, status, stage = "points", settings, mouseHint, touchHint, helpOpen, helpId, helpButtonRef, helpPanelRef,
   usesOverture, usesOpenStreetMap, travelMethodFiltered, turboActive, noticesHidden, warningVisible, warningMessage, selectionError, canRetry,
   onAction, onToggleHelp, onCloseHelp, onHideNotices, onRetryImage, onDismissImageError,
 }: CoverageGuideProps) {
@@ -53,7 +83,7 @@ export function CoverageGuide({
   const filtersLabel = settings.length ? t('appCoverageFilterCount', { count: settings.length }) : undefined;
   const helpLabel = t('appCoverageHelp');
   const action = status.action;
-  const shortLabel = action === "show" ? t("appZoomCloser") : undefined;
+  const shortLabel = action === "show" ? status.shortLabel ?? t("appZoomCloser") : undefined;
   return (
     <React.Fragment>
       <style>{guideStyles.coverageBarCss}</style>
@@ -108,17 +138,66 @@ export function CoverageGuide({
         </div>
       )}
       {selectionError && (
-        <div role="alert" style={guideStyles.selectionAlert}>
-          <div style={coverageNoticeStyles.message}>{<OwnedMessage source={String(selectionError ?? "")} />}</div>
-          <div style={guideStyles.selectionActions}>
-            {canRetry && <button className="mly-text-action" type="button" onClick={onRetryImage} style={coverageNoticeStyles.action}> {t('appRetryImage')} </button>}
-            <button className="mly-text-action" type="button" aria-label={t('appDismissImageError')} onClick={onDismissImageError} style={coverageNoticeStyles.action}> {t('appDismiss')} </button>
+        <div className="mly-image-selection-alert" role="alert">
+          <div className="mly-image-selection-message"><OwnedMessage source={selectionError} /></div>
+          <div className="mly-image-selection-actions">
+            {canRetry && <button className="mly-text-action" type="button" onClick={onRetryImage}> {t('appRetryImage')} </button>}
+            <button className="mly-text-action" type="button" aria-label={t('appDismissImageError')} onClick={onDismissImageError}> {t('appDismiss')} </button>
           </div>
         </div>
       )}
       {visible && helpOpen && (
         <div id={helpId} className="mly-coverage-help" role="dialog" aria-label={t('appCoverageHelp')} aria-modal="false" tabIndex={-1} ref={helpPanelRef} onKeyDown={event => { if (event.key === "Escape") onCloseHelp(); }} style={coverageNoticeStyles.helpPanel}>
           <div style={guideStyles.helpHeader}>
+            <h2 className="mly-coverage-help-title"><OwnedMessage source="Map and imagery guide" /></h2>
+            <button type="button" aria-label={t('appCloseCoverageHelp')} onClick={onCloseHelp} style={coverageNoticeStyles.close}>×</button>
+          </div>
+          <section className="mly-coverage-next">
+            <h3><OwnedMessage source="What to do now" /></h3>
+            <p><OwnedMessage source={nextCoverageStep(status, stage, turboActive)} /></p>
+          </section>
+          <section className="mly-coverage-bar-explained">
+            <h3><OwnedMessage source="Reading the bottom bar" /></h3>
+            <dl>
+              <div>
+                <dt><OwnedMessage source="Current status" /></dt>
+                <dd>{status.text}</dd>
+              </div>
+              {status.label && action && (
+                <div>
+                  <dt><OwnedMessage source="Current action" /></dt>
+                  <dd>{status.label}</dd>
+                </div>
+              )}
+              <div>
+                <dt>{filtersLabel ?? t('uiCoverageFilters')}</dt>
+                <dd>
+                  {filtersLabel
+                    ? <OwnedMessage source="The count shows how many filters limit the coverage you see. Select it to review the filters." />
+                    : <OwnedMessage source="No coverage filters are active. Use the filter controls to narrow what appears on the map." />}
+                </dd>
+              </div>
+            </dl>
+            {settings.length > 0 && <ul className="mly-coverage-help-active-filters">
+              {settings.map(item => <li key={item}><bdi>{item}</bdi></li>)}
+            </ul>}
+          </section>
+          {warningVisible && warningMessage && warningMessage !== status.text && (
+            <p className="mly-coverage-help-warning"><OwnedMessage source={warningMessage} /></p>
+          )}
+          <details className="mly-coverage-help-section">
+            <summary><OwnedMessage source="What the map symbols mean" /></summary>
+            <p>{travelMethodFiltered
+              ? t('appTravelMethodCoverageStartsAtRegionalZoomZoomCloser')
+              : <OwnedMessage source={turboActive
+                ? "Overview dots and coverage lines show where imagery is available. At closer zoom, individual points mark captures you can open."
+                : "Image points mark street-level captures you can open."} />}</p>
+            <div style={guideStyles.lineLegendRow}><span aria-hidden="true" style={guideStyles.lineSwatch} /><span>{t('appBlueLineSelectedSequence')}</span></div>
+            <div style={guideStyles.pointLegendRow}><span aria-hidden="true" style={turboActive ? guideStyles.turboPointSwatch : guideStyles.pointSwatch} /><span>{turboActive ? t('appBlueCirclesSelectedSequence') : t('appBlueDotsNearbyFrames2')}</span></div>
+            <p style={guideStyles.legendDescription}>{turboActive ? t('appBlueCirclesBelongToTheActiveSequenceItsFaint') : t('appMoreImageryMayContinueBeyondTheDotsSelectCoverage')}</p>
+          </details>
+          <details className="mly-coverage-help-section mly-guide-licenses">
+            <summary><OwnedMessage source="About the widget" /></summary>
             <div style={guideStyles.helpBrand}>
               <img src={MAPILLARY_IMAGE} alt="" aria-hidden="true" style={coverageNoticeStyles.logo} />
               <div>
@@ -126,28 +205,17 @@ export function CoverageGuide({
                 {displayVersion && <div style={guideStyles.helpVersion}><bdi dir="ltr">v{displayVersion}</bdi></div>}
               </div>
             </div>
-            <button type="button" aria-label={t('appCloseCoverageHelp')} onClick={onCloseHelp} style={coverageNoticeStyles.close}>×</button>
-          </div>
-          <div style={guideStyles.helpStatus}><strong>{status.text}</strong></div>
-          <div style={coverageNoticeStyles.message}>{travelMethodFiltered ? t('appTravelMethodCoverageStartsAtRegionalZoomZoomCloser') : t('appAtTheFarthestZoomsHoverAnOverviewDotTo')} {t('appAtRegionalZoomsClickACoverageLineToOpen')} </div>
-          <div aria-label={t('appSelectedSequenceSymbols')} style={guideStyles.helpSection}>
-            <div style={guideStyles.lineLegendRow}><span aria-hidden="true" style={guideStyles.lineSwatch} /><span> {t('appBlueLineSelectedSequence')} </span></div>
-            <div style={guideStyles.pointLegendRow}><span aria-hidden="true" style={turboActive ? guideStyles.turboPointSwatch : guideStyles.pointSwatch} /><span>{turboActive ? t('appBlueCirclesSelectedSequence') : t('appBlueDotsNearbyFrames2')}</span></div>
-            <p style={guideStyles.legendDescription}>{turboActive ? t('appBlueCirclesBelongToTheActiveSequenceItsFaint') : t('appMoreImageryMayContinueBeyondTheDotsSelectCoverage')}</p>
-          </div>
-          {warningVisible && <p style={coverageNoticeStyles.message}>{<OwnedMessage source={String(warningMessage ?? "")} />}</p>}
-          <label style={coverageNoticeStyles.optOut}>
-            <input type="checkbox" checked={noticesHidden} onChange={event => { if (event.currentTarget.checked) onHideNotices(); }} style={guideStyles.optOutCheckbox} />
-            <span> {t('appHideTheGuideBarUntilThePageIsRefreshed')} </span>
-          </label>
-          <details className="mly-guide-licenses" style={guideStyles.helpSection}>
-            <summary>{t('appLicensesAndAttribution')}</summary>
+            <h3>{t('appLicensesAndAttribution')}</h3>
             <ul style={guideStyles.settingsList}>
               <li>Mapillary Explorer · <a href="https://github.com/sukruburakcetin/map-ex-test/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT</a></li>
               <li>Mapillary · <a href="https://www.mapillary.com/terms" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a></li>
               {usesOverture && <li><a href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener noreferrer">Overture Maps</a></li>}
               {usesOpenStreetMap && <li><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a></li>}
             </ul>
+            <label style={coverageNoticeStyles.optOut}>
+              <input type="checkbox" checked={noticesHidden} onChange={event => { if (event.currentTarget.checked) onHideNotices(); }} style={guideStyles.optOutCheckbox} />
+              <span>{t('appHideTheGuideBarUntilThePageIsRefreshed')}</span>
+            </label>
           </details>
         </div>
       )}

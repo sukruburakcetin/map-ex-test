@@ -79,6 +79,20 @@ export const loadingToastContainer: CSSProperties = {
   bottom: "auto",
 };
 
+export const toastCancel: CSSProperties = {
+  flex: "0 0 auto",
+  maxWidth: "45%",
+  minHeight: 30,
+  padding: "4px 8px",
+  border: "1px solid var(--mly-theme-border, #648b73)",
+  borderRadius: 6,
+  background: "var(--mly-theme-control, #203531)",
+  color: "var(--mly-theme-text, #fff)",
+  font: "inherit",
+  cursor: "pointer",
+  overflowWrap: "anywhere",
+};
+
 export const toastMessage: CSSProperties = {
   flex: "1 1 auto",
   minWidth: 0,

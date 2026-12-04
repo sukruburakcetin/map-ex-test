@@ -68,6 +68,7 @@ interface ParsedReconstruction {
 export const POINT_CLOUD_LIMITS = { cacheBytes: 32 * 1024 * 1024, downloads: 2, maxClusters: 64, maxPagesPerBox: 8, maxRawPoints: 1000000, maxDownloadBytes: 64 * 1024 * 1024, maxDecodedBytes: 64 * 1024 * 1024, requestTimeoutMs: 20000 } as const;
 export interface PointCloudDiagnostics {
     requestedClusters: number; loadedClusters: number; failedClusters: number; cacheHits: number; uncachedClusters?: number;
+    clusterFailureReasons?: string[]; emptyClusters?: number;
     discoveryFailures: number; budgetLimited: boolean; rawPoints: number; retainedPoints: number;
     rejectedByOrigin: number; croppedPoints: number; duplicatesRemoved: number; partial: boolean;
 }
@@ -330,13 +331,13 @@ export async function fetchAllClusterUrls(
 // Step 2: Download + decompress a single cluster URL
 
 export async function downloadAndDecompress(
-    url: string, signal?: AbortSignal
+    url: string, signal?: AbortSignal, requirePoints = false
 ): Promise<ParsedReconstruction[]> {
     const resp = await cloudFetch(url, undefined, signal);
     if (!resp.ok) throw new Error(`Point-cloud download HTTP ${resp.status}`);
     const compressed = await resp.arrayBuffer();
     checkAbort(signal);
-    const decoded = await decodeClusterInWorker(compressed, signal);
+    const decoded = await decodeClusterInWorker(compressed, signal, requirePoints);
     if (decoded !== null) return decoded;
     checkAbort(signal);
     let decompressed: string;
@@ -364,12 +365,12 @@ export async function downloadAndDecompress(
         throw new Error(`Decompress error: ${error instanceof Error ? error.message : error}`);
     }
     checkAbort(signal);
-    return parseReconstructionText(decompressed, parseColor);
+    return parseReconstructionText(decompressed, parseColor, requirePoints);
 }
 
 /** Parse/normalize one reconstruction payload. The color parser is explicit so the same
  * function can run in a worker without depending on bundled/minified outer names. */
-function parseReconstructionText(decompressed: string, colorParser: typeof parseColor): ParsedReconstruction[] {
+function parseReconstructionText(decompressed: string, colorParser: typeof parseColor, requirePoints = false): ParsedReconstruction[] {
     let parsed: any;
     try {
         parsed = JSON.parse(decompressed);
@@ -379,10 +380,11 @@ function parseReconstructionText(decompressed: string, colorParser: typeof parse
 
     const reconstructions: any[] = Array.isArray(parsed) ? parsed : [parsed];
     const results: ParsedReconstruction[] = [];
+    let unusableRecords = false;
 
     for (const rec of reconstructions) {
         if (!rec?.reference_lla || ![rec.reference_lla.latitude, rec.reference_lla.longitude, rec.reference_lla.altitude ?? 0].every(Number.isFinite)) {
-            console.warn('Skipping reconstruction without reference_lla');
+            unusableRecords = true;
             continue;
         }
 
@@ -410,11 +412,20 @@ function parseReconstructionText(decompressed: string, colorParser: typeof parse
             }
         }
 
+        if (!rawPoints.length && (!rec.points || typeof rec.points !== 'object' || Object.keys(rec.points).length > 0)) {
+            unusableRecords = true;
+        }
+
         if (rawPoints.length > 0) {
             results.push({ refLla, rawPoints, shotIds: rec.shots ? Object.keys(rec.shots) : [], _rawRec: { shots: Object.fromEntries(Object.entries(rec.shots || {}).map(([id, shot]: [string, any]) => [id, { rotation: shot.rotation, translation: shot.translation }])) } });
         }
     }
 
+    if (requirePoints && !results.length) {
+        throw new Error(unusableRecords
+            ? 'Reconstruction records could not be used'
+            : 'Mapillary returned no reconstruction points');
+    }
     return results;
 }
 
@@ -443,7 +454,7 @@ onmessage = async event => {
                 parts.push(decoder.decode()); text = parts.join('');
             } finally { await reader.cancel().catch(() => {}); }
         } catch (error) { throw new Error('Decompress error: ' + (error.message || error)); }
-        const records = parseReconstruction(text, colorParser).map(record => {
+        const records = parseReconstruction(text, colorParser, event.data.requirePoints).map(record => {
             const packed = new Float64Array(record.rawPoints.length * 6);
             record.rawPoints.forEach((point, index) => packed.set([point.x,point.y,point.z,point.r,point.g,point.b], index * 6));
             return { refLla: record.refLla, shotIds: record.shotIds, _rawRec: record._rawRec, packed };
@@ -457,7 +468,7 @@ let clusterDecodeWorkerUnavailable = false;
 /** Caller abort terminates decoding immediately. Unsupported/CSP-blocked workers use the
  * existing pako path; input bytes remain available for that compatibility fallback.
  * Result materialization yields in bounded batches so Cancel remains actionable. */
-async function decodeClusterInWorker(bytes: ArrayBuffer, signal?: AbortSignal): Promise<ParsedReconstruction[] | null> {
+async function decodeClusterInWorker(bytes: ArrayBuffer, signal: AbortSignal | undefined, requirePoints: boolean): Promise<ParsedReconstruction[] | null> {
     checkAbort(signal);
     if (clusterDecodeWorkerUnavailable || typeof Worker === 'undefined' || typeof Blob === 'undefined' || typeof DecompressionStream === 'undefined') return null;
     let worker: Worker;
@@ -494,7 +505,7 @@ async function decodeClusterInWorker(bytes: ArrayBuffer, signal?: AbortSignal): 
             } catch (error) { finish(error); }
         };
         worker.onerror = () => { if (settled) return; clusterDecodeWorkerUnavailable = true; finish(); };
-        try { worker.postMessage({ bytes, maxBytes: POINT_CLOUD_LIMITS.maxDecodedBytes }); if (signal?.aborted) abort(); }
+        try { worker.postMessage({ bytes, maxBytes: POINT_CLOUD_LIMITS.maxDecodedBytes, requirePoints }); if (signal?.aborted) abort(); }
         catch { clusterDecodeWorkerUnavailable = true; finish(); }
     });
 }
@@ -709,11 +720,12 @@ export async function loadPointCloud(
 
     onProgress?.("Mapping nearby images...");
 
-    const allClusterUrls = new Map<string, string>(clusterUrls.map(url => [clusterKey(url), url]));
-    allClusterUrls.set(clusterKey(meta.sfmClusterUrl), meta.sfmClusterUrl);
+    const primaryKey = clusterKey(meta.sfmClusterUrl);
+    const allClusterUrls = new Map([[primaryKey, meta.sfmClusterUrl]]);
+    let budgetLimited = discovery.budgetLimited;
+    let discoveryFailures = discovery.discoveryFailures;
 
-    // 2. NEW: Explicitly sample sequence images every 20 meters.
-    // This guarantees we don't miss the clusters representing the car right next to you!
+    // Sample nearby sequence images so their clusters get priority over the broad search.
     const denseNeighborIds = new Set<string>();
     if (currentIdx >= 0) {
         let lastDist = 0;
@@ -734,7 +746,7 @@ export async function loadPointCloud(
         }
     }
 
-    // 3. Batch fetch their metadata in a single HTTP request (Lightning fast)
+    // Fetch current download URLs for the local sequence candidates.
     const idsArray = Array.from(denseNeighborIds);
     if (idsArray.length > 0) {
         onProgress?.("Fetching local dense clusters...");
@@ -743,45 +755,77 @@ export async function loadPointCloud(
             const resp = await cloudFetch(`${GRAPH_API.BASE}/?ids=${idsArray.join(',')}&fields=sfm_cluster`, accessToken, signal);
             if (!resp.ok) throw new Error(`Neighbor metadata HTTP ${resp.status}`);
             const data = await resp.json();
-            for (const key in data) {
-                const url = data[key]?.sfm_cluster?.url;
-                if (url && !allClusterUrls.has(clusterKey(url))) {
-                    if (allClusterUrls.size < POINT_CLOUD_LIMITS.maxClusters) allClusterUrls.set(clusterKey(url), url);
-                    else discovery.budgetLimited = true;
-                    // console.log(`[pointCloud] Found local dense cluster from sequence image ${key}`);
-                }
+            for (const id of idsArray) {
+                if (data?.[id]?.error) { discoveryFailures++; continue; }
+                const url = data?.[id]?.sfm_cluster?.url;
+                if (!url) continue;
+                const key = clusterKey(url);
+                if (key === primaryKey) continue;
+                if (allClusterUrls.has(key) || allClusterUrls.size < POINT_CLOUD_LIMITS.maxClusters) allClusterUrls.set(key, url);
+                else budgetLimited = true;
             }
-        } catch (e) {
-            checkAbort(signal); discovery.discoveryFailures++;
+        } catch (error) {
+            checkAbort(signal); discoveryFailures++;
         }
     }
 
-    const finalUrls = [meta.sfmClusterUrl, ...[...allClusterUrls.values()].filter(url => clusterKey(url) !== clusterKey(meta.sfmClusterUrl))];
+    const localCount = allClusterUrls.size;
+    for (const url of clusterUrls) {
+        const key = clusterKey(url);
+        if (allClusterUrls.has(key)) continue;
+        if (allClusterUrls.size >= POINT_CLOUD_LIMITS.maxClusters) { budgetLimited = true; break; }
+        allClusterUrls.set(key, url);
+    }
+    const finalUrls = [...allClusterUrls.values()];
     const allRecs: ParsedReconstruction[] = [];
     // Pin this batch's existing entries before new downloads can evict them.
     const cachedBatch = new Map(finalUrls.map(url => [clusterKey(url), cache?.get(url)]));
     let nextIndex = 0, completed = 0, failedClusters = 0, loadedClusters = 0, cacheHits = 0, uncachedClusters = 0, rawPoints = 0;
-    let budgetLimited = discovery.budgetLimited;
+    const clusterFailureReasons = new Set<string>();
+    let emptyClusters = 0;
     const loadOne = async (url: string) => {
             checkAbort(signal);
             try {
                 let recs = cachedBatch.get(clusterKey(url)); cachedBatch.delete(clusterKey(url));
                 if (recs) cacheHits++;
-                else { recs = await downloadAndDecompress(url, signal); if (recs.length && cache?.put(url, recs) === false) uncachedClusters++; }
+                else { recs = await downloadAndDecompress(url, signal, true); if (recs.length && cache?.put(url, recs) === false) uncachedClusters++; }
                 checkAbort(signal);
-                if (!recs.length) throw new Error('Empty reconstruction');
+                if (!recs.length) throw new Error('Mapillary returned no reconstruction points');
                 const count = recs.reduce((sum, rec) => sum + rec.rawPoints.length, 0);
                 if (rawPoints + count > POINT_CLOUD_LIMITS.maxRawPoints) { budgetLimited = true; return; }
                 rawPoints += count; allRecs.push(...recs); loadedClusters++;
-            } catch (error) { checkAbort(signal); failedClusters++; if ((error as Error).message?.includes('budget')) budgetLimited = true; }
+            } catch (error) {
+                checkAbort(signal);
+                const message = error instanceof Error ? error.message : '';
+                if (message === 'Mapillary returned no reconstruction points') {
+                    emptyClusters++;
+                    return;
+                }
+                failedClusters++;
+                const status = /^Point-cloud download HTTP ([1-5]\d{2})$/.exec(message)?.[1];
+                if (status) clusterFailureReasons.add(`HTTP ${status}`);
+                else if (message.includes('budget')) {
+                    budgetLimited = true;
+                    clusterFailureReasons.add('Cluster exceeded the data budget');
+                } else if (message.startsWith('Point-cloud request timed out')) clusterFailureReasons.add('Download timed out');
+                else if (message === 'Reconstruction records could not be used') {
+                    clusterFailureReasons.add(message);
+                }
+                else if (/^(Decompress error|JSON parse error):|^Point-cloud cluster decoding timed out/.test(message)) clusterFailureReasons.add('Cluster decoding failed');
+                else clusterFailureReasons.add('Download or processing failed');
+            }
             finally { completed++; onProgress?.(`Clusters ${completed}/${finalUrls.length} ${cacheHits ? `· ${cacheHits} cached clusters` : ""}`); }
     };
-    // Retain the selected frame's primary source before spending the working-set budget on neighbors.
-    await loadOne(finalUrls[0]); nextIndex = 1;
-    const worker = async () => {
-        while (nextIndex < finalUrls.length) { checkAbort(signal); await loadOne(finalUrls[nextIndex++]); }
+    const loadThrough = async (end: number) => {
+        const worker = async () => {
+            while (nextIndex < end) { checkAbort(signal); await loadOne(finalUrls[nextIndex++]); }
+        };
+        await Promise.all(Array.from({ length: Math.min(POINT_CLOUD_LIMITS.downloads, end - nextIndex) }, worker));
     };
-    await Promise.all(Array.from({ length: Math.min(POINT_CLOUD_LIMITS.downloads, finalUrls.length) }, worker));
+    // Reserve the point budget for the selected frame and its sequence before broad neighbors.
+    await loadThrough(1);
+    await loadThrough(localCount);
+    await loadThrough(finalUrls.length);
     checkAbort(signal);
     if (!allRecs.length) throw new Error('No point-cloud clusters could be loaded within the data budget. Check access/connection and retry.');
 
@@ -806,7 +850,10 @@ export async function loadPointCloud(
         imageId,
         sfmClusterUrl: meta.sfmClusterUrl,
         clusterCount: loadedClusters,
-        diagnostics: { requestedClusters: finalUrls.length, loadedClusters, failedClusters, cacheHits, uncachedClusters, discoveryFailures: discovery.discoveryFailures, budgetLimited, rawPoints, retainedPoints: points.length, rejectedByOrigin, croppedPoints, duplicatesRemoved, partial: !!(failedClusters || discovery.discoveryFailures || budgetLimited) },
+        diagnostics: { requestedClusters: finalUrls.length, loadedClusters, failedClusters, cacheHits, uncachedClusters,
+            ...(emptyClusters ? { emptyClusters } : {}),
+            ...(clusterFailureReasons.size ? { clusterFailureReasons: [...clusterFailureReasons].sort() } : {}),
+            discoveryFailures, budgetLimited, rawPoints, retainedPoints: points.length, rejectedByOrigin, croppedPoints, duplicatesRemoved, partial: !!(failedClusters || discoveryFailures || budgetLimited) },
         duplicatesRemoved,
         mapImageLocation: { lon: meta.imageLocation.lon + meta.alignmentShift.lon, lat: meta.imageLocation.lat + meta.alignmentShift.lat },
         computedImageLocation: meta.imageLocation
@@ -833,7 +880,14 @@ export function diffPointCloudFeatures(previous: Map<number, PointCloudFeature>,
 
 export function summarizePointCloud(result: PointCloudResult, visible: number, l10n: Presentation = englishPresentation): string {
     const d = result.diagnostics;
-    return l10n.text("{value0}/{value1} clusters · {value2} raw · {value3} retained · {value4} visible{value5}{value6}{value7}",{value0:String(d?.loadedClusters ?? result.clusterCount),value1:String(d?.requestedClusters ?? result.clusterCount),value2:String(l10n.number((d?.rawPoints ?? result.totalPoints))),value3:String(l10n.number(result.points.length)),value4:String(l10n.number(visible)),value5:String(d?.cacheHits ? l10n.text(" · {count} cached clusters",{count:l10n.number(d.cacheHits)}) : ""),value6:String(d?.uncachedClusters ? l10n.text(" · {count} oversized clusters not cached",{count:l10n.number(d.uncachedClusters)}) : ""),value7:String(d?.partial ? l10n.text(" · Partial: {failed} failed, {search} search failures{budget}",{failed:l10n.number(d.failedClusters),search:l10n.number(d.discoveryFailures),budget:d.budgetLimited ? l10n.text(", data budget reached") : ""}) : l10n.text(" · bounded search loaded"))});
+    const reasons = d?.clusterFailureReasons?.map(reason => /^HTTP [1-5]\d{2}$/.test(reason) ? reason : l10n.text(reason));
+    const loaded = l10n.number(d?.loadedClusters ?? result.clusterCount);
+    const requested = l10n.number(d?.requestedClusters ?? result.clusterCount);
+    const template = d?.emptyClusters
+        ? "{value0} of {value1} clusters loaded · {empty} empty · {value2} raw · {value3} retained · {value4} visible{value5}{value6}{value7}"
+        : "{value0}/{value1} clusters · {value2} raw · {value3} retained · {value4} visible{value5}{value6}{value7}";
+    const summary = l10n.text(template,{value0:String(loaded),value1:String(requested),empty:String(l10n.number(d?.emptyClusters ?? 0)),value2:String(l10n.number((d?.rawPoints ?? result.totalPoints))),value3:String(l10n.number(result.points.length)),value4:String(l10n.number(visible)),value5:String(d?.cacheHits ? l10n.text(" · {count} cached clusters",{count:l10n.number(d.cacheHits)}) : ""),value6:String(d?.uncachedClusters ? l10n.text(" · {count} oversized clusters not cached",{count:l10n.number(d.uncachedClusters)}) : ""),value7:String(d?.partial ? l10n.text(" · Partial: {failed} failed, {search} search failures{budget}",{failed:l10n.number(d.failedClusters),search:l10n.number(d.discoveryFailures),budget:d.budgetLimited ? l10n.text(", data budget reached") : ""}) : d?.emptyClusters ? "" : l10n.text(" · bounded search loaded"))});
+    return reasons?.length ? summary + l10n.text(" · Cluster errors: {value0}", { value0: reasons.join(", ") }) : summary;
 }
 
 /** Display-only filter. Original indices and stored geometry are never changed. */

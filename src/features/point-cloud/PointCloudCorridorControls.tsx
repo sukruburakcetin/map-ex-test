@@ -3,9 +3,9 @@ import { OwnedMessage } from '../../i18n/WidgetLocale';
 import { useWidgetLocale } from '../../i18n/WidgetLocale';
 import { React, jsx } from 'jimu-core';
 import type { InfoBoxProps } from '../../components/types';
-import { cloudCorridorButtonStyle, cloudCorridorDividerStyle, cloudCorridorPanelStyle, cloudCorridorHeadingStyle, cloudCorridorAxisStyle, cloudCorridorStepRowStyle, cloudCorridorLengthValueStyle, cloudCorridorLengthIncreaseStyle, cloudCorridorSliderTrackStyle, cloudCorridorLengthMarkerStyle, cloudCorridorSliderStyle, cloudCorridorScaleStyle, cloudCorridorScaleMaximumStyle, cloudCorridorWidthDecreaseStyle, cloudCorridorWidthValueStyle, cloudCorridorWidthIncreaseStyle, cloudCorridorWidthMarkerStyle } from '../../styles/pointCloudControls';
+import { cloudCorridorButtonStyle, cloudCorridorDividerStyle, cloudCorridorPanelStyle, cloudCorridorHeaderStyle, cloudCorridorHelpButtonStyle, cloudCorridorHelpPanelStyle, cloudCorridorTitleStyle, cloudCorridorHintStyle, cloudCorridorHeadingStyle, cloudCorridorAxisStyle, cloudCorridorStepRowStyle, cloudCorridorLengthValueStyle, cloudCorridorLengthIncreaseStyle, cloudCorridorSliderTrackStyle, cloudCorridorLengthMarkerStyle, cloudCorridorSliderStyle, cloudCorridorScaleStyle, cloudCorridorScaleMaximumStyle, cloudCorridorWidthDecreaseStyle, cloudCorridorWidthValueStyle, cloudCorridorWidthIncreaseStyle, cloudCorridorWidthMarkerStyle } from '../../styles/pointCloudControls';
 
-export type PointCloudCorridorControlsProps = Pick<InfoBoxProps, 'pointCloudLength' | 'pointCloudMaxLength' | 'pointCloudActualLength' | 'onLengthChange' | 'pointCloudWidth' | 'pointCloudMaxWidth' | 'pointCloudActualWidth' | 'onWidthChange'> & {
+export type PointCloudCorridorControlsProps = Pick<InfoBoxProps, 'pointCloudLength' | 'pointCloudMaxLength' | 'pointCloudActualLength' | 'onLengthChange' | 'pointCloudWidth' | 'pointCloudMaxWidth' | 'pointCloudActualWidth' | 'onWidthChange' | 'pointCloudCorridorPointCount'> & {
  sliderDragValue: number | null;
  sliderDragWidthValue: number | null;
  onLengthDragChange: (value: number | null) => void;
@@ -16,7 +16,8 @@ export type PointCloudCorridorControlsProps = Pick<InfoBoxProps, 'pointCloudLeng
  * InfoBox owns draft lifetime and the runtime owns corridor filtering. Zero means FULL.
  */
 export const PointCloudCorridorControls: React.FC<PointCloudCorridorControlsProps> = props => {
- const { t, locale } = useWidgetLocale();
+ const { t, owned, presentation, locale } = useWidgetLocale();
+ const titleId = React.useId();
 
 const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthChange, pointCloudWidth, pointCloudMaxWidth, pointCloudActualWidth, onWidthChange } =
                 props;
@@ -69,8 +70,26 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
 
               return (
                 <div
-                  style={cloudCorridorPanelStyle}
+                  style={cloudCorridorPanelStyle} role="group" aria-labelledby={titleId}
                 >
+                  <div style={cloudCorridorHeaderStyle}>
+                    <div style={{ minWidth: 0 }}>
+                      <div id={titleId} style={cloudCorridorTitleStyle}>{owned('Visible area')}</div>
+                      {props.pointCloudCorridorPointCount !== undefined && (
+                        <div style={cloudCorridorHintStyle}>
+                          {owned('{count} points', { count: presentation.number(props.pointCloudCorridorPointCount) })}
+                        </div>
+                      )}
+                    </div>
+                    <details>
+                      <summary aria-label={owned('About the visible area')} style={cloudCorridorHelpButtonStyle}>
+                        <span aria-hidden="true">?</span>
+                      </summary>
+                      <div style={{ ...cloudCorridorHelpPanelStyle, ...cloudCorridorHintStyle }}>
+                        {owned('Map guides follow these limits. Each value applies on both sides of the image. Full removes that axis limit.')}
+                      </div>
+                    </details>
+                  </div>
                   {/* LENGTH sub-section */}
                   <div style={cloudCorridorHeadingStyle}>
                      {t('uiLength')} <span style={cloudCorridorAxisStyle}> {t('uiNS')} </span>
@@ -113,6 +132,7 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                     <input
                       className="point-cloud-slider"
                       type="range"
+                      aria-label={t('uiLength')}
                       min={10}
                       max={lengthSliderMax}
                       step={lengthStep}
@@ -184,6 +204,7 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                         <input
                           className="point-cloud-slider"
                           type="range"
+                          aria-label={t('uiWidth')}
                           min={minWidth}
                           max={widthSliderMax}
                           step={widthStep}

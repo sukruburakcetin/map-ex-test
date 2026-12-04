@@ -3,19 +3,23 @@ import { useWidgetLocale } from '../../i18n/WidgetLocale';
 import { React, jsx } from 'jimu-core';
 import * as Icons from '../../components/Icons';
 import type { InfoBoxProps } from '../../components/types';
-import { cloudMeasurePanelStyle, cloudToolToggleStyle, cloudMeasureHeadingStyle, cloudToolIconStyle, cloudMeasureTrackStyle, cloudMeasureThumbStyle, cloudToolHelpStyle, cloudMeasureReadyStyle, cloudToolClearStyle, cloudLassoPanelStyle, cloudLassoHeadingStyle, cloudLassoTrackStyle, cloudLassoThumbStyle, cloudSightPanelStyle, cloudSightHeadingStyle, cloudSightTrackStyle, cloudSightThumbStyle, cloudViewshedPanelStyle, cloudViewshedHeadingStyle, cloudViewshedTrackStyle, cloudViewshedThumbStyle } from '../../styles/pointCloudTools';
+import { cloudMeasurePanelStyle, cloudToolToggleStyle, cloudMeasureHeadingStyle, cloudToolIconStyle, cloudMeasureTrackStyle, cloudMeasureThumbStyle, cloudToolHelpStyle, cloudToolNextStepStyle, cloudToolClearStyle, cloudLassoPanelStyle, cloudLassoHeadingStyle, cloudLassoTrackStyle, cloudLassoThumbStyle, cloudSightPanelStyle, cloudSightHeadingStyle, cloudSightTrackStyle, cloudSightThumbStyle, cloudViewshedPanelStyle, cloudViewshedHeadingStyle, cloudViewshedTrackStyle, cloudViewshedThumbStyle } from '../../styles/pointCloudTools';
 
 export type PointCloudMeasureToolsProps = Pick<InfoBoxProps, 'isMeasureMode' | 'measurePoints' | 'onToggleMeasureMode' | 'onClearMeasurement'>;
 
 /** Show the supplied measurement progress and forward toggle/clear actions; no distances are calculated here.
  * InfoBox retains the point-cloud visibility guard. No tool state or event subscriptions are owned here.
  */
-export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ isMeasureMode, measurePoints, onToggleMeasureMode, onClearMeasurement }) => { const { t, locale } = useWidgetLocale(); return (
+export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ isMeasureMode, measurePoints, onToggleMeasureMode, onClearMeasurement }) => {
+  const { t, owned } = useWidgetLocale();
+  const pointCount = measurePoints?.length ?? 0;
+  return (
 <div
               style={cloudMeasurePanelStyle(isMeasureMode)}
             >
               <button className="mly-text-action"
                 onClick={onToggleMeasureMode}
+                aria-pressed={!!isMeasureMode}
                 title={t('uiToggle3dTapeMeasure')}
                 style={cloudToolToggleStyle}
               >
@@ -34,10 +38,12 @@ export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ 
 
               {isMeasureMode && (
                 <div style={cloudToolHelpStyle}>
-                  {(!measurePoints || measurePoints.length === 0) && t('uiFirstPoint')}
-                  {measurePoints && measurePoints.length === 1 && t('uiSecondPoint')}
-                  {measurePoints && measurePoints.length === 2 && <div style={cloudMeasureReadyStyle}> {t('uiReady')} </div>}
-                  {measurePoints && measurePoints.length > 0 && (
+                  {pointCount < 2 && (
+                    <div role="status" style={cloudToolNextStepStyle}>
+                      {owned(pointCount === 0 ? 'Select the first cloud point on the map.' : 'Select the second cloud point on the map.')}
+                    </div>
+                  )}
+                  {pointCount > 0 && (
                     <button className="mly-text-action"
                       onClick={onClearMeasurement}
                       style={cloudToolClearStyle}
@@ -96,12 +102,13 @@ export type PointCloudSightToolsProps = Pick<InfoBoxProps, 'isSightMode' | 'sigh
 /** Show observer/target guidance and forward toggle/clear actions; ray calculations stay runtime-owned.
  * InfoBox retains the point-cloud visibility guard. No tool state or event subscriptions are owned here.
  */
-export const PointCloudSightTools: React.FC<PointCloudSightToolsProps> = ({ isSightMode, sightObserver, sightTargets, onToggleSightMode, onClearSight }) => { const { t, locale } = useWidgetLocale(); return (
+export const PointCloudSightTools: React.FC<PointCloudSightToolsProps> = ({ isSightMode, sightObserver, sightTargets, onToggleSightMode, onClearSight }) => { const { t, owned } = useWidgetLocale(); return (
 <div
               style={cloudSightPanelStyle(isSightMode)}
             >
               <button className="mly-text-action"
                 onClick={onToggleSightMode}
+                aria-pressed={!!isSightMode}
                 title={t('uiToggle3dLineOfSight')}
                 style={cloudToolToggleStyle}
               >
@@ -120,8 +127,11 @@ export const PointCloudSightTools: React.FC<PointCloudSightToolsProps> = ({ isSi
 
               {isSightMode && (
                 <div style={cloudToolHelpStyle}>
-                  {!sightObserver && t('uiObserverPoint')}
-                  {sightObserver && t('uiAddTargets')}
+                  <div role="status" style={cloudToolNextStepStyle}>
+                    {owned(!sightObserver ? 'Select a cloud point on the map for the observer.'
+                      : sightTargets?.length ? 'Select another cloud point to add a target.'
+                      : 'Select a cloud point on the map for the target.')}
+                  </div>
                   {(sightObserver || (sightTargets && sightTargets.length > 0)) && (
                     <button className="mly-text-action"
                       onClick={onClearSight}

@@ -17,25 +17,11 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
  const [start,setStart]=React.useState(0);
  const [noteBlocked,setNoteBlocked]=React.useState(false);
  const [copyStatus,setCopyStatus]=React.useState<'pending'|'copied'|'failed'|null>(null);
+ // Expand the existing portal without triggering the host's native fullscreen lifecycle.
  const [expanded,setExpanded]=React.useState(false);
- const [nativeFullscreen,setNativeFullscreen]=React.useState(false);
  const [portalHost]=React.useState(()=>document.fullscreenElement||document.body);
- const backdrop=React.useRef<HTMLDivElement>(null),dialog=React.useRef<HTMLDivElement>(null),titleId=React.useId();
+ const dialog=React.useRef<HTMLDivElement>(null),titleId=React.useId();
 
- React.useEffect(()=>{
-  const update=()=>setNativeFullscreen(document.fullscreenElement===backdrop.current);
-  document.addEventListener('fullscreenchange',update);
-  return ()=>document.removeEventListener('fullscreenchange',update);
- },[]);
-
- function toggleFullscreen() {
-  const node=backdrop.current;
-  if(document.fullscreenElement===node){void document.exitFullscreen().catch(()=>{});return;}
-  if(expanded){setExpanded(false);return;}
-  if(node?.requestFullscreen){
-   void node.requestFullscreen().catch(()=>{if(node.isConnected)setExpanded(true);});
-  }else setExpanded(true);
- }
  React.useEffect(()=>{
   const controller=new AbortController();setData(null);setError('');setSelected(1);setStart(0);setSplit(50);setCompare(false);setFailed([]);setTimeline(false);setTimelineCaptureId(null);
   load(imageId,controller.signal,comparison).then(result=>{
@@ -58,8 +44,7 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
  React.useEffect(()=>{
   const key=(event:KeyboardEvent)=>{
    if(event.key==='Escape'){
-     if(document.fullscreenElement===backdrop.current)return;
-     event.preventDefault();event.stopPropagation();
+     event.preventDefault();event.stopImmediatePropagation();
      if(expanded)setExpanded(false);else onClose();
    }
    if(event.key==='Tab'){
@@ -79,19 +64,18 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
  React.useEffect(()=>{
   if(timeline)activeDateMark.current?.scrollIntoView({block:'nearest',inline:'nearest'});
  },[timeline,timelineCapture?.id]);
- const fullscreen=expanded||nativeFullscreen;
- const fullscreenLabel=fullscreen?t('travelExitFullscreen'):t('travelEnterFullscreen');
- const FullscreenIcon=fullscreen?Minimize:Maximize;
+ const fullscreenLabel=expanded?t('travelExitFullscreen'):t('travelEnterFullscreen');
+ const FullscreenIcon=expanded?Minimize:Maximize;
  const externalAction=noteLink
   ? noteLink.href&&<a className="mly-travel-external" href={noteLink.href} target="_blank" rel="noopener noreferrer">{owned('Open in new tab')} ↗</a>
   : onExternal&&<button className="mly-travel-external" type="button" onClick={onExternal}>{t('exploreMapillary')}</button>;
  const image=(url:string,label:string)=>failed.includes(url)?<div className="mly-travel-missing">{t('previewUnavailable')} </div>:<img src={url} alt={label} decoding="async" onError={()=>setFailed(old=>old.includes(url)?old:[...old,url])}/>;
- return ReactDOM.createPortal(<div ref={backdrop} dir={direction} style={appearanceStyle} className={fullscreen?"mly-travel-backdrop mly-travel-expanded":"mly-travel-backdrop"} onClick={event=>{if(event.target===event.currentTarget)onClose()}}>
+ return ReactDOM.createPortal(<div dir={direction} style={appearanceStyle} className={expanded?"mly-travel-backdrop mly-travel-expanded":"mly-travel-backdrop"} onClick={event=>{if(event.target===event.currentTarget)onClose()}}>
   <style>{`
 .mly-travel-backdrop{box-sizing:border-box;position:fixed;inset:0;z-index:2147483100;background:rgba(0,0,0,.48);display:flex;align-items:center;justify-content:center;padding:16px}
 .mly-travel-dialog{box-sizing:border-box;width:min(660px,100%);max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain;background:var(--mly-theme-panel,#182b22);color:var(--mly-theme-text,#edf7f0);border:1px solid var(--mly-theme-border,#648b73);border-radius:12px;box-shadow:0 16px 56px #0005;padding:clamp(10px,2.5vw,20px);font:14px/1.5 system-ui,sans-serif;color-scheme:var(--mly-theme-color-scheme,dark)}
-.mly-travel-expanded,.mly-travel-backdrop:fullscreen{padding:0;background:var(--mly-theme-panel,#182b22)}
-.mly-travel-expanded .mly-travel-dialog,.mly-travel-backdrop:fullscreen .mly-travel-dialog{width:100%;height:100%;max-height:100%;border-radius:0;display:flex;flex-direction:column}
+.mly-travel-expanded{padding:0;background:var(--mly-theme-panel,#182b22)}
+.mly-travel-expanded .mly-travel-dialog{width:100%;height:100%;max-height:100%;border-radius:0;display:flex;flex-direction:column}
 .mly-travel-dialog header,.mly-travel-dialog footer,.mly-travel-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .mly-travel-dialog header{justify-content:space-between;margin-bottom:12px}
 .mly-travel-dialog h2{font-size:20px;margin:0}
@@ -137,7 +121,7 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
 `}</style>
   <div lang={locale} ref={dialog} className="mly-travel-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
    <header><h2 id={titleId}>{t('timeTravel')}</h2><div className="mly-travel-actions">
-    {candidate&&<button type="button" className="mly-travel-fullscreen" aria-label={fullscreenLabel} title={fullscreenLabel} onClick={toggleFullscreen}>
+    {candidate&&<button type="button" className="mly-travel-fullscreen" aria-label={fullscreenLabel} title={fullscreenLabel} onClick={()=>setExpanded(value=>!value)}>
      <FullscreenIcon size={20} color="currentColor" aria-hidden="true" focusable="false"/>
     </button>}
     {noteLink?<button type="button" onClick={onClose}>{owned('Back to note')}</button>:

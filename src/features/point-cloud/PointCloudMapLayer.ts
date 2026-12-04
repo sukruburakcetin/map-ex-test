@@ -35,6 +35,8 @@ export interface PointCloudMapUpdate<V, R> {
 }
 export interface PointCloudMapDependencies<L, V, R> {
   createLayer(properties: Record<string, unknown>): L;
+  attachLayer?(map: NonNullable<V['map']>, layer: L): void;
+  detachLayer?(map: NonNullable<V['map']>, layer: L): void;
   applyEdits(layer: L, edits: PointCloudMapEdits): PromiseLike<PointCloudEditResults>;
   readView(): V | null | undefined;
   diff(previous: Map<number, PointCloudFeature>, next: PointCloudFeature[]): Required<PointCloudMapEdits>;
@@ -107,8 +109,10 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
     layer.legendEnabled = false;
     this.dependencies.onSummary(result, features.length);
     if (!reuse) {
-      if (this.currentLayer) { this.currentMap?.remove(this.currentLayer); this.currentLayer.destroy(); }
-      map.add(layer); this.currentLayer = layer; this.currentView = view; this.currentMap = map;
+      if (this.currentLayer) { this.detachLayer(this.currentLayer); this.currentLayer.destroy(); }
+      if (this.dependencies.attachLayer) this.dependencies.attachLayer(map, layer);
+      else map.add(layer);
+      this.currentLayer = layer; this.currentView = view; this.currentMap = map;
       this.features = new Map();
     }
     this.dependencies.onLayerReady();
@@ -153,6 +157,12 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
     });
   }
 
+  private detachLayer(layer: L): void {
+    if (!this.currentMap) return;
+    if (this.dependencies.detachLayer) this.dependencies.detachLayer(this.currentMap, layer);
+    else this.currentMap.remove(layer);
+  }
+
   /** Invalidate edits, remove/destroy the creating view's layer and clear ID maps.
    * Keep the pending promise as a queue barrier: SDK edits already in flight must
    * settle before later layer jobs, even when their stale confirmations are ignored.
@@ -161,7 +171,7 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
   clear(): void {
     this.invalidate();
     if (this.currentLayer) {
-      this.currentMap?.remove(this.currentLayer);
+      this.detachLayer(this.currentLayer);
       this.currentLayer.destroy(); this.currentLayer = null;
     }
     this.features.clear(); this.indexByOriginal.clear(); this.viewerObjectIds = [];
