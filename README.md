@@ -17,7 +17,7 @@ Browse the [documentation website](https://sukruburakcetin.github.io/map-ex-test
 | Make my first contribution | [Contributing](CONTRIBUTING.md) |
 | Customize or maintain Mapillary Explorer | [Customize and maintain the widget](docs/widget-development.md) |
 | Review, deploy, or update the widget | [Publisher guide](docs/publishing.md) |
-| Upgrade a 4.6 deployment | [5.0 migration guide](docs/releases/5.0-migration.md) |
+| Upgrade an existing deployment | [5.0 migration guide](docs/releases/5.0-migration.md) |
 
 ## What you can do
 
@@ -30,7 +30,7 @@ Browse the [documentation website](https://sukruburakcetin.github.io/map-ex-test
 
 ## Status and participation
 
-This development repository targets 5.0. The manifest declares Experience Builder 1.21.0, and live 1.21 acceptance is pending in the tracked record. See the [release status](docs/releases/README.md) and [host version table](docs/installation.md#1-choose-your-host-version).
+This development repository targets 5.0. The manifest declares Experience Builder 1.21.0, and live 1.21 acceptance is pending in the tracked record. See the [release status](docs/releases/README.md) and [host version table](docs/installation.md#1-check-the-requirements).
 
 Help by testing a workflow, improving a guide, reviewing a translation, or submitting a focused change. [Contribution guide](CONTRIBUTING.md) · [Support](SUPPORT.md) · [Community standards](CODE_OF_CONDUCT.md)
 

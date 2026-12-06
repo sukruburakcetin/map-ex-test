@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="270" viewBox="0 0 760 270" role="img" aria-labelledby="title desc">
+  <title id="title">Read a partial Street Coverage result</title>
+  <desc id="desc">Three areas are complete and one tile failed. The failed tile is still unclassified and can be retried.</desc>
+  <rect width="760" height="270" rx="20" fill="#142b29"/>
+  <g fill="#dfece4"><rect x="22" y="22" width="165" height="104" rx="9"/><rect x="195" y="22" width="165" height="104" rx="9"/><rect x="22" y="134" width="165" height="104" rx="9"/></g>
+  <rect x="195" y="134" width="165" height="104" rx="9" fill="#fae5cf" stroke="#e98346" stroke-width="3" stroke-dasharray="8 5"/>
+  <g fill="none" stroke-width="5" stroke-linecap="round">
+    <path d="M40 83H104V109H163 M215 82H277V107H340 M38 195H106V222H168" stroke="#168263"/>
+    <path d="M62 74V107 M233 73V107 M61 185V221" stroke="#be4d20"/>
+    <path d="M217 198H276V221H337 M245 186V222" stroke="#ad9381"/>
+  </g>
+  <g font-family="system-ui, sans-serif" font-weight="700" font-size="15" fill="#18372e">
+    <text x="37" y="50">Complete</text><text x="210" y="50">Complete</text><text x="37" y="162">Complete</text>
+    <text x="210" y="162" fill="#7d3113">Tile failed</text>
+  </g>
+  <g font-family="system-ui, sans-serif" fill="#f5faf7">
+    <text x="396" y="59" font-size="24" font-weight="700">3 of 4 tiles complete</text>
+    <text x="396" y="97" font-size="17">The failed tile is unclassified.</text>
+    <rect x="396" y="119" width="190" height="39" rx="7" fill="#237458"/>
+    <text x="410" y="144" font-size="16" font-weight="700">Retry Failed Tiles</text>
+    <text x="396" y="198" font-size="16" fill="#bad8ce">Full-area totals follow</text>
+    <text x="396" y="222" font-size="16" fill="#bad8ce">when all tiles are complete.</text>
+  </g>
+</svg>

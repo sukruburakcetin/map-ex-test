@@ -6,53 +6,48 @@ The repository is a widget, not a standalone app. Install and run the Experience
 
 ## 1. Check the requirements
 
-The current development and installer-testing target is **ArcGIS Experience Builder Developer Edition 1.21**. The widget manifest declares `exbVersion: 1.21.0`. Use Node.js 24 and pnpm 11 with this host, which supplies React 19 and ArcGIS Maps SDK 5.1.
+Use the **Mapillary Explorer 5.0** source throughout this guide. Select the row for your installed **Experience Builder Developer Edition** host. React, Jimu, and the ArcGIS Maps SDK come from that host.
 
-Follow [Esri's installation guide](https://developers.arcgis.com/experience-builder/guide/install-guide/) and check its [release matrix](https://developers.arcgis.com/experience-builder/guide/release-versions/) if installing a different host version.
+| Experience Builder | React supplied by the host | Package manager | Node.js |
+| --- | --- | --- | --- |
+| **1.18** | React 18 | npm | Use the version Esri lists for 1.18 |
+| **1.19** | React 19 | npm | Use the version Esri lists for 1.19 |
+| **1.20** | React 19 | npm | Use the version Esri lists for 1.20 |
+| **1.21** | React 19 | pnpm 11 | Node.js 24 |
 
-### Older npm-based hosts
-
-For **Experience Builder Developer Edition 1.18, 1.19, or 1.20**, start with **Mapillary Explorer 4.6.0** and the Node.js version Esri specifies for your host. The 4.6 release targets 1.18 and reports testing on 1.19 and 1.20. The 5.0 source in this guide targets 1.21. Installing its dependencies with npm is possible for compatibility testing, but 5.0 compatibility with these older hosts is unverified. [4.6 compatibility guide](https://github.com/sukruburakcetin/mapillary-explorer/blob/v4.6.0/COMPATIBILITY.md) · [Esri release matrix](https://developers.arcgis.com/experience-builder/guide/release-versions/)
-
-1. Install the older host’s base dependencies with `npm ci` in its **server** and **client** folders using the supplied lockfiles. Follow Esri’s instructions for that host release.
-2. Copy the [4.6.0 widget source](https://github.com/sukruburakcetin/mapillary-explorer/tree/v4.6.0) into `client/your-extensions/widgets/mapillary-explorer`.
-3. From the older host’s **client** folder, install the 4.6 dependency set:
-
-   ```sh
-   npm install --save-exact mapillary-js@4.1.2 pbf@4.0.1 @mapbox/vector-tile@2.0.4
-   ```
-
-   The 4.6 guide uses the Pako version resolved transitively by its dependencies. Keep that host’s `package-lock.json` with its `package.json`. [4.6 development guide](https://github.com/sukruburakcetin/mapillary-explorer/blob/v4.6.0/CONTRIBUTING.md)
-4. Run `npm start` in separate terminals for **server** and **client**. Open **https://localhost:3001/** and verify the widget and its map connection.
+The widget manifest declares `exbVersion: 1.21.0`. Developer Edition 1.21 is the current development and installer-testing target. The npm steps below let you try the same 5.0 source on 1.18–1.20. Live 5.0 compatibility on those releases is unverified, so build and validate in the exact host before deploying. [Esri installation guide](https://developers.arcgis.com/experience-builder/guide/install-guide/) · [Esri release matrix](https://developers.arcgis.com/experience-builder/guide/release-versions/)
 
 ## 2. Install the host
 
-Download and extract a fresh Developer Edition folder. Follow Esri's instructions to register a Client ID, configure your organization and trust the development certificate. Do not copy `node_modules` or host package/lockfiles from a different host version.
+Download and extract the matching Developer Edition release. Use Esri’s instructions for the Client ID, organization, and development certificate. Keep each host in its own folder with its supplied package files and lockfiles. If the host already runs, skip to [copying the widget](#3-put-the-widget-in-the-correct-folder).
 
-Check Node.js:
+### Experience Builder 1.21 with pnpm
+
+Install Node.js 24, then install pnpm 11 once from a terminal:
 
 ```sh
 node --version
-```
-
-For **1.21**, install the recommended pnpm major once, then check it:
-
-```sh
-npm install -g pnpm@11
+npm install --global pnpm@11
 pnpm --version
 ```
 
-Using npm here installs the package-manager tool globally; it does not install Experience Builder's dependencies.
+The last command should print an `11.x` version. If your terminal cannot find pnpm, open a new terminal after installation and check that npm’s global executable directory is on your PATH. Using npm here installs the pnpm executable.
 
-Open a terminal in the extracted host's **`server`** directory and install its base dependencies. Open another terminal in **`client`** and do the same:
+Run the following once in the extracted host’s **server** folder and once in its **client** folder:
 
 ```sh
-pnpm ci
+pnpm install --frozen-lockfile
 ```
 
-`pnpm ci` is the command specified in Esri's installation guide for its supplied host packages. Run it from the actual `server` / `client` folder, not from the widget. Keep the host's supplied package-manager configuration.
+### Older npm-based hosts
 
-If your host is already installed and working, you do not need to repeat its base installation merely to add this widget.
+For **Experience Builder 1.18, 1.19, or 1.20**, install Node.js for that release. Check `node --version` and `npm --version`. Run the following once in the host’s **server** folder and once in its **client** folder:
+
+```sh
+npm ci
+```
+
+Use the existing lockfiles supplied with the host. Then continue with the same Mapillary Explorer 5.0 source and select the npm dependency command in step 4.
 
 ## 3. Put the widget in the correct folder
 
@@ -122,16 +117,16 @@ Check the installed dependencies in `client`:
 pnpm list mapillary-js pbf @mapbox/vector-tile pako --depth=0
 ```
 
-### Install with npm for 5.0 compatibility testing
+### Install with npm on older hosts
 
-Use this only when testing the **5.0 source** in a separate npm-based host copy. From that host’s **client** folder:
+From the npm-based host’s **client** folder:
 
 ```sh
 npm install --save-exact mapillary-js@4.1.2 pbf@5.2.1 @mapbox/vector-tile@3.0.0 pako@2.2.0
 npm ls mapillary-js pbf @mapbox/vector-tile pako --depth=0
 ```
 
-Keep the npm host’s `package-lock.json`. Verify compilation, imagery tiles, and point-cloud decoding on that host before deploying. For a regular 1.18–1.20 installation, use the [4.6 setup above](#older-npm-based-hosts).
+Keep the npm host’s `package-lock.json`. Verify compilation, imagery tiles, and point-cloud decoding on that host before deploying.
 
 All four packages should be listed as direct dependencies of **this `exb-client` package**, with the reviewed versions. Keep its `package.json` and lockfile together when sharing the host setup.
 
@@ -156,15 +151,14 @@ The isolated checker currently checks its selected dependency folder and the cli
 
 Set your Mapillary access token in the widget's `manifest.json`, under `properties.mapillaryAccessToken`.
 
-Start the host's server and client in separate terminals and leave both running:
+Start **server** and **client** in separate terminals. Run the command for your host in each directory.
 
-```sh
-pnpm start
-```
+| Host | Start command |
+| --- | --- |
+| Experience Builder 1.18–1.20 | `npm start` |
+| Experience Builder 1.21 | `pnpm start` |
 
-`pnpm start` runs the host's existing start script. Esri's guide also shows `npm start`: running a script is different from using npm to install dependencies.
-
-Open **https://localhost:3001/**, finish the host organization/Client ID setup if needed, and create or open an experience. Add Mapillary Explorer, connect its map widget and configure the tools in widget settings. Restart the client after adding a new extension folder. On your first run, check imagery opens and coverage hover/click works before configuring optional backends.
+Open **https://localhost:3001/**, finish the host organization/Client ID setup if needed, and create or open an experience. Add Mapillary Explorer, connect its map widget and configure the tools in widget settings. Restart the client after adding a new extension folder. On your first run, check imagery opens and coverage hover/click works before configuring optional backends. Then try the [illustrated Quick Start](user-guide/quick-start.md).
 
 Places, Enterprise notes and collaboration workspaces have separate optional setup. Use the [documentation index](README.md); they are not prerequisites for basic Mapillary viewing.
 
@@ -186,7 +180,7 @@ node --test tests/runtimeDependencies.test.cjs
 
 With pnpm, resolve dependencies through their owning `client` package; do not rely on npm's old hoisting accidentally making an undeclared package available. If portable tests cannot find TypeScript, set `MAPILLARY_TYPESCRIPT` to the host's installed TypeScript module path.
 
-Run the build script actually provided by your host (`pnpm run` lists its scripts). For hosts providing `build:prod`, run `pnpm run build:prod` from `client`. After building, validate:
+From `client`, list the host scripts with `npm run` or `pnpm run`. If the host provides `build:prod`, run `npm run build:prod` on 1.18–1.20 or `pnpm run build:prod` on 1.21. After building, validate:
 
 - Builder settings and preview, including a translated language.
 - 2D and 3D imagery navigation, coverage hover/click, bearing cones and sequence selection.

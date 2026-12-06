@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="260" viewBox="0 0 760 260" role="img" aria-labelledby="title desc">
+  <title id="title">Use the depth histogram to narrow a lasso</title>
+  <desc id="desc">An example histogram highlights a near group around 10 metres and leaves a farther background group out of the active range.</desc>
+  <rect width="760" height="260" rx="20" fill="#142b29"/>
+  <rect x="158" y="66" width="186" height="122" rx="8" fill="#254d43" stroke="#6bd9b9"/>
+  <path d="M55 188H705" stroke="#8dacaa" stroke-width="2"/>
+  <g fill="#78e2c3">
+    <rect x="181" y="155" width="30" height="33" rx="3"/><rect x="223" y="107" width="30" height="81" rx="3"/>
+    <rect x="265" y="125" width="30" height="63" rx="3"/><rect x="307" y="168" width="22" height="20" rx="3"/>
+  </g>
+  <g fill="#90a9a7">
+    <rect x="472" y="155" width="26" height="33" rx="3"/><rect x="510" y="114" width="26" height="74" rx="3"/>
+    <rect x="548" y="97" width="26" height="91" rx="3"/><rect x="586" y="142" width="26" height="46" rx="3"/>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="19" fill="#f5faf7">
+    <text x="158" y="49" font-weight="700">Range around the sign</text>
+    <text x="472" y="76">Background group</text>
+    <text x="158" y="218">Near</text><text x="317" y="218">Far</text>
+    <text x="55" y="242" font-size="15" fill="#bad8ce">Closer to camera</text>
+    <text x="570" y="242" font-size="15" fill="#bad8ce">Farther from camera</text>
+  </g>
+</svg>

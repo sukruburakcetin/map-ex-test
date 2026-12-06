@@ -12,7 +12,7 @@ pnpm add --save-exact mapillary-js@4.1.2 pbf@5.2.1 @mapbox/vector-tile@3.0.0 pak
 
 If the client package is a pnpm workspace root, use the explicit workspace-root variant in the installation guide.
 
-For Experience Builder 1.18–1.20, see the [older npm-based host instructions](../installation.md#older-npm-based-hosts) for the 4.6 dependency set. To try the 5.0 source in a separate npm host, use the [5.0 compatibility testing command](../installation.md#install-with-npm-for-50-compatibility-testing).
+For Experience Builder 1.18–1.20, use the [npm command for Mapillary Explorer 5.0](../installation.md#install-with-npm-on-older-hosts). Validate the widget in the exact host before deployment.
 
 Use exact versions and keep the host lockfile so the installation is reproducible.
 
