@@ -99,8 +99,6 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                       title={t('uiDecreaseLengthBy5m')}
                       onClick={handleLengthDec}
                       style={btnBase}
-                      onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(255,255,255,0.25)")}
-                      onMouseLeave={(e) => (e.currentTarget.style.background = "rgba(255,255,255,0.1)")}
                     >
                       &#8722;
                     </button>
@@ -115,12 +113,10 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                     </div>
                     <button
                       title={isLengthFull ? t('uiAlreadyAtFullLength') : t('uiIncreaseLengthBy5m')}
+                      disabled={isLengthFull}
                       onClick={handleLengthInc}
                       style={cloudCorridorLengthIncreaseStyle(isLengthFull, btnBase)}
-                      onMouseEnter={(e) => {
-                        if (!isLengthFull) e.currentTarget.style.background = "rgba(255,255,255,0.25)";
-                      }}
-                      onMouseLeave={(e) => (e.currentTarget.style.background = "rgba(255,255,255,0.1)")}
+
                     >
                       +
                     </button>
@@ -167,12 +163,9 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                       <div style={cloudCorridorStepRowStyle}>
                         <button
                           title={t('uiDecreaseWidthBy5m')}
+                          disabled={widthValue <= minWidth}
                           onClick={handleWidthDec}
                           style={cloudCorridorWidthDecreaseStyle(widthValue, minWidth, btnBase)}
-                          onMouseEnter={(e) => {
-                            if (widthValue > minWidth) e.currentTarget.style.background = "rgba(255,255,255,0.25)";
-                          }}
-                          onMouseLeave={(e) => (e.currentTarget.style.background = "rgba(255,255,255,0.1)")}
                         >
                           &#8722;
                         </button>
@@ -187,12 +180,9 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                         </div>
                         <button
                           title={isWidthFull ? t('uiAlreadyAtFullWidth') : t('uiIncreaseWidthBy5m')}
+                          disabled={isWidthFull}
                           onClick={handleWidthInc}
                           style={cloudCorridorWidthIncreaseStyle(isWidthFull, btnBase)}
-                          onMouseEnter={(e) => {
-                            if (!isWidthFull) e.currentTarget.style.background = "rgba(255,255,255,0.25)";
-                          }}
-                          onMouseLeave={(e) => (e.currentTarget.style.background = "rgba(255,255,255,0.1)")}
                         >
                           +
                         </button>

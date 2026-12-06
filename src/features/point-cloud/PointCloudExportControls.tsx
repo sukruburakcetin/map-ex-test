@@ -3,7 +3,7 @@ import { useWidgetLocale } from '../../i18n/WidgetLocale';
 import { React, jsx } from 'jimu-core';
 import * as Icons from '../../components/Icons';
 import type { InfoBoxProps } from '../../components/types';
-import { cloudExportPanelStyle, cloudExportSelectStyle, cloudExportButtonStyle, cloudExportLabelStyle } from '../../styles/pointCloudControls';
+import { cloudExportPanelStyle, cloudExportSelectStyle } from '../../styles/pointCloudControls';
 
 export type PointCloudExportControlsProps = Pick<InfoBoxProps, 'pointCloudExportLoading' | 'onDownloadPointCloud'> & {
  format: 'csv' | 'ply' | 'las';
@@ -16,16 +16,13 @@ export type PointCloudExportControlsProps = Pick<InfoBoxProps, 'pointCloudExport
 export const PointCloudExportControls: React.FC<PointCloudExportControlsProps> = ({ format, onFormatChange, pointCloudExportLoading, onDownloadPointCloud }) => { const { t, locale } = useWidgetLocale(); return (
 <div className="mly-cloud-export" style={cloudExportPanelStyle}>
             <select disabled={pointCloudExportLoading} aria-label={t('uiPointCloudExportFormat')} title={t('uiCsvGeographicCoordinatesPlyLocalMetricXyzWith')} value={format} onChange={event => onFormatChange(event.target.value === "las" ? "las" : event.target.value === "ply" ? "ply" : "csv")} style={cloudExportSelectStyle}><option value="csv"> {t('uiCsvLatLon')} </option><option value="ply"> {t('uiPlyXyzRgb')} </option><option value="las"> {t('uiLasQgisUtm')} </option></select>
-            <button className="mly-text-action"
+            <button className="mly-text-action mly-coverage-action mly-cloud-export-button"
               type="button" disabled={pointCloudExportLoading} aria-busy={!!pointCloudExportLoading}
               onClick={() => onDownloadPointCloud?.(format)}
               title={t('uiExportAllRetainedPointsWithAlignmentAndNudge')}
-              style={cloudExportButtonStyle}
-              onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(30, 144, 255, 0.8)")}
-              onMouseLeave={(e) => (e.currentTarget.style.background = "rgba(30, 144, 255, 0.3)")}
             >
               <Icons.Download size={12} color="#ffffff" />
-              <span style={cloudExportLabelStyle}>{pointCloudExportLoading ? t('uiExporting') : t('uiExport2')}</span>
+              <span>{pointCloudExportLoading ? t('uiExporting') : t('uiExport2')}</span>
             </button>
             </div>
 ); };

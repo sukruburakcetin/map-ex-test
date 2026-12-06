@@ -29,6 +29,7 @@ export interface PointCloudPoint {
     rawLon: number;   // unshifted: for Mapillary viewer overlay
     rawLat: number;
     alt:    number;
+    sourceCluster?: number;
     r: number;
     g: number;
     b: number;
@@ -50,6 +51,9 @@ export interface PointCloudResult {
     referenceLla:   ReferenceLla;
     imageId:        string;
     sfmClusterUrl:  string;           // primary cluster URL (for reference)
+    scope?: "capture" | "street" | "nearby" | "area";
+    reconstructions?: PointCloudCatalogEntry[];
+    sourceImageId?: string;
     mapImageLocation?: { lon: number; lat: number };
     diagnostics?: PointCloudDiagnostics;
     clusterCount:   number;           // how many sfm_cluster files were merged
@@ -62,6 +66,7 @@ interface ParsedReconstruction {
     refLla:    ReferenceLla;
     rawPoints: SfmRawPoint[];
     shotIds:   string[];
+    sourceCluster?: number;
     _rawRec:   any;   // kept for camera-pose extraction
 }
 
@@ -128,7 +133,20 @@ async function cloudFetch(url: string, token?: string, signal?: AbortSignal): Pr
         throw error;
     } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
 }
-interface ClusterDiscovery { urls: string[]; maxSearchRadius: number; discoveryFailures: number; budgetLimited: boolean; }
+export interface PointCloudCatalogEntry {
+    key: string;
+    imageId?: string;
+    relation: "capture" | "component" | "sequence" | "nearby";
+    status: "available" | "loaded" | "failed" | "empty" | "deferred";
+    reason?: string;
+}
+interface ClusterDiscovery {
+    urls: string[];
+    entries?: PointCloudCatalogEntry[];
+    maxSearchRadius: number;
+    discoveryFailures: number;
+    budgetLimited: boolean;
+}
 function graphPageUrl(next: string): string {
     const url = new URL(next, GRAPH_API.BASE + '/');
     if (url.username || url.password || url.origin !== new URL(GRAPH_API.BASE).origin || url.pathname !== '/images') throw new Error('Unexpected point-cloud pagination destination');
@@ -238,7 +256,7 @@ export function enuToWgs84(
 export async function fetchPointCloudMeta(
     imageId:     string,
     accessToken: string,
-    signal?: AbortSignal
+    signal?: AbortSignal, allowMissingCluster = false
 ): Promise<PointCloudMeta | null> {
 
     const tryFetch = async (fields: string) =>
@@ -254,7 +272,7 @@ export async function fetchPointCloudMeta(
     }
 
     const data = await resp.json();
-    if (!data.sfm_cluster?.url) return null;
+    if (!data.sfm_cluster?.url && !allowMissingCluster) return null;
 
     const rawGeom = data.geometry?.coordinates;
     if (!rawGeom || !rawGeom.slice(0,2).every(Number.isFinite)) throw new Error(`Image ${imageId} has no geometry`);
@@ -266,7 +284,7 @@ export async function fetchPointCloudMeta(
     if (!refLla || typeof refLla.latitude !== 'number') refLla = null;
 
 return {
-        sfmClusterUrl:  data.sfm_cluster.url,
+        sfmClusterUrl:  data.sfm_cluster?.url ?? "",
         referenceLla:   refLla,
         imageLocation:  { lon: compGeom[0], lat: compGeom[1] },
         alignmentShift: { lon: rawGeom[0] - compGeom[0], lat: rawGeom[1] - compGeom[1] },
@@ -278,14 +296,8 @@ return {
 // Step 1b: Discover ALL sfm_cluster URLs sharing the same merge_cc
 
 /**
-    * Returns every unique sfm_cluster URL belonging to the same connected
-    * component as the target image, including the primary one.
-    * Strategy:
-    *   - Query /images?bbox=... with fields=sfm_cluster,merge_cc
-    *   - Keep only images whose merge_cc === targetMergeCC
-    *   - Deduplicate cluster URLs (many images share a cluster)
-    *   - Expand bbox and retry if clusters were found at the boundary
-    * The bbox stays <= 0.01 deg^2 per the Mapillary API limit.
+    * Discover bounded spatial candidates and prioritize the selected component when known.
+    * Multiple image records can share one reconstruction. Keep only one URL per cluster.
 */
 export async function fetchAllClusterUrls(
     primaryUrl: string, imageLocation: { lon: number; lat: number }, targetMergeCC: number | null,
@@ -293,7 +305,13 @@ export async function fetchAllClusterUrls(
     onProgress?: (status: string) => void, signal?: AbortSignal,
 ): Promise<ClusterDiscovery> {
     // Neighborhood selection remains spatial: no unverified connected-component restriction.
-    const urls = new Map<string, string>([[clusterKey(primaryUrl), primaryUrl]]);
+    const urls = new Map<string, string>();
+    const entries = new Map<string, PointCloudCatalogEntry>();
+    if (primaryUrl) {
+        const key = clusterKey(primaryUrl);
+        urls.set(key, primaryUrl);
+        entries.set(key, { key, relation: "capture", status: "available" });
+    }
     let discoveryFailures = 0, budgetLimited = false;
     const searchDeg = POINT_CLOUD_FETCH_LENGTH / 111320;
     const anchors = [imageLocation, ...neighborLocations.slice(0, 2)];
@@ -301,7 +319,7 @@ export async function fetchAllClusterUrls(
         const anchor = anchors[anchorIndex];
         for (const half of [searchDeg * .5, searchDeg]) {
             const lonHalf = Math.min(.04, half / Math.max(.05, Math.cos(anchor.lat * Math.PI / 180)));
-            let next = `${GRAPH_API.BASE}/images?fields=sfm_cluster,merge_cc&bbox=${anchor.lon-lonHalf},${anchor.lat-half},${anchor.lon+lonHalf},${anchor.lat+half}&limit=1000`;
+            let next = `${GRAPH_API.BASE}/images?fields=id,sfm_cluster,merge_cc&bbox=${anchor.lon-lonHalf},${anchor.lat-half},${anchor.lon+lonHalf},${anchor.lat+half}&limit=1000`;
             const seen = new Set<string>(); let page = 0;
             while (next) {
                 checkAbort(signal);
@@ -318,6 +336,12 @@ export async function fetchAllClusterUrls(
                         const key = clusterKey(url);
                         if (!urls.has(key) && urls.size >= POINT_CLOUD_LIMITS.maxClusters) { budgetLimited = true; continue; }
                         urls.set(key, url);
+                        const previous = entries.get(key);
+                        const sameComponent = targetMergeCC != null && image.merge_cc === targetMergeCC;
+                        if (!previous || (sameComponent && previous.relation === "nearby")) {
+                            entries.set(key, { key, imageId: image.id == null ? undefined : String(image.id),
+                                relation: sameComponent ? "component" : "nearby", status: "available" });
+                        }
                     }
                     next = json.paging?.next ? graphPageUrl(json.paging.next) : '';
                     onProgress?.(`Scanning nearby coverage · ${urls.size} clusters`);
@@ -325,7 +349,26 @@ export async function fetchAllClusterUrls(
             }
         }
     }
-    return { urls: [...urls.values()], maxSearchRadius: POINT_CLOUD_FETCH_LENGTH, discoveryFailures, budgetLimited };
+    const ordered = [...entries.values()].sort((a, b) => {
+        const priority = { capture: 0, component: 1, sequence: 2, nearby: 3 };
+        return priority[a.relation] - priority[b.relation];
+    });
+    return { urls: ordered.map(entry => urls.get(entry.key)!), entries: ordered,
+        maxSearchRadius: POINT_CLOUD_FETCH_LENGTH, discoveryFailures, budgetLimited };
+}
+
+export async function discoverPointCloudCatalog(
+    imageId: string, token: string, cache: PointCloudClusterCache, signal: AbortSignal,
+): Promise<{ entries: PointCloudCatalogEntry[]; partial: boolean }> {
+    const meta = await fetchPointCloudMeta(imageId, token, signal, true);
+    if (!meta) return { entries: [], partial: true };
+    const key = `area:${imageId}`;
+    const discovery = cache.getDiscovery(key) ??
+        await fetchAllClusterUrls(meta.sfmClusterUrl, meta.imageLocation, meta.mergeCC, token, [], undefined, signal);
+    if (!discovery.discoveryFailures) cache.putDiscovery(key, discovery);
+    const entries = discovery.entries ?? [];
+    return { entries: entries.map(entry => entry.relation === "capture" ? { ...entry, imageId } : entry),
+        partial: !!(discovery.discoveryFailures || discovery.budgetLimited) };
 }
 
 // Step 2: Download + decompress a single cluster URL
@@ -578,6 +621,7 @@ function buildMergedPoints(
                 rawLat: lat,
                 alt,
                 r: p.r, g: p.g, b: p.b,
+                ...(rec.sourceCluster !== undefined ? { sourceCluster: rec.sourceCluster } : {}),
             });
         }
     }
@@ -595,7 +639,7 @@ export function pointCloudWorkerSource(): string {
         `const extractCameraPose = ${extractCameraPose.toString()};`,
         `const isInFrustum = ${isInFrustum.toString()};`,
         `const buildMergedPoints = ${buildMergedPoints.toString().replace(/(?:[\w$]+\.)+enuToWgs84/g, 'enuToWgs84').replace(/(?:[\w$]+\.)+distanceMeters/g, 'distanceMeters')};`,
-        `onmessage = event => { try { const result = buildMergedPoints(...event.data); const packed = new Float64Array(result.points.length * 8); result.points.forEach((p, i) => packed.set([p.lon,p.lat,p.rawLon,p.rawLat,p.alt,p.r,p.g,p.b],i*8)); result.points = []; postMessage({ result, packed }, [packed.buffer]); } catch (error) { postMessage({ error: String(error.message || error) }); } };`
+        `onmessage = event => { try { const result = buildMergedPoints(...event.data); const packed = new Float64Array(result.points.length * 9); result.points.forEach((p, i) => packed.set([p.lon,p.lat,p.rawLon,p.rawLat,p.alt,p.r,p.g,p.b,p.sourceCluster ?? -1],i*9)); result.points = []; postMessage({ result, packed }, [packed.buffer]); } catch (error) { postMessage({ error: String(error.message || error) }); } };`
     ].join('\n');
 }
 async function processMergedPoints(args: Parameters<typeof buildMergedPoints>, signal?: AbortSignal): Promise<ReturnType<typeof buildMergedPoints>> {
@@ -613,9 +657,9 @@ async function processMergedPoints(args: Parameters<typeof buildMergedPoints>, s
             if (event.data.error) { finish(); reject(new Error(event.data.error)); return; }
             try {
                 const packed: Float64Array = event.data.packed, result = event.data.result;
-                for (let i = 0; i < packed.length; i += 8) {
-                    if (i % 32768 === 0) { checkAbort(signal); await new Promise<void>(done => setTimeout(done, 0)); }
-                    result.points.push({ lon: packed[i], lat: packed[i+1], rawLon: packed[i+2], rawLat: packed[i+3], alt: packed[i+4], r: packed[i+5], g: packed[i+6], b: packed[i+7] });
+                for (let i = 0; i < packed.length; i += 9) {
+                    if (i % (4096 * 9) === 0) { checkAbort(signal); await new Promise<void>(done => setTimeout(done, 0)); }
+                    result.points.push({ lon: packed[i], lat: packed[i+1], rawLon: packed[i+2], rawLat: packed[i+3], alt: packed[i+4], r: packed[i+5], g: packed[i+6], b: packed[i+7], ...(packed[i+8] >= 0 ? { sourceCluster: packed[i+8] } : {}) });
                 }
                 finish(); resolve(result);
             } catch (error) { finish(); reject(error); }
@@ -648,6 +692,33 @@ export function pointCloudCandidates(result: PointCloudResult, lon: number, lat:
 
 // Public entry point
 
+async function findNearbyCluster(meta: PointCloudMeta, token: string, signal?: AbortSignal) {
+    const { lon, lat } = meta.imageLocation;
+    const radius = 75;
+    const dy = radius / 111320;
+    const dx = dy / Math.max(0.05, Math.cos(lat * Math.PI / 180));
+    const bbox = [Math.max(-180, lon - dx), Math.max(-90, lat - dy), Math.min(180, lon + dx), Math.min(90, lat + dy)];
+    const response = await cloudFetch(`${GRAPH_API.BASE}/images?fields=id,geometry,sfm_cluster&bbox=${bbox.join(',')}&limit=50`, token, signal);
+    if (!response.ok) throw new Error(`Nearby 3D imagery search returned HTTP ${response.status}.`);
+    const data = await response.json();
+    if (!Array.isArray(data.data)) throw new Error('Invalid nearby imagery response.');
+    const seen = new Set(meta.sfmClusterUrl ? [clusterKey(meta.sfmClusterUrl)] : []);
+    const candidates: Array<{ imageId: string; url: string; distance: number }> = [];
+    for (const image of data.data) {
+        const xy = image.geometry?.coordinates;
+        const url = image.sfm_cluster?.url;
+        if (!image.id || String(image.id) === meta.imageKey || !url || !xy || !xy.slice(0, 2).every(Number.isFinite)) continue;
+        const distance = distanceMeters(lat, lon, xy[1], xy[0]);
+        if (distance <= radius) candidates.push({ imageId: String(image.id), url, distance });
+    }
+    return candidates.sort((a, b) => a.distance - b.distance).filter(candidate => {
+        const key = clusterKey(candidate.url);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    }).slice(0, 3);
+}
+
 /**
     * Load a bounded, paginated neighborhood of SfM clusters and report partial results.
     * @param imageId      Mapillary numeric image ID
@@ -667,6 +738,7 @@ export async function loadPointCloud(
     accessToken: string,
     options: {
         signal?: AbortSignal, cache?: PointCloudClusterCache, forceDiscovery?: boolean,
+        scope?: PointCloudResult["scope"],
         frustumCrop?:       boolean,
         cropRadiusMeters?:  number,   // legacy; ignored when axis params are set
         cropLengthMeters?:  number,   // N-S half-extent; undefined = unlimited
@@ -675,14 +747,53 @@ export async function loadPointCloud(
         sequenceImages?:   { id: string; lon: number; lat: number }[],
     } = {}
 ): Promise<PointCloudResult | null> {
-    const { frustumCrop = false, cropRadiusMeters, cropLengthMeters, cropWidthMeters, onProgress, sequenceImages = [], signal, cache, forceDiscovery = false } = options;
+    const { frustumCrop = false, cropRadiusMeters, cropLengthMeters, cropWidthMeters, onProgress, sequenceImages = [], signal, cache, forceDiscovery = false, scope } = options;
 
     onProgress?.("Initializing...");
-    const meta = await fetchPointCloudMeta(imageId, accessToken, signal);
+    const meta = await fetchPointCloudMeta(imageId, accessToken, signal, scope === "nearby" || scope === "area");
     if (!meta) return null;
 
+    if (scope === "capture" || scope === "nearby") {
+        if (scope === "capture" && !meta.sfmClusterUrl) return null;
+        if (scope === "nearby") onProgress?.("Looking for nearby 3D…");
+        const sources = scope === "capture" ? [{ imageId, url: meta.sfmClusterUrl }] : await findNearbyCluster(meta, accessToken, signal);
+        let lastError: unknown;
+        for (const source of sources) {
+            checkAbort(signal);
+            onProgress?.("Loading capture reconstruction…");
+            try {
+                let records = cache?.get(source.url);
+                if (!records) {
+                    records = await downloadAndDecompress(source.url, signal, true);
+                    cache?.put(source.url, records);
+                }
+                const totalPoints = records.reduce((sum, record) => sum + record.rawPoints.length, 0);
+                if (totalPoints > POINT_CLOUD_LIMITS.maxRawPoints) throw new Error('Capture reconstruction exceeds the point budget.');
+                const merged = await processMergedPoints([
+                    records.map(record => ({ ...record, sourceCluster: 0 })), meta, frustumCrop, cropRadiusMeters,
+                    [], false, 0, cropLengthMeters, cropWidthMeters,
+                ], signal);
+                if (!merged.points.length) continue;
+                return {
+                    points: merged.points, totalPoints, wasDownsampled: false, referenceLla: records[0].refLla,
+                    imageId, scope, sourceImageId: source.imageId, sfmClusterUrl: source.url, clusterCount: 1,
+                    reconstructions: [{ key: clusterKey(source.url), imageId: source.imageId,
+                        relation: scope === "capture" ? "capture" : "nearby", status: "loaded" }],
+                    duplicatesRemoved: merged.duplicatesRemoved,
+                    mapImageLocation: { lon: meta.imageLocation.lon + meta.alignmentShift.lon, lat: meta.imageLocation.lat + meta.alignmentShift.lat },
+                    computedImageLocation: meta.imageLocation,
+                };
+            } catch (error) {
+                checkAbort(signal);
+                if (!(error instanceof Error) || error.message !== 'Mapillary returned no reconstruction points') lastError = error;
+            }
+        }
+        if (lastError) throw lastError;
+        return null;
+    }
+
     // Check 1: If the image itself has no cluster metadata
-    if (!meta || !meta.sfmClusterUrl) {
+    if (!meta.sfmClusterUrl && scope !== "area") {
         throw new Error("No 3D metadata exists for this image.");
     }
 
@@ -705,23 +816,32 @@ export async function loadPointCloud(
         }
     }
 
-    onProgress?.("Searching clusters...");
-    const discoveryKey = `${Math.round(meta.imageLocation.lon*1000000)},${Math.round(meta.imageLocation.lat*1000000)}:${bboxAnchors.map(a=>`${Math.round(a.lon*1000000)},${Math.round(a.lat*1000000)}`).join(';')}`;
-    let discovery = !forceDiscovery ? cache?.getDiscovery(discoveryKey) : undefined;
-    if (!discovery) {
-        discovery = await fetchAllClusterUrls(meta.sfmClusterUrl, meta.imageLocation, meta.mergeCC, accessToken, bboxAnchors, onProgress, signal);
-        cache?.putDiscovery(discoveryKey, discovery);
+    let discovery: ClusterDiscovery = { urls: meta.sfmClusterUrl ? [meta.sfmClusterUrl] : [], maxSearchRadius: 0, budgetLimited: false, discoveryFailures: 0 };
+    if (scope !== "street") {
+        onProgress?.("Searching clusters...");
+        const discoveryKey = `${Math.round(meta.imageLocation.lon*1000000)},${Math.round(meta.imageLocation.lat*1000000)}:${bboxAnchors.map(a=>`${Math.round(a.lon*1000000)},${Math.round(a.lat*1000000)}`).join(';')}`;
+        const searchKey = scope === "area" ? `area:${imageId}` : discoveryKey;
+        const cached = !forceDiscovery ? cache?.getDiscovery(searchKey) : undefined;
+        discovery = cached ?? await fetchAllClusterUrls(meta.sfmClusterUrl, meta.imageLocation, meta.mergeCC, accessToken, scope === "area" ? [] : bboxAnchors, onProgress, signal);
+        if (!cached && !discovery.discoveryFailures) cache?.putDiscovery(searchKey, discovery);
     }
     const { urls: clusterUrls, maxSearchRadius } = discovery;
-
-    if (!clusterUrls || clusterUrls.length === 0) {
-        throw new Error("No 3D clusters found in this area.");
-    }
 
     onProgress?.("Mapping nearby images...");
 
     const primaryKey = clusterKey(meta.sfmClusterUrl);
-    const allClusterUrls = new Map([[primaryKey, meta.sfmClusterUrl]]);
+    const allClusterUrls = new Map<string, string>();
+    const entries = new Map<string, PointCloudCatalogEntry>((discovery.entries ?? []).map(entry => [entry.key, { ...entry }]));
+    if (meta.sfmClusterUrl) {
+        allClusterUrls.set(primaryKey, meta.sfmClusterUrl);
+        entries.set(primaryKey, { key: primaryKey, imageId, relation: "capture", status: "available" });
+    }
+    if (scope === "area") {
+        for (const url of clusterUrls) {
+            const key = clusterKey(url);
+            if (entries.get(key)?.relation === "component") allClusterUrls.set(key, url);
+        }
+    }
     let budgetLimited = discovery.budgetLimited;
     let discoveryFailures = discovery.discoveryFailures;
 
@@ -761,8 +881,10 @@ export async function loadPointCloud(
                 if (!url) continue;
                 const key = clusterKey(url);
                 if (key === primaryKey) continue;
-                if (allClusterUrls.has(key) || allClusterUrls.size < POINT_CLOUD_LIMITS.maxClusters) allClusterUrls.set(key, url);
-                else budgetLimited = true;
+                if (allClusterUrls.has(key) || allClusterUrls.size < POINT_CLOUD_LIMITS.maxClusters) {
+                    allClusterUrls.set(key, url);
+                    if (entries.get(key)?.relation !== "component") entries.set(key, { key, imageId: id, relation: "sequence", status: "available" });
+                } else budgetLimited = true;
             }
         } catch (error) {
             checkAbort(signal); discoveryFailures++;
@@ -777,14 +899,17 @@ export async function loadPointCloud(
         allClusterUrls.set(key, url);
     }
     const finalUrls = [...allClusterUrls.values()];
+    const orderedEntries = finalUrls.map(url => entries.get(clusterKey(url)) ??
+        ({key: clusterKey(url), relation: "nearby", status: "available"} as PointCloudCatalogEntry));
     const allRecs: ParsedReconstruction[] = [];
     // Pin this batch's existing entries before new downloads can evict them.
     const cachedBatch = new Map(finalUrls.map(url => [clusterKey(url), cache?.get(url)]));
     let nextIndex = 0, completed = 0, failedClusters = 0, loadedClusters = 0, cacheHits = 0, uncachedClusters = 0, rawPoints = 0;
     const clusterFailureReasons = new Set<string>();
     let emptyClusters = 0;
-    const loadOne = async (url: string) => {
+    const loadOne = async (url: string, sourceCluster: number) => {
             checkAbort(signal);
+            const entry = orderedEntries[sourceCluster];
             try {
                 let recs = cachedBatch.get(clusterKey(url)); cachedBatch.delete(clusterKey(url));
                 if (recs) cacheHits++;
@@ -792,17 +917,22 @@ export async function loadPointCloud(
                 checkAbort(signal);
                 if (!recs.length) throw new Error('Mapillary returned no reconstruction points');
                 const count = recs.reduce((sum, rec) => sum + rec.rawPoints.length, 0);
-                if (rawPoints + count > POINT_CLOUD_LIMITS.maxRawPoints) { budgetLimited = true; return; }
-                rawPoints += count; allRecs.push(...recs); loadedClusters++;
+                if (rawPoints + count > POINT_CLOUD_LIMITS.maxRawPoints) { budgetLimited = true; entry.status = "deferred"; entry.reason = "Point budget reached"; return; }
+                entry.status = "loaded";
+                rawPoints += count; allRecs.push(...recs.map(rec => ({ ...rec, sourceCluster }))); loadedClusters++;
             } catch (error) {
                 checkAbort(signal);
                 const message = error instanceof Error ? error.message : '';
                 if (message === 'Mapillary returned no reconstruction points') {
                     emptyClusters++;
+                    entry.status = "empty";
                     return;
                 }
                 failedClusters++;
+                entry.status = "failed";
                 const status = /^Point-cloud download HTTP ([1-5]\d{2})$/.exec(message)?.[1];
+                entry.reason = status ? `HTTP ${status}` : message.includes('budget') ? "Data budget reached"
+                    : message.startsWith("Point-cloud request timed out") ? "Download timed out" : "Download or decoding failed";
                 if (status) clusterFailureReasons.add(`HTTP ${status}`);
                 else if (message.includes('budget')) {
                     budgetLimited = true;
@@ -818,13 +948,13 @@ export async function loadPointCloud(
     };
     const loadThrough = async (end: number) => {
         const worker = async () => {
-            while (nextIndex < end) { checkAbort(signal); await loadOne(finalUrls[nextIndex++]); }
+            while (nextIndex < end) { checkAbort(signal); const index = nextIndex++; await loadOne(finalUrls[index], index); }
         };
         await Promise.all(Array.from({ length: Math.min(POINT_CLOUD_LIMITS.downloads, end - nextIndex) }, worker));
     };
     // Reserve the point budget for the selected frame and its sequence before broad neighbors.
-    await loadThrough(1);
-    await loadThrough(localCount);
+    await loadThrough(Math.min(1, finalUrls.length));
+    await loadThrough(Math.max(nextIndex, localCount));
     await loadThrough(finalUrls.length);
     checkAbort(signal);
     if (!allRecs.length) throw new Error('No point-cloud clusters could be loaded within the data budget. Check access/connection and retry.');
@@ -848,8 +978,11 @@ export async function loadPointCloud(
         wasDownsampled: false,
         referenceLla: allRecs[0].refLla,
         imageId,
-        sfmClusterUrl: meta.sfmClusterUrl,
+        sfmClusterUrl: meta.sfmClusterUrl || finalUrls[0],
         clusterCount: loadedClusters,
+        ...(scope === "street" || scope === "area" ? { scope, sourceImageId: imageId,
+            reconstructions: [...orderedEntries, ...[...entries.values()].filter(entry => !allClusterUrls.has(entry.key))
+                .map(entry => ({ ...entry, status: "deferred" as const, reason: "Cluster count limit reached" }))] } : {}),
         diagnostics: { requestedClusters: finalUrls.length, loadedClusters, failedClusters, cacheHits, uncachedClusters,
             ...(emptyClusters ? { emptyClusters } : {}),
             ...(clusterFailureReasons.size ? { clusterFailureReasons: [...clusterFailureReasons].sort() } : {}),
@@ -881,6 +1014,11 @@ export function diffPointCloudFeatures(previous: Map<number, PointCloudFeature>,
 export function summarizePointCloud(result: PointCloudResult, visible: number, l10n: Presentation = englishPresentation): string {
     const d = result.diagnostics;
     const reasons = d?.clusterFailureReasons?.map(reason => /^HTTP [1-5]\d{2}$/.test(reason) ? reason : l10n.text(reason));
+    if (result.scope === "capture" || result.scope === "nearby") {
+        return l10n.text("{value0} reconstructed points · {value1} visible", {
+            value0: l10n.number(result.points.length), value1: l10n.number(visible),
+        });
+    }
     const loaded = l10n.number(d?.loadedClusters ?? result.clusterCount);
     const requested = l10n.number(d?.requestedClusters ?? result.clusterCount);
     const template = d?.emptyClusters

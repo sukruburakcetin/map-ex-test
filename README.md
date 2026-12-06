@@ -10,6 +10,7 @@ Browse the [documentation website](https://sukruburakcetin.github.io/map-ex-test
 
 | I want to | Go to |
 | --- | --- |
+| Try Street Coverage or Point Cloud | [Illustrated Quick Start](docs/user-guide/quick-start.md) |
 | Open imagery, use filters, or save a note | [Use the widget](docs/user-guide/README.md) |
 | Install the widget and open my first capture | [Getting started](docs/getting-started.md) |
 | Fix an installation or runtime problem | [Troubleshooting](docs/troubleshooting.md) |

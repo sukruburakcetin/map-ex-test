@@ -31,7 +31,7 @@ If the host lacks database or renderer tooling, prepare a separate directory
 outside the widget and host. The checked environment on 18 November 2026 used:
 
 ```sh
-npm install --prefix C:\temp\mapillary-test-deps --save-exact typescript@5.9.3 jsdom@26.1.0 react@19.2.3 react-dom@19.2.3 react-test-renderer@19.2.3 @electric-sql/pglite@0.5.16 mapillary-js@4.1.2 pbf@5.1.2 @mapbox/vector-tile@3.0.0 pako@2.2.0
+npm install --prefix C:\temp\mapillary-test-deps --save-exact typescript@5.9.3 jsdom@26.1.0 react@19.2.3 react-dom@19.2.3 react-test-renderer@19.2.3 @electric-sql/pglite@0.5.16 mapillary-js@4.1.2 pbf@5.2.1 @mapbox/vector-tile@3.0.0 pako@2.2.0
 ```
 
 This is a test environment, not an instruction to install another React into

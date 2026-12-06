@@ -70,9 +70,11 @@ export class PointCloudResultApplication {
     camera = d.readCamera();
     const actualWidth = pointCloudWidthExtent(result.points, camera.lon, camera.lat, basis, d.config.FETCH_WIDTH);
     d.setState({ pointCloudActualLength: actualLength, pointCloudActualWidth: actualWidth });
-    const preserveCalibration = isAutoLoading && d.readAcquisition().result?.sfmClusterUrl.split('?')[0] === result.sfmClusterUrl.split('?')[0];
+    const previous = d.readAcquisition().result;
+    const preserveCalibration = (isAutoLoading || ((result.scope === 'street' || result.scope === 'area') && previous?.imageId === result.imageId)) &&
+      previous?.sfmClusterUrl.split('?')[0] === result.sfmClusterUrl.split('?')[0];
     if (d.readAcquisition().result && d.readState().isLassoMode) d.clearLasso();
-    if (d.readAcquisition().result?.imageId !== result.imageId) {
+    if (previous?.imageId !== result.imageId || previous?.scope !== result.scope || previous?.sourceImageId !== result.sourceImageId) {
       d.readViewerRenderer()?.setPinnedPoint?.(null);
       d.clearMapSelection?.();
     }

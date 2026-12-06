@@ -14,6 +14,11 @@ export interface LassoPointerEvent {
   preventDefault(): void;
 }
 export interface LassoHighlightHandle { remove(): void; }
+interface LassoLayerView {
+  highlight(ids: number[]): LassoHighlightHandle;
+  updating?: boolean;
+  watch?(property: 'updating', callback: (updating: boolean) => void): LassoHighlightHandle;
+}
 export interface LassoView { destroyed?: boolean; map?: unknown; }
 export interface LassoLayer { destroyed?: boolean; }
 export interface PointCloudLassoDependencies<L, V> {
@@ -22,7 +27,7 @@ export interface PointCloudLassoDependencies<L, V> {
   complete(): void;
   readTarget(): { layer: L; view: V } | null;
   readObjectIds(): number[];
-  whenLayerView(view: V, layer: L): PromiseLike<{ highlight(ids: number[]): LassoHighlightHandle }>;
+  whenLayerView(view: V, layer: L): PromiseLike<LassoLayerView>;
 }
 
 /** Owns an SVG pointer gesture and one asynchronous map highlight, without React state,
@@ -33,6 +38,7 @@ export class PointCloudLasso<L extends LassoLayer, V extends LassoView> {
   private gesture: { target: LassoPointerTarget; pointerId: number } | null = null;
   private handle: LassoHighlightHandle | null = null;
   private revision = 0;
+  private highlightWatch: LassoHighlightHandle | null = null;
   /** Bind live readers/SDK operations once; construction performs no work. */
   constructor(private readonly dependencies: PointCloudLassoDependencies<L, V>) {}
 
@@ -79,22 +85,43 @@ export class PointCloudLasso<L extends LassoLayer, V extends LassoView> {
    * New requests/clear/dispose invalidate pending callbacks. View, map and layer identity
    * checks reject replacements; a stale promise cannot remove newer feedback.
    */
+  private stopHighlightWatch(): void {
+    const watch = this.highlightWatch;
+    this.highlightWatch = null;
+    try { watch?.remove(); } catch (_) {}
+  }
+
   highlight(): void {
+    this.stopHighlightWatch();
     const revision = ++this.revision;
     const target = this.dependencies.readTarget();
     if (!target || target.view.destroyed || target.layer.destroyed || !target.view.map) { this.releaseHighlight(); return; }
     const { view, layer } = target, map = view.map;
     try {
       void Promise.resolve(this.dependencies.whenLayerView(view, layer)).then(layerView => {
-        const live = this.dependencies.readTarget();
-        if (revision !== this.revision || !live || live.view !== view || live.layer !== layer || view.destroyed || layer.destroyed || view.map !== map) return;
-        this.releaseHighlight();
-        const ids = this.dependencies.readObjectIds();
-        if (ids.length) this.handle = layerView.highlight(ids);
+        const apply = () => {
+          const live = this.dependencies.readTarget();
+          if (revision !== this.revision || !live || live.view !== view || live.layer !== layer ||
+            view.destroyed || layer.destroyed || view.map !== map) return;
+          this.releaseHighlight();
+          const ids = this.dependencies.readObjectIds();
+          if (ids.length) this.handle = layerView.highlight(ids);
+        };
+        if (revision !== this.revision) return;
+        if (layerView.updating && layerView.watch && this.dependencies.readObjectIds().length) {
+          try {
+            this.highlightWatch = layerView.watch('updating', updating => {
+              if (updating || revision !== this.revision) return;
+              this.stopHighlightWatch();
+              try { apply(); } catch (_) {}
+            });
+          } catch (_) { /* The immediate highlight can still be attempted. */ }
+        }
+        apply();
       }).catch(() => {});
     } catch (_) { /* Host view/layer may be destroyed before whenLayerView starts. */ }
   }
 
   /** Reusable clear invalidates pending highlight before removing its current handle. */
-  clear(): void { ++this.revision; this.cancelGesture(); this.releaseHighlight(); }
+  clear(): void { ++this.revision; this.cancelGesture(); this.stopHighlightWatch(); this.releaseHighlight(); }
 }

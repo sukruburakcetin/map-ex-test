@@ -356,24 +356,24 @@ export const overrideStyles = `
     /* Track */
     .point-cloud-slider::-webkit-slider-runnable-track {
         height: 3px;
-        background: rgba(255,255,255,0.2);
+        background: var(--mly-theme-border, #638974);
         border-radius: 2px;
     }
 
     .point-cloud-slider::-moz-range-track {
         height: 3px;
-        background: rgba(255,255,255,0.2);
+        background: var(--mly-theme-border, #638974);
         border-radius: 2px;
     }
 
-    /* Thumb (the green circle) */
+    /* Thumb */
     .point-cloud-slider::-webkit-slider-thumb {
         -webkit-appearance: none;
         width: 8px;              /* 👈 smaller */
         height: 8px;
         border-radius: 50%;
-        background: #37d582;
-        border: 1px solid rgba(255,255,255,0.6);
+        background: var(--mly-theme-check, #37d582);
+        border: 1px solid var(--mly-theme-panel, #142126);
         cursor: pointer;
         margin-top: -2.5px;      /* center it */
     }
@@ -382,8 +382,8 @@ export const overrideStyles = `
         width: 8px;
         height: 8px;
         border-radius: 50%;
-        background: #37d582;
-        border: 1px solid rgba(255,255,255,0.6);
+        background: var(--mly-theme-check, #37d582);
+        border: 1px solid var(--mly-theme-panel, #142126);
         cursor: pointer;
     }
 

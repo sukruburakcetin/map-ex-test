@@ -1,3 +1,4 @@
+import type { LassoDepthSummary } from '../features/point-cloud/lassoProjection';
 import type { CoverageAnalysisMeter } from '../features/coverage/coverageAnalysisMeter';
 import type {
   CategoryDisplayMode,
@@ -203,7 +204,10 @@ export interface WidgetState {
   pointCloudExportLoading?: boolean;
   pointCloudLoading?: boolean;
   pointCloudVisible?: boolean;
+  pointCloudCatalog?: { imageId: string; entries: import("../utils/pointCloudUtils").PointCloudCatalogEntry[]; searching: boolean; partial: boolean };
+  pointCloudSceneFocus?: { mode: 'photo' | 'selection' | 'cluster'; count: number };
   pointCloudAvailable?: boolean; // null = unknown, false = no sfm_cluster for this image
+  pointCloudGroundMode: boolean;
   pointCloudColorMode: "rgb" | "elevation";
   pointCloudLength: number;
   pointCloudMaxLength: number;
@@ -214,6 +218,9 @@ export interface WidgetState {
   /** Toggles the SVG drawing overlay on the Mapillary viewer */
   isLassoMode: boolean;
   /** Array of 2D screen coordinates representing the user's drawn polygon */
+  lassoDepth?: LassoDepthSummary;
+  lassoSelectionCount?: number;
+  lassoDepthPicking?: boolean;
   lassoPolygon: [number, number][];
   /** Maps the selected points to ArcGIS FeatureLayer ObjectIDs for highlighting */
   lassoSelectedObjectIds: number[];

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="320" viewBox="0 0 760 320" role="img" aria-labelledby="title desc">
+  <title id="title">Refine a lasso by depth</title>
+  <desc id="desc">A lasso surrounds a sign in the photo. A side view shows a cluster near the sign and separate background points farther from the camera.</desc>
+  <rect width="760" height="320" rx="20" fill="#142b29"/>
+  <path d="M379 24V296" stroke="#456962"/>
+  <g font-family="system-ui, sans-serif" fill="#f5faf7" font-size="20" font-weight="700">
+    <text x="24" y="47">Photo view</text>
+    <text x="404" y="47">3D depth, side view</text>
+  </g>
+  <rect x="24" y="65" width="331" height="205" rx="10" fill="#b7dbe5"/>
+  <path d="M24 168H355V260Q355 270 345 270H34Q24 270 24 260Z" fill="#c5d3a5"/>
+  <path d="M64 270L138 174H164L143 270Z" fill="#737e81"/>
+  <path d="M24 163H355" stroke="#748486" stroke-width="9"/>
+  <path d="M209 148V238" stroke="#3d514d" stroke-width="6"/>
+  <rect x="188" y="117" width="42" height="35" rx="3" fill="#eaa84b" stroke="#576963" stroke-width="2"/>
+  <path d="M178 109L240 109L245 160L222 250H196L178 158Z" fill="#39dbbf" fill-opacity=".23" stroke="#006957" stroke-width="3" stroke-dasharray="6 4"/>
+  <text x="255" y="128" fill="#142b29" font-family="system-ui, sans-serif" font-size="17" font-weight="700">Lasso</text>
+  <path d="M420 172L712 99M420 172L712 237" stroke="#769890" stroke-dasharray="5 5"/>
+  <rect x="510" y="94" width="79" height="149" rx="8" fill="#254d43" stroke="#6bd9b9"/>
+  <g fill="#78e2c3">
+    <circle cx="543" cy="132" r="4"/><circle cx="554" cy="140" r="5"/><circle cx="539" cy="149" r="4"/>
+    <circle cx="555" cy="163" r="4"/><circle cx="548" cy="188" r="4"/><circle cx="553" cy="206" r="4"/>
+  </g>
+  <g fill="#9baead">
+    <circle cx="655" cy="137" r="5"/><circle cx="687" cy="122" r="4"/><circle cx="704" cy="156" r="4"/>
+    <circle cx="675" cy="177" r="4"/><circle cx="703" cy="199" r="5"/><circle cx="648" cy="201" r="4"/>
+  </g>
+  <path d="M409 164L429 172L409 181Z" fill="#f4c36e"/>
+  <g fill="#d8ebe4" font-family="system-ui, sans-serif" font-size="16">
+    <text x="24" y="298">Illustrative reconstruction</text>
+    <text x="404" y="266">Camera</text>
+    <text x="512" y="266">Sign range</text>
+    <text x="638" y="266">Background</text>
+  </g>
+</svg>

@@ -12,7 +12,7 @@ export type PointCloudCalibrationControlsProps = Pick<InfoBoxProps, 'showCalibra
  * Runtime owns alignment offsets and scene updates. InfoBox retains cloud visibility and supplies
  * the existing shared joystick style for compatibility with legacy style layouts.
  */
-export const PointCloudCalibrationControls: React.FC<PointCloudCalibrationControlsProps> = ({ showCalibrationPanel, nudgeStep, onToggleCalibrationPanel, onJoystickNudge, onResetCalibration, onSetNudgeStep }) => { const { t, locale } = useWidgetLocale(); return (
+export const PointCloudCalibrationControls: React.FC<PointCloudCalibrationControlsProps> = ({ showCalibrationPanel, nudgeStep, onToggleCalibrationPanel, onJoystickNudge, onResetCalibration, onSetNudgeStep }) => { const { t, owned } = useWidgetLocale(); return (
 <div className="mly-cloud-calibration"
               style={calibrationPanelStyle(showCalibrationPanel)}
             >
@@ -41,34 +41,34 @@ export const PointCloudCalibrationControls: React.FC<PointCloudCalibrationContro
                   {/* Micro D-Pad */}
                   <div style={calibrationPadStyle}>
                     <div />
-                    <button onClick={() => onJoystickNudge?.("y", 1)} style={calibrationNudgeButtonStyle}>
-                      ▲
+                    <button type="button" aria-label={owned("Nudge Forward")} aria-keyshortcuts="T" onClick={() => onJoystickNudge?.("y", 1)} style={calibrationNudgeButtonStyle}>
+                      ▲ <kbd aria-hidden="true">T</kbd>
                     </button>
                     <div />
-                    <button onClick={() => onJoystickNudge?.("x", -1)} style={calibrationNudgeButtonStyle}>
-                      ◀
+                    <button type="button" aria-label={owned("Nudge Left")} aria-keyshortcuts="F" onClick={() => onJoystickNudge?.("x", -1)} style={calibrationNudgeButtonStyle}>
+                      ◀ <kbd aria-hidden="true">F</kbd>
                     </button>
                     <button className="mly-text-action mly-calibration-reset"
                       title={t('uiResetCalibration')} aria-label={t('uiResetCalibration')} onClick={onResetCalibration}
                       style={calibrationResetStyle}
                     >
                        {t('uiRst')} </button>
-                    <button onClick={() => onJoystickNudge?.("x", 1)} style={calibrationNudgeButtonStyle}>
-                      ▶
+                    <button type="button" aria-label={owned("Nudge Right")} aria-keyshortcuts="H" onClick={() => onJoystickNudge?.("x", 1)} style={calibrationNudgeButtonStyle}>
+                      ▶ <kbd aria-hidden="true">H</kbd>
                     </button>
                     <div />
-                    <button onClick={() => onJoystickNudge?.("y", -1)} style={calibrationNudgeButtonStyle}>
-                      ▼
+                    <button type="button" aria-label={owned("Nudge Back")} aria-keyshortcuts="G" onClick={() => onJoystickNudge?.("y", -1)} style={calibrationNudgeButtonStyle}>
+                      ▼ <kbd aria-hidden="true">G</kbd>
                     </button>
                     <div />
                   </div>
 
                   {/* Vertical Z-controls */}
                   <div style={calibrationVerticalRowStyle}>
-                    <button className="mly-text-action" onClick={() => onJoystickNudge?.("z", -1)} style={calibrationVerticalButtonStyle}>
-                       {t('uiZ')} </button>
-                    <button className="mly-text-action" onClick={() => onJoystickNudge?.("z", 1)} style={calibrationVerticalButtonStyle}>
-                       {t('uiZ2')} </button>
+                    <button className="mly-text-action" type="button" aria-label={owned("Nudge Down")} aria-keyshortcuts="V" onClick={() => onJoystickNudge?.("z", -1)} style={calibrationVerticalButtonStyle}>
+                       {t('uiZ')} <kbd aria-hidden="true">V</kbd></button>
+                    <button className="mly-text-action" type="button" aria-label={owned("Nudge Up")} aria-keyshortcuts="R" onClick={() => onJoystickNudge?.("z", 1)} style={calibrationVerticalButtonStyle}>
+                       {t('uiZ2')} <kbd aria-hidden="true">R</kbd></button>
                   </div>
                 </div>
               )}

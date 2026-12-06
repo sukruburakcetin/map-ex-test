@@ -1,3 +1,5 @@
+export type PointCloudScope = 'capture' | 'street' | 'nearby' | 'area';
+
 /** Live host surface; sequence positions are borrowed from the captured frame state. */
 export interface PointCloudAcquisitionView { type?: string; destroyed?: boolean; map?: unknown; }
 export interface PointCloudSequencePosition { id: string; lon: number; lat: number; }
@@ -17,6 +19,7 @@ export interface PointCloudLoadSession<V> {
   sequenceImages: PointCloudSequencePosition[];
   automatic: boolean;
   forceDiscovery: boolean;
+  scope?: PointCloudScope;
   signal: AbortSignal;
   /** Commit/progress guard: includes abort, host map existence and live image/view identity. */
   current(): boolean;
@@ -24,6 +27,7 @@ export interface PointCloudLoadSession<V> {
   finishProgress(): void;
 }
 export interface PointCloudAcquisitionDependencies<V, R> {
+  defaultScope?: PointCloudScope;
   read(): PointCloudAcquisitionState<V>;
   readSequence(): { complete: PointCloudSequencePosition[] | null; sequenceId: string | null };
   nearby(sequenceId: string, imageId: string, signal: AbortSignal): Promise<PointCloudSequencePosition[]>;
@@ -136,7 +140,7 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
    * Abort the current transport before waiting. Native/worker work must settle;
    * a replacement is never allowed to overlap the previous map-edit barrier.
    */
-  async load(automatic = false, forceDiscovery = false): Promise<void> {
+  async load(automatic = false, forceDiscovery = false, scope = this.dependencies.defaultScope ?? 'street'): Promise<void> {
     const { imageId, view } = this.dependencies.read();
     const version = this.queueVersion = (this.queueVersion || 0) + 1;
     const previous = this.task;
@@ -144,7 +148,7 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
     if (previous) await previous.catch(() => {});
     const live = this.dependencies.read();
     if (version !== this.queueVersion || imageId !== live.imageId || view !== live.view) return;
-    const task = (async () => { await this.perform(automatic, forceDiscovery); await this.dependencies.waitForMapEdits(); })();
+    const task = (async () => { await this.perform(automatic, forceDiscovery, scope); await this.dependencies.waitForMapEdits(); })();
     this.task = task;
     try { await task; } finally { if (this.task === task) this.task = null; }
   }
@@ -153,7 +157,7 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
    * Abort suppresses success/progress. Error reporting intentionally uses the old
    * revision/image/view guard without the abort test, so current timeouts are shown.
    */
-  private async perform(automatic: boolean, forceDiscovery: boolean): Promise<void> {
+  private async perform(automatic: boolean, forceDiscovery: boolean, scope: PointCloudScope): Promise<void> {
     const { view, imageId, sequenceImages } = this.dependencies.read();
     if (!view?.map || view.destroyed || !imageId) return;
     if (view.type !== '3d') { this.dependencies.onWrongView(); return; }
@@ -166,7 +170,7 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
     };
     let progressEnabled = true;
     const session: PointCloudLoadSession<V> = {
-      imageId, view, sequenceImages, automatic, forceDiscovery, signal: controller.signal,
+      imageId, view, sequenceImages, automatic, forceDiscovery, ...(scope !== 'street' ? { scope } : {}), signal: controller.signal,
       current: () => relevant() && !controller.signal.aborted && !!view.map,
       finishProgress: () => { progressEnabled = false; },
     };
@@ -176,7 +180,8 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
     try {
       const sequence = this.dependencies.readSequence();
       let corridor = sequence.complete || sequenceImages;
-      if (!sequence.complete && sequence.sequenceId) {
+      const needsSequence = scope === 'street' || scope === 'area';
+      if (needsSequence && !sequence.complete && sequence.sequenceId) {
         try {
           const nearby = await this.dependencies.nearby(sequence.sequenceId, imageId, controller.signal);
           if (nearby.length) corridor = nearby;
@@ -186,7 +191,7 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
         }
       }
       if (!session.current()) return;
-      this.dependencies.onContext(imageId, corridor);
+      if (needsSequence) this.dependencies.onContext(imageId, corridor);
       const result = await this.dependencies.loadTransport(session, corridor, status => {
         if (!progressEnabled || !session.current()) return;
         this.dependencies.onProgress(status, session);

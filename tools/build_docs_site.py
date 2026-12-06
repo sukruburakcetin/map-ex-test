@@ -45,6 +45,8 @@ def rewrite_source_links(markdown, source, dest, published, repo, ref):
             address = posixpath.relpath(published[resolved], posixpath.dirname(dest) or ".")
         elif resolved == README:
             address = posixpath.relpath("index.md", posixpath.dirname(dest) or ".")
+        elif resolved.startswith("website/assets/") and (ROOT / resolved).is_file():
+            address = posixpath.relpath(resolved.removeprefix("website/"), posixpath.dirname(dest) or ".")
         elif resolved.lower().endswith(".md"):
             raise ValueError(f"{source} links to an unpublished document: {resolved}")
         else:

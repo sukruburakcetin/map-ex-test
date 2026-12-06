@@ -15,12 +15,15 @@ export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ 
   const pointCount = measurePoints?.length ?? 0;
   return (
 <div
+              className="mly-cloud-tool-card"
               style={cloudMeasurePanelStyle(isMeasureMode)}
             >
               <button className="mly-text-action"
                 onClick={onToggleMeasureMode}
                 aria-pressed={!!isMeasureMode}
                 title={t('uiToggle3dTapeMeasure')}
+                type="button"
+                data-cloud-tool-toggle=""
                 style={cloudToolToggleStyle}
               >
                 <span className="mly-tool-heading" style={cloudMeasureHeadingStyle(isMeasureMode)}>
@@ -46,7 +49,8 @@ export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ 
                   {pointCount > 0 && (
                     <button className="mly-text-action"
                       onClick={onClearMeasurement}
-                      style={cloudToolClearStyle}
+                      data-cloud-clear=""
+                    style={cloudToolClearStyle}
                     >
                        {t('uiClear')} </button>
                   )}
@@ -62,11 +66,15 @@ export type PointCloudLassoToolsProps = Pick<InfoBoxProps, 'isLassoMode' | 'onTo
  */
 export const PointCloudLassoTools: React.FC<PointCloudLassoToolsProps> = ({ isLassoMode, onToggleLassoMode, onClearLasso }) => { const { t, locale } = useWidgetLocale(); return (
 <div
+              className="mly-cloud-tool-card"
               style={cloudLassoPanelStyle(isLassoMode)}
             >
               <button className="mly-text-action"
                 onClick={onToggleLassoMode}
+                aria-pressed={!!isLassoMode}
                 title={t('uiToggleLassoPointSelection')}
+                type="button"
+                data-cloud-tool-toggle=""
                 style={cloudToolToggleStyle}
               >
                 <span className="mly-tool-heading" style={cloudLassoHeadingStyle(isLassoMode)}>
@@ -89,6 +97,7 @@ export const PointCloudLassoTools: React.FC<PointCloudLassoToolsProps> = ({ isLa
                 <div style={cloudToolHelpStyle}>
                    {t('uiDrawOnImageToSelect')} <button className="mly-text-action"
                     onClick={onClearLasso}
+                    data-cloud-clear=""
                     style={cloudToolClearStyle}
                   >
                      {t('uiClear')} </button>
@@ -104,12 +113,15 @@ export type PointCloudSightToolsProps = Pick<InfoBoxProps, 'isSightMode' | 'sigh
  */
 export const PointCloudSightTools: React.FC<PointCloudSightToolsProps> = ({ isSightMode, sightObserver, sightTargets, onToggleSightMode, onClearSight }) => { const { t, owned } = useWidgetLocale(); return (
 <div
+              className="mly-cloud-tool-card"
               style={cloudSightPanelStyle(isSightMode)}
             >
               <button className="mly-text-action"
                 onClick={onToggleSightMode}
                 aria-pressed={!!isSightMode}
                 title={t('uiToggle3dLineOfSight')}
+                type="button"
+                data-cloud-tool-toggle=""
                 style={cloudToolToggleStyle}
               >
                 <span className="mly-tool-heading" style={cloudSightHeadingStyle(isSightMode)}>
@@ -135,7 +147,8 @@ export const PointCloudSightTools: React.FC<PointCloudSightToolsProps> = ({ isSi
                   {(sightObserver || (sightTargets && sightTargets.length > 0)) && (
                     <button className="mly-text-action"
                       onClick={onClearSight}
-                      style={cloudToolClearStyle}
+                      data-cloud-clear=""
+                    style={cloudToolClearStyle}
                     >
                        {t('uiClear')} </button>
                   )}
@@ -151,11 +164,15 @@ export type PointCloudViewshedToolsProps = Pick<InfoBoxProps, 'isViewshedMode' |
  */
 export const PointCloudViewshedTools: React.FC<PointCloudViewshedToolsProps> = ({ isViewshedMode, onToggleViewshedMode, onClearViewshed }) => { const { t, locale } = useWidgetLocale(); return (
 <div
+              className="mly-cloud-tool-card"
               style={cloudViewshedPanelStyle(isViewshedMode)}
             >
               <button className="mly-text-action"
                 onClick={onToggleViewshedMode}
+                aria-pressed={!!isViewshedMode}
                 title={t('uiToggle3dViewshedBlindSpotAnalysis')}
+                type="button"
+                data-cloud-tool-toggle=""
                 style={cloudToolToggleStyle}
               >
                 <span className="mly-tool-heading" style={cloudViewshedHeadingStyle(isViewshedMode)}>
@@ -175,6 +192,7 @@ export const PointCloudViewshedTools: React.FC<PointCloudViewshedToolsProps> = (
                 <div style={cloudToolHelpStyle}>
                    {t('uiClickCloudToCalculateBlindSpots')} <button className="mly-text-action"
                     onClick={onClearViewshed}
+                    data-cloud-clear=""
                     style={cloudToolClearStyle}
                   >
                      {t('uiClear')} </button>

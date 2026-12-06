@@ -409,6 +409,150 @@ export const infoTaskNavigationCss = `
   overflow-wrap: anywhere;
 }
 .mly-info-panel .mly-task-content .mly-cloud-tools { border: 0; padding-inline: 0; background: transparent; }
+.mly-info-panel .mly-cloud-navigation .mly-task-link {
+  min-height: 28px;
+  padding-block: 3px;
+  font-weight: 600;
+}
+.mly-info-panel .mly-cloud-active-tool {
+  display: block;
+  font-size: 9px;
+  font-weight: 400;
+  color: var(--mly-theme-muted, #a6cabc);
+}
+.mly-info-panel .mly-task-content.mly-info-point-cloud {
+  box-sizing: border-box;
+  padding-block: 4px 8px;
+}
+.mly-info-panel .mly-task-content.mly-info-point-cloud.mly-cloud-settings {
+  display: grid;
+  gap: 5px;
+}
+.mly-info-panel .mly-cloud-settings > :is(button, div) {
+  width: 100% !important;
+  margin-block: 0 !important;
+  box-sizing: border-box;
+}
+.mly-info-panel .mly-cloud-shortcut-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  min-height: 26px;
+  padding: 3px 4px;
+  text-align: start;
+  font: inherit;
+  font-size: 10px;
+}
+.mly-info-panel .mly-info-point-cloud button.mly-cloud-shortcut-switch[aria-checked="true"] {
+  background: var(--mly-theme-hover, #24533d) !important;
+}
+.mly-info-panel .mly-cloud-shortcut-switch[aria-checked="true"] kbd {
+  background: var(--mly-theme-primary, #007747);
+  color: white;
+}
+.mly-info-panel .mly-cloud-settings kbd {
+  display: inline-block;
+  padding-inline: 2px;
+  border-radius: 3px;
+  background: var(--mly-theme-panel, #142126);
+  font: inherit;
+  font-family: monospace;
+  font-size: 9px;
+  white-space: nowrap;
+}
+.mly-info-panel .mly-cloud-calibration button kbd { padding-inline: 0; font-size: 7px; background: transparent; }
+.mly-info-panel .mly-cloud-shortcuts {
+  font-size: 10px;
+  line-height: 1.35;
+}
+.mly-info-panel .mly-cloud-shortcuts summary { cursor: pointer; padding-block: 3px; }
+.mly-info-panel .mly-cloud-shortcuts dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px;
+  margin: 3px 0 4px;
+}
+.mly-info-panel .mly-cloud-shortcuts dd { margin: 0; overflow-wrap: anywhere; }
+.mly-info-panel .mly-cloud-export {
+  display: grid;
+  gap: 5px;
+}
+.mly-info-panel button.mly-cloud-export-button {
+  min-height: 27px;
+  padding-block: 2px;
+  font-size: 10px;
+}
+.mly-info-panel .mly-info-point-cloud :is(button, select):not(.mly-task-link, .mly-coverage-action, [data-cloud-tool-toggle]) {
+  background: var(--mly-theme-control, #18382b) !important;
+  color: var(--mly-theme-text, #effaf4) !important;
+  border: 1px solid var(--mly-theme-border, #5d8871) !important;
+  border-radius: 4px;
+  box-shadow: none;
+}
+.mly-info-panel .mly-info-point-cloud button[data-cloud-clear] {
+  color: var(--mly-theme-danger, #ffb6a6) !important;
+}
+.mly-info-panel .mly-info-point-cloud button:not(.mly-task-link, .mly-coverage-action, [data-cloud-tool-toggle]):enabled:hover,
+.mly-info-panel .mly-info-point-cloud button[aria-pressed="true"]:not([data-cloud-tool-toggle]) {
+  background: var(--mly-theme-hover, #24533d) !important;
+}
+.mly-info-panel .mly-info-point-cloud :is(button, select):disabled { opacity: 0.55; cursor: default; }
+.mly-info-panel .mly-info-point-cloud :is(button, input, select, summary):focus-visible {
+  outline: 2px solid var(--mly-theme-text, #effaf4);
+  outline-offset: -2px;
+}
+.mly-info-panel .mly-cloud-tool-card {
+  background: var(--mly-theme-control, #18382b) !important;
+  border-color: var(--mly-theme-border, #5d8871) !important;
+  box-shadow: none !important;
+}
+.mly-info-panel .mly-cloud-tool-card:has([aria-pressed="true"]) {
+  border-color: var(--mly-theme-primary, #007747) !important;
+}
+.mly-info-panel .mly-cloud-tool-card .mly-tool-heading { color: var(--mly-theme-text, #effaf4) !important; }
+.mly-info-panel .mly-cloud-depth input[type="range"] { accent-color: var(--mly-theme-primary, #007747); }
+.mly-info-panel .mly-task-content .mly-cloud-tool-list { margin: 0; padding: 0; gap: 4px; }
+.mly-info-panel .mly-cloud-tool-list > * { box-sizing: border-box; }
+.mly-info-panel .mly-cloud-tool-list > .mly-cloud-lasso-actions {
+  display: grid;
+  gap: 4px;
+  padding-inline: 0 !important;
+}
+.mly-info-panel .mly-cloud-page-heading {
+  margin: 0 0 4px;
+  padding-inline: 3px;
+  line-height: 1.25;
+  font-size: 11px;
+  font-weight: 650;
+}
+.mly-info-panel .mly-drilldown-action-help {
+  margin: 0;
+  color: var(--mly-theme-muted, #b9d4c4);
+  font-size: 10px;
+  line-height: 1.3;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.mly-info-panel .mly-cloud-focus-actions button {
+  min-height: 26px;
+  padding-block: 2px;
+  font-size: 10px;
+}
+.mly-info-panel .mly-cloud-depth {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 10px;
+}
+.mly-info-panel .mly-cloud-depth input[type="range"] { display: block; width: 100%; margin: 0; }
+.mly-info-panel .mly-cloud-depth button {
+  min-width: 0;
+  min-height: 26px;
+  padding: 2px;
+  font: inherit;
+  overflow-wrap: normal;
+}
 @media (max-width: 480px), (any-pointer: coarse) {
   .mly-info-panel { font-size: 10px; }
   .mly-info-panel :is(.mly-info-toggle, .mly-task-back) { font-size: 11px; }

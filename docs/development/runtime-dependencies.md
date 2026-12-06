@@ -7,10 +7,12 @@ First follow the installation guide's [directory verification](../installation.m
 **Experience Builder 1.21 (pnpm):**
 
 ```sh
-pnpm add --save-exact mapillary-js@4.1.2 pbf@5.1.2 @mapbox/vector-tile@3.0.0 pako@2.2.0
+pnpm add --save-exact mapillary-js@4.1.2 pbf@5.2.1 @mapbox/vector-tile@3.0.0 pako@2.2.0
 ```
 
 If the client package is a pnpm workspace root, use the explicit workspace-root variant in the installation guide.
+
+For Experience Builder 1.18–1.20, see the [older npm-based host instructions](../installation.md#older-npm-based-hosts) for the 4.6 dependency set. To try the 5.0 source in a separate npm host, use the [5.0 compatibility testing command](../installation.md#install-with-npm-for-50-compatibility-testing).
 
 Use exact versions and keep the host lockfile so the installation is reproducible.
 

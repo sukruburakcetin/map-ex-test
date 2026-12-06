@@ -13,6 +13,7 @@ export const CoverageAnalysisTrigger: React.FC<CoverageAnalysisTriggerProps> = p
  const { t, presentation } = useWidgetLocale();
 
   const { currentZoom, jimuMapViewZoom, turboPointsAvailable, coverageAnalysisLoading, coverageResult, onRunCoverageAnalysis, turboMinZoom } = props;
+  const helpId = React.useId();
   const meter = props.coverageAnalysisMeter;
   const seconds = useCoverageAnalysisSeconds(meter?.kind === 'cooldown' ? meter : undefined) ?? 0;
   const zoom = currentZoom ?? jimuMapViewZoom ?? 0;
@@ -33,21 +34,27 @@ export const CoverageAnalysisTrigger: React.FC<CoverageAnalysisTriggerProps> = p
     : noPoints ? t('uiWaitingForCoverage')
     : coverageResult ? t('uiRunNewAnalysis') : t('uiAnalyseCoverage');
 
+  const showHelp = canRun && !coverageResult && !props.coverageAnalysisOfferSmallerArea;
+
   return (
     <React.Fragment>
       {/* Coverage Analysis button */}
       <div
-        className="mly-coverage-analysis-trigger" style={coverageAnalysisTriggerRowStyle}
+        className="mly-coverage-analysis-trigger" style={showHelp ? { ...coverageAnalysisTriggerRowStyle, display: "grid", gap: 4 } : coverageAnalysisTriggerRowStyle}
       >
         <button className="mly-coverage-analysis-button mly-coverage-action"
           type="button" disabled={!canRun} aria-busy={!!coverageAnalysisLoading}
           onClick={onRunCoverageAnalysis}
           aria-label={label}
+          aria-describedby={showHelp ? helpId : undefined}
           title={canRun || seconds > 0 ? label : tooltip}
         >
           {coverageAnalysisLoading && <span className="mly-coverage-analysis-spinner" aria-hidden="true" style={coverageAnalysisTriggerSpinnerStyle} />}
           <span className="mly-coverage-analysis-label">{label}</span>
         </button>
+        {showHelp && <p id={helpId} className="mly-drilldown-action-help">
+          <OwnedMessage source="Checks street imagery in this map area." />
+        </p>}
       </div>
       {props.coverageAnalysisOfferSmallerArea && props.onRunSmallerCoverageAnalysis && !coverageAnalysisLoading && (
         <div className="mly-coverage-retry">

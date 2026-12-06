@@ -2,6 +2,7 @@
 
 ## Choose your path
 
+- [Illustrated Quick Start](user-guide/quick-start.md)
 - [Open your first capture](getting-started.md)
 - [Use the widget](user-guide/README.md) or [troubleshoot a problem](troubleshooting.md)
 - [Make a contribution](../CONTRIBUTING.md) or [customize and maintain Mapillary Explorer](widget-development.md)

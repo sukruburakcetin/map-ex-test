@@ -12,6 +12,7 @@ export interface AdaptiveDisplayState {
   adaptive: boolean;
   toolsActive: boolean;
   groundHeight?: number;
+  focusExpression?: string;
 }
 export type DisplayExpression = (count: number, adaptive: boolean, moving: boolean, toolsActive: boolean, groundHeight?: number) => string;
 
@@ -36,7 +37,8 @@ export class PointCloudAdaptiveDisplay {
   update(): void {
     const state = this.read(), { layer, view } = state;
     if (!layer || layer.destroyed || !view || view.destroyed || view !== state.ownerView) return;
-    const expression = this.expression(state.count, state.adaptive, this.moving, state.toolsActive, state.groundHeight);
+    const base = this.expression(state.count, state.adaptive, this.moving, state.toolsActive || !!state.focusExpression, state.groundHeight);
+    const expression = state.focusExpression ? `(${base}) AND (${state.focusExpression})` : base;
     if (layer.definitionExpression !== expression) layer.definitionExpression = expression;
     if (!state.adaptive) { this.dispose(); return; }
     if (this.view !== view && typeof view.watch === 'function') {

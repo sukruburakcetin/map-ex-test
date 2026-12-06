@@ -57,6 +57,7 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Get started:
+      - Quick Start: docs/user-guide/quick-start.md
       - First capture: docs/getting-started.md
       - Install and configure: docs/installation.md
       - Troubleshooting: docs/troubleshooting.md

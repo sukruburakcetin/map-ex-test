@@ -10,6 +10,21 @@ The current development and installer-testing target is **ArcGIS Experience Buil
 
 Follow [Esri's installation guide](https://developers.arcgis.com/experience-builder/guide/install-guide/) and check its [release matrix](https://developers.arcgis.com/experience-builder/guide/release-versions/) if installing a different host version.
 
+### Older npm-based hosts
+
+For **Experience Builder Developer Edition 1.18, 1.19, or 1.20**, start with **Mapillary Explorer 4.6.0** and the Node.js version Esri specifies for your host. The 4.6 release targets 1.18 and reports testing on 1.19 and 1.20. The 5.0 source in this guide targets 1.21. Installing its dependencies with npm is possible for compatibility testing, but 5.0 compatibility with these older hosts is unverified. [4.6 compatibility guide](https://github.com/sukruburakcetin/mapillary-explorer/blob/v4.6.0/COMPATIBILITY.md) · [Esri release matrix](https://developers.arcgis.com/experience-builder/guide/release-versions/)
+
+1. Install the older host’s base dependencies with `npm ci` in its **server** and **client** folders using the supplied lockfiles. Follow Esri’s instructions for that host release.
+2. Copy the [4.6.0 widget source](https://github.com/sukruburakcetin/mapillary-explorer/tree/v4.6.0) into `client/your-extensions/widgets/mapillary-explorer`.
+3. From the older host’s **client** folder, install the 4.6 dependency set:
+
+   ```sh
+   npm install --save-exact mapillary-js@4.1.2 pbf@4.0.1 @mapbox/vector-tile@2.0.4
+   ```
+
+   The 4.6 guide uses the Pako version resolved transitively by its dependencies. Keep that host’s `package-lock.json` with its `package.json`. [4.6 development guide](https://github.com/sukruburakcetin/mapillary-explorer/blob/v4.6.0/CONTRIBUTING.md)
+4. Run `npm start` in separate terminals for **server** and **client**. Open **https://localhost:3001/** and verify the widget and its map connection.
+
 ## 2. Install the host
 
 Download and extract a fresh Developer Edition folder. Follow Esri's instructions to register a Client ID, configure your organization and trust the development certificate. Do not copy `node_modules` or host package/lockfiles from a different host version.
@@ -83,16 +98,16 @@ node -e "const p=require('./package.json'); if(p.name!=='exb-client') throw new 
 
 Continue only if the printed path is the intended installation's `client` folder and the package is `exb-client` at the expected version. If it fails, correct the directory first; do not run `npm init` or create a new package in that location.
 
-### Install with pnpm
+### Install with pnpm on Experience Builder 1.21
 
 ```sh
-pnpm add --save-exact mapillary-js@4.1.2 pbf@5.1.2 @mapbox/vector-tile@3.0.0 pako@2.2.0
+pnpm add --save-exact mapillary-js@4.1.2 pbf@5.2.1 @mapbox/vector-tile@3.0.0 pako@2.2.0
 ```
 
 If pnpm specifically reports `ERR_PNPM_ADDING_TO_ROOT`, you are in a pnpm workspace root. Confirm this is the intended host `client` package, then explicitly target that root:
 
 ```sh
-pnpm add --workspace-root --save-exact mapillary-js@4.1.2 pbf@5.1.2 @mapbox/vector-tile@3.0.0 pako@2.2.0
+pnpm add --workspace-root --save-exact mapillary-js@4.1.2 pbf@5.2.1 @mapbox/vector-tile@3.0.0 pako@2.2.0
 ```
 
 Do not bypass this by disabling root checks globally. If pnpm says the directory is not a workspace, use the ordinary `pnpm add` command above instead.
@@ -106,6 +121,17 @@ Check the installed dependencies in `client`:
 ```sh
 pnpm list mapillary-js pbf @mapbox/vector-tile pako --depth=0
 ```
+
+### Install with npm for 5.0 compatibility testing
+
+Use this only when testing the **5.0 source** in a separate npm-based host copy. From that host’s **client** folder:
+
+```sh
+npm install --save-exact mapillary-js@4.1.2 pbf@5.2.1 @mapbox/vector-tile@3.0.0 pako@2.2.0
+npm ls mapillary-js pbf @mapbox/vector-tile pako --depth=0
+```
+
+Keep the npm host’s `package-lock.json`. Verify compilation, imagery tiles, and point-cloud decoding on that host before deploying. For a regular 1.18–1.20 installation, use the [4.6 setup above](#older-npm-based-hosts).
 
 All four packages should be listed as direct dependencies of **this `exb-client` package**, with the reviewed versions. Keep its `package.json` and lockfile together when sharing the host setup.
 

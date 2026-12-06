@@ -9,6 +9,8 @@ Open the Experience Builder app and look for Mapillary Explorer. Your app builde
 
 ## Find a specific task
 
+- [Illustrated Quick Start for Street Coverage and Point Cloud](quick-start.md)
+
 - [Analyze street coverage and plan a capture route](street-coverage.md)
 
 - [Read image information](image-information.md)

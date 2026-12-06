@@ -136,7 +136,7 @@ import { nativeCoverageStyle, type CoverageQualityBand } from "../features/cover
 import { orderCoverageLayers, replaceNativeCoverage } from "../features/coverage/nativeCoverageLayers";
 import { organizationFilterId } from "../utils/organizationFilter";
 import { OrganizationNameLookup } from "../features/coverage/organizationNameLookup";
-import { loadPointCloud, PointCloudClusterCache, diffPointCloudFeatures, summarizePointCloud, pointCloudDisplayExpression, buildPointCloudPly, buildPointCloudLas } from "../utils/pointCloudUtils";
+import { discoverPointCloudCatalog, clusterKey, loadPointCloud, PointCloudClusterCache, diffPointCloudFeatures, summarizePointCloud, pointCloudDisplayExpression, buildPointCloudPly, buildPointCloudLas } from "../utils/pointCloudUtils";
 import { PointCloudAdaptiveDisplay } from '../features/point-cloud/PointCloudAdaptiveDisplay';
 import { NativeTileHighlightCache } from "../features/coverage/NativeTileHighlightCache";
 import { TileSequenceHighlights } from "../features/coverage/TileSequenceHighlights";
@@ -202,10 +202,11 @@ import { PointCloudRings } from '../features/point-cloud/PointCloudRings';
 import { PointCloudViewshed } from '../features/point-cloud/PointCloudViewshed';
 import { PointCloudSight } from '../features/point-cloud/PointCloudSight';
 import { PointCloudLasso } from '../features/point-cloud/PointCloudLasso';
-import { selectLassoIndices } from '../features/point-cloud/lassoProjection';
+import { pointCloudFocusExpression } from '../features/point-cloud/pointCloudSceneFocus';
+import { selectLassoIndices, suggestLassoDepthRange, pickLassoDepth, type LassoDepthCandidate, type LassoDepthRange } from '../features/point-cloud/lassoProjection';
 import { PointCloudMeasurement } from '../features/point-cloud/PointCloudMeasurement';
 import { PointCloudAcquisition } from '../features/point-cloud/PointCloudAcquisition';
-import type { PointCloudLoadSession } from '../features/point-cloud/PointCloudAcquisition';
+import type { PointCloudLoadSession, PointCloudScope } from '../features/point-cloud/PointCloudAcquisition';
 import { PointCloudMapLayer } from '../features/point-cloud/PointCloudMapLayer';
 import { PointCloudViewerRenderer } from '../features/point-cloud/PointCloudViewerRenderer';
 import type { PointCloudResult, PointCloudPoint } from "../utils/pointCloudUtils";
@@ -1402,9 +1403,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private _mapClickRevision = 0;
 
   // Point Cloud Variables
+  private _pointCloudCatalogController?: AbortController;
+  private pointCloudRequestedScope?: { imageId: string; scope: PointCloudScope };
   private _pointCloudCache = new PointCloudClusterCache();
   /** Bind lazy host adapters once; construction starts no network, timer or SDK work. */
   private _pointCloudAcquisition = new PointCloudAcquisition<__esri.MapView | __esri.SceneView, PointCloudResult>({
+    defaultScope: "capture",
     read: () => ({
       view: this.state.jimuMapView?.view, imageId: this.state.imageId, sequenceImages: this.state.sequenceImages,
       fullscreen: this.state.isFullscreen, visible: !!this.state.pointCloudVisible, loading: !!this.state.pointCloudLoading,
@@ -1412,11 +1416,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }),
     readSequence: () => ({ complete: this._liveSequenceFrames.complete, sequenceId: this.state.sequenceId }),
     nearby: (id, imageId, signal) => this._sequenceDemand.corridor(id, imageId, signal, (a, b) => distanceMeters(a.lat, a.lon, b.lat, b.lon)),
-    loadTransport: (session, corridor, onProgress) => loadPointCloud(session.imageId, this.accessToken, {
-      signal: session.signal, cache: this._pointCloudCache, forceDiscovery: session.forceDiscovery, frustumCrop: false,
-      cropLengthMeters: POINT_CLOUD_CONFIG.FETCH_LENGTH, cropWidthMeters: POINT_CLOUD_CONFIG.FETCH_WIDTH,
-      sequenceImages: corridor.map(image => ({ id: image.id, lon: image.lon, lat: image.lat })), onProgress,
-    }),
+    loadTransport: (session, corridor, onProgress) => {
+      const scope = session.scope ?? "street";
+      this.pointCloudRequestedScope = { imageId: session.imageId, scope };
+      return loadPointCloud(session.imageId, this.accessToken, {
+        signal: session.signal, cache: this._pointCloudCache, forceDiscovery: session.forceDiscovery, frustumCrop: false,
+        scope, cropLengthMeters: POINT_CLOUD_CONFIG.FETCH_LENGTH, cropWidthMeters: POINT_CLOUD_CONFIG.FETCH_WIDTH,
+        sequenceImages: corridor.map(image => ({ id: image.id, lon: image.lon, lat: image.lat })), onProgress,
+      });
+    },
     onContext: (imageId, points) => { this._pointCloudSequenceContext = { imageId, points }; },
     onContextError: error => console.warn('[Mapillary cloud] Nearby sequence context unavailable; using known image positions:', error),
     onStart: () => this.setState({ pointCloudLoading: true, pointCloudAvailable: undefined }),
@@ -1429,7 +1437,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     },
     onFinish: () => this.setState({ pointCloudLoading: false }),
     onWrongView: () => this.showToast(this._t('appPointCloudIsOnlyAvailableIn3dMapMode')),
-    onPrevious: previous => this.setState({ pointCloudPrevious: previous }),
+    onPrevious: previous => {
+      if (previous) this._pointCloudCatalogController?.abort();
+      this.setState({ pointCloudPrevious: previous });
+    },
     onCloseForBrowsing: () => {
       this.clearPointCloud(true);
       this.showToast(this._t('appPointCloudClosedForBrowsingChooseAutoFollowIn'), 3500);
@@ -1587,6 +1598,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     dismissProgress: () => this._toastNotifications.dismiss("point-cloud-progress"),
     cancelNudge: () => this._debouncedNudgeRender?.cancel?.(),
     clearViewerData: () => {
+      this._pointCloudCatalogController?.abort();
+      if (this.state.pointCloudCatalog) this.setState({ pointCloudCatalog: undefined });
+      this.clearPointCloudSceneFocus?.();
       this.highlightPointCloudMapSelection(null);
       this._pointCloudSequenceContext = null;
       this.removeViewerPointCloudRenderer(); this._filteredPointCloudPoints = [];
@@ -2002,6 +2016,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     pointCloudFollowImages: false,
     pointCloudAdaptive: false,
     pointCloudColorMode: "rgb",
+    pointCloudGroundMode: false,
     isSightMode: false,
     sightObserver: null,
     sightTargets: [],
@@ -6818,13 +6833,61 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   };
 
   /** Forward load intent; acquisition serializes transport and waits for pending map edits. */
-  private loadPointCloudLayer = (isAutoLoading: boolean = false, forceDiscovery = false) =>
-    this._pointCloudAcquisition.load(isAutoLoading, forceDiscovery);
+  private loadPointCloudLayer = (isAutoLoading: boolean = false, forceDiscovery = false, scope?: PointCloudScope) =>
+    this._pointCloudAcquisition.load(isAutoLoading, forceDiscovery, scope);
+
+  private retryPointCloud = () => {
+    this._pointCloudAcquisition.resetFailures();
+    const request = this.pointCloudRequestedScope;
+    const scope = request?.imageId === this.state.imageId ? request?.scope : undefined;
+    this.setState({ pointCloudAutoPaused: false }, () => void this.loadPointCloudLayer(false, true, scope));
+  };
 
   /** Acquisition has validated request identity; apply its result synchronously through the feature. */
   private acceptPointCloudResult(result: PointCloudResult | null, session: PointCloudLoadSession<__esri.MapView | __esri.SceneView>): void {
     this._pointCloudResult.apply(result, session);
+    if (result && this._pointCloudAcquisition.result === result) this.refreshPointCloudCatalog?.(result, session);
   }
+
+  private refreshPointCloudCatalog(result: PointCloudResult, session: PointCloudLoadSession<__esri.MapView | __esri.SceneView>) {
+    this._pointCloudCatalogController?.abort();
+    const controller = new AbortController();
+    this._pointCloudCatalogController = controller;
+    const token = this.accessToken;
+    const current = () => !controller.signal.aborted && this.state.imageId === result.imageId
+      && this.state.jimuMapView?.view === session.view && this._pointCloudAcquisition.result === result && this.accessToken === token;
+    const existing = this.state.pointCloudCatalog?.imageId === result.imageId ? this.state.pointCloudCatalog.entries : [];
+    const known = new Map(existing.map(entry => [entry.key, { ...entry, status: entry.status === "loaded" ? "available" as const : entry.status }]));
+    for (const entry of result.reconstructions ?? []) known.set(entry.key, entry);
+    const primary = clusterKey(result.sfmClusterUrl);
+    if (!known.has(primary)) known.set(primary, { key: primary, imageId: result.sourceImageId ?? result.imageId,
+      relation: result.scope === "nearby" ? "nearby" : "capture", status: "loaded" });
+    const update = (searching: boolean, partial: boolean) => this.setState({
+      pointCloudCatalog: { imageId: result.imageId, entries: [...known.values()], searching, partial },
+    });
+    if (result.scope === "area") { update(false, !!result.diagnostics?.partial); return; }
+    update(true, false);
+    void discoverPointCloudCatalog(result.imageId, token, this._pointCloudCache, controller.signal).then(catalog => {
+      if (!current()) return;
+      for (const entry of catalog.entries) if (!known.has(entry.key)) known.set(entry.key, entry);
+      update(false, catalog.partial);
+    }, () => { if (current()) update(false, true); });
+  }
+
+  private focusPointCloudCluster = (key: string) => {
+    const result = this._pointCloudAcquisition.result;
+    const owner = this._pointCloudMapLayer;
+    if (!result || result.imageId !== this.state.imageId || !owner?.layer || owner.updating ||
+        owner.view !== this.state.jimuMapView?.view) {
+      this.showToast(this._owned("Wait for the current point cloud to finish drawing."), 3500);
+      return;
+    }
+    const sourceIndex = result.reconstructions?.findIndex(entry => entry.key === key) ?? -1;
+    if (sourceIndex < 0) return;
+    const indices: number[] = [];
+    this._filteredPointCloudPoints.forEach((point, index) => { if (point.sourceCluster === sourceIndex) indices.push(index); });
+    this.applyPointCloudSceneFocus(this.pointCloudObjectIds(indices), "cluster");
+  };
 
   /** Forward guarded acquisition progress with the original toast owner and duration. */
   private showPointCloudProgress(status: string, session: PointCloudLoadSession<__esri.MapView | __esri.SceneView>): void {
@@ -6841,9 +6904,53 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       count: this._pointCloudAcquisition.result?.points.length || 0, adaptive: !!this.state.pointCloudAdaptive,
       toolsActive: !!(this.state.isMeasureMode || this.state.isLassoMode || this.state.isSightMode || this.state.isViewshedMode),
       groundHeight: this._groundMode ? POINT_CLOUD_CONFIG.GROUND_MODE_HEIGHT_M : undefined,
+      focusExpression: this.state.pointCloudPrevious ? undefined : this._pointCloudFocusExpression,
     }), pointCloudDisplayExpression);
     this._pointCloudAdaptiveDisplay.update();
   };
+
+  private _pointCloudFocusExpression?: string;
+
+  private clearPointCloudSceneFocus = () => {
+    if (!this._pointCloudFocusExpression) return;
+    this._pointCloudFocusExpression = undefined;
+    this.setState({ pointCloudSceneFocus: undefined });
+    this.updatePointCloudDisplay();
+  };
+
+  private focusPointCloudScene = (mode: "photo" | "selection") => {
+    const owner = this._pointCloudMapLayer;
+    const view = this.state.jimuMapView?.view;
+    if (!owner?.layer || !view || view.destroyed || owner.view !== view || this.state.pointCloudPrevious || owner.updating) {
+      this.showToast(this._owned("Wait for the current point cloud to finish drawing."), 3500);
+      return;
+    }
+    let ids = this.state.lassoSelectedObjectIds;
+    if (mode === "photo") {
+      const projection = this._pointCloudViewerRenderer?.getProjection();
+      const canvas = this.viewerContainer.current?.querySelector("canvas");
+      if (!projection || !canvas?.clientWidth || !canvas.clientHeight) {
+        this.showToast(this._owned("The photo view is not ready. Try again in a moment."), 3500);
+        return;
+      }
+      const { clientWidth: width, clientHeight: height } = canvas;
+      const indices = selectLassoIndices(this._filteredPointCloudPoints, [[0, 0], [width, 0], [width, height], [0, height]],
+        projection, width, height, geodeticToEnu);
+      ids = this.pointCloudObjectIds(indices);
+    }
+    this.applyPointCloudSceneFocus(ids, mode);
+  };
+
+  private applyPointCloudSceneFocus(ids: number[], mode: "photo" | "selection" | "cluster") {
+    const expression = pointCloudFocusExpression(ids);
+    if (!expression) {
+      this.showToast(this._owned(mode === "photo" ? "No reconstructed points in this photo view." : mode === "cluster" ? "No points from this reconstruction in the current corridor." : "No reconstructed points selected."), 3500);
+      return;
+    }
+    this._pointCloudFocusExpression = expression;
+    this.setState({ pointCloudSceneFocus: { mode, count: ids.length } });
+    this.updatePointCloudDisplay();
+  }
 
   private readonly pointCloudGroups = new WeakMap<__esri.Map, __esri.GroupLayer>();
 
@@ -6959,6 +7066,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const view = this.state.jimuMapView?.view;
     if (view?.type !== "3d" || !view.map || view.destroyed || !this._pointCloudAcquisition.result) return;
     const owner = this.ensurePointCloudMapLayerOwner();
+    this.clearPointCloudSceneFocus?.();
     const renderRequest = owner.beginUpdate();
 
     const result: PointCloudResult = this._pointCloudAcquisition.result;
@@ -7001,6 +7109,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   private toggleKeyboardGroundMode() {
     this._groundMode = !this._groundMode;
+    this.setState({ pointCloudGroundMode: this._groundMode });
     if (this._pointCloudMapLayer?.layer) {
       // Instantly hide any point taller than 1.5 meters
       this.updatePointCloudDisplay();
@@ -7211,7 +7320,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   // [4.5.0 Update] LASSO SELECTION LOGIC
   private toggleLassoMode = () => this._pointCloudTools.toggleLasso();
   private clearLasso = () => {
-    this.setState({ lassoPolygon: [], lassoSelectedObjectIds: [] });
+    if (this.state.pointCloudSceneFocus?.mode === "selection") this.clearPointCloudSceneFocus?.();
+    this._lassoDepthSnapshot = undefined;
+    this.setState({ lassoPolygon: [], lassoSelectedObjectIds: [], lassoDepth: undefined, lassoDepthPicking: false, lassoSelectionCount: undefined });
     this._lasso?.clear();
     if (this._pointCloudViewerRenderer) {
       this._pointCloudViewerRenderer.updateLasso([]);
@@ -7221,10 +7332,22 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   /** Bind pointer/polygon and map highlight adapters; selected samples remain in React state. */
   private ensureLassoOwner() {
-    return this._lasso ??= new PointCloudLasso<__esri.FeatureLayer, __esri.MapView | __esri.SceneView>({
-      startPolygon: point => this.setState({ lassoPolygon: [point] }),
+    if (this._lasso) return this._lasso;
+    let gestureRevision = 0;
+    return this._lasso = new PointCloudLasso<__esri.FeatureLayer, __esri.MapView | __esri.SceneView>({
+      startPolygon: point => {
+        gestureRevision++;
+        this._lassoDepthSnapshot = undefined;
+        this.setState({ lassoPolygon: [point], lassoDepth: undefined, lassoSelectionCount: undefined });
+      },
       appendPoint: point => this.setState(prev => ({ lassoPolygon: [...prev.lassoPolygon, point] })),
-      complete: () => this.calculateLassoSelection(),
+      complete: () => {
+        const revision = gestureRevision;
+        // Pointer-move state may still be queued when pointer-up arrives.
+        this.setState(() => null, () => {
+          if (revision === gestureRevision && this.state.isLassoMode !== false) this.calculateLassoSelection();
+        });
+      },
       readObjectIds: () => this.state.lassoSelectedObjectIds,
       readTarget: () => {
         const view = this.state.jimuMapView?.view, owner = this._pointCloudMapLayer;
@@ -7249,36 +7372,118 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     return this._pointCloudMapLayer?.objectIds(indices) || [];
   }
 
-  /** Project raw WGS84 points with the last viewer matrices, then update map/viewer selection.
-   * Pure projection preserves the existing math; the map owner resolves confirmed SDK ObjectIDs.
-   */
-  private calculateLassoSelection = () => {
+  private _lassoDepthSnapshot?: {
+    polygon: State["lassoPolygon"];
+    points: PointCloudPoint[];
+    candidates: LassoDepthCandidate[];
+    width: number;
+    height: number;
+    indices: number[];
+    bounds: LassoDepthRange;
+    bins: number[];
+    range: LassoDepthRange;
+  };
+
+  /** Capture the projected lasso once, then refine those same candidates by distance. */
+  private calculateLassoSelection = (range?: LassoDepthRange) => {
     const { lassoPolygon } = this.state;
-    if (lassoPolygon.length < 3) return; // Need at least a triangle
+    const points = this._filteredPointCloudPoints;
+    if (lassoPolygon.length < 3) return;
 
-    // Borrow the last rendered matrices/reference without exposing GL callback internals.
-    const projection = this._pointCloudViewerRenderer?.getProjection();
-    if (!projection) return;
+    let snapshot = this._lassoDepthSnapshot;
+    if (!snapshot || snapshot.polygon !== lassoPolygon || snapshot.points !== points) {
+      if (range) return; // A stale slider event must not affect a replacement cloud.
+      const projection = this._pointCloudViewerRenderer?.getProjection();
+      const canvas = this.viewerContainer.current?.querySelector("canvas");
+      if (!projection || !canvas?.clientWidth || !canvas.clientHeight) return;
 
-    const canvas = this.viewerContainer.current?.querySelector("canvas");
-    if (!canvas) return;
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-
-    const selectedIndices = selectLassoIndices(this._filteredPointCloudPoints, lassoPolygon, projection, width, height, geodeticToEnu);
-
-    // Stable IDs belong to original points, not their position in a cropped viewer buffer.
-    const objectIds = this.pointCloudObjectIds(selectedIndices);
-
-    this.setState({ lassoSelectedObjectIds: objectIds }, () => {
-      if (this._pointCloudViewerRenderer) {
-        // Update the viewer instantly
-        this._pointCloudViewerRenderer.updateLasso(selectedIndices);
-        if (this.mapillaryViewer) this.mapillaryViewer.resize();
+      let min = Infinity;
+      let max = -Infinity;
+      const { clientWidth: width, clientHeight: height } = canvas;
+      const candidates: LassoDepthCandidate[] = [];
+      const indices = selectLassoIndices(points, lassoPolygon, projection, width, height,
+        geodeticToEnu, (index, distance, x, y) => {
+          if (!Number.isFinite(distance)) return;
+          candidates.push({ index, distance, x, y });
+          min = Math.min(min, distance);
+          max = Math.max(max, distance);
+        });
+      const near = candidates.length ? Math.floor(min * 10) / 10 : 0;
+      const far = candidates.length ? Math.ceil(max * 10) / 10 : 0;
+      const bounds: LassoDepthRange = [near, far];
+      const bins = Array<number>(16).fill(0);
+      if (far > near) {
+        for (const { distance } of candidates) {
+          const bin = Math.min(bins.length - 1, Math.floor((distance - near) / (far - near) * bins.length));
+          bins[bin]++;
+        }
       }
-      // Update the map asynchronously
+      let initialRange = bounds;
+      if (snapshot?.polygon !== lassoPolygon) {
+        initialRange = suggestLassoDepthRange(candidates, lassoPolygon, bounds) ?? bounds;
+      } else if (snapshot.range !== snapshot.bounds) {
+        const rangeNear = Math.max(bounds[0], snapshot.range[0]);
+        const rangeFar = Math.min(bounds[1], snapshot.range[1]);
+        if (rangeNear <= rangeFar) initialRange = [rangeNear, rangeFar];
+      }
+      snapshot = this._lassoDepthSnapshot = {
+        polygon: lassoPolygon, points, candidates, indices, width, height, bounds, bins, range: initialRange,
+      };
+    }
+
+    if (range) snapshot.range = range;
+    const { bounds, bins, candidates, indices, range: [near, far] } = snapshot;
+    const selectedIndices = near === bounds[0] && far === bounds[1]
+      ? indices
+      : candidates.filter(({ distance }) => distance >= near && distance <= far).map(({ index }) => index);
+    const objectIds = this.pointCloudObjectIds(selectedIndices);
+    this.setState({
+      lassoSelectedObjectIds: objectIds,
+      lassoSelectionCount: selectedIndices.length,
+      lassoDepth: bounds[1] > bounds[0]
+        ? { bounds, range: snapshot.range, bins, count: selectedIndices.length, total: indices.length }
+        : undefined,
+    }, () => {
+      if (this._lassoDepthSnapshot !== snapshot) return;
+      if (this.state.pointCloudSceneFocus?.mode === "selection") {
+        const expression = pointCloudFocusExpression(objectIds) || "1=0";
+        if (this._pointCloudFocusExpression !== expression) {
+          this._pointCloudFocusExpression = expression;
+          this.setState({ pointCloudSceneFocus: { mode: "selection", count: objectIds.length } });
+          this.updatePointCloudDisplay();
+        }
+      }
+      if (this._pointCloudViewerRenderer) {
+        this._pointCloudViewerRenderer.updateLasso(selectedIndices);
+        this.mapillaryViewer?.resize();
+      }
       this.highlightLassoInArcGIS();
     });
+  };
+
+  private toggleLassoDepthPick = () => {
+    this.setState(state => ({ lassoDepthPicking: !!state.lassoDepth && !state.lassoDepthPicking }));
+  };
+
+  private handleLassoDepthPick = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    const snapshot = this._lassoDepthSnapshot;
+    if (!snapshot || snapshot.points !== this._filteredPointCloudPoints || snapshot.polygon !== this.state.lassoPolygon) {
+      this.setState({ lassoDepthPicking: false });
+      return;
+    }
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x = (event.clientX - rect.left) * snapshot.width / rect.width;
+    const y = (event.clientY - rect.top) * snapshot.height / rect.height;
+    const range = pickLassoDepth(snapshot.candidates, x, y, snapshot.bounds);
+    if (!range) {
+      this.showToast(this._owned("No lasso point near that spot. Try another spot."), 3000);
+      return;
+    }
+    this.setState({ lassoDepthPicking: false });
+    this.calculateLassoSelection(range);
   };
 
   /** Bind measurement SDK/DOM adapters once; picked samples and tool intent stay in React state. */
@@ -9402,7 +9607,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         noImageMessageVisible={this.state.noImageMessageVisible}
         lasso={{
           active: this.state.isLassoMode, polygon: this.state.lassoPolygon,
-          onStart: this.handleLassoStart, onMove: this.handleLassoMove,
+          onStart: this.state.lassoDepthPicking ? this.handleLassoDepthPick : this.handleLassoStart, onMove: this.handleLassoMove,
           onEnd: this.handleLassoEnd, onCancel: this.handleLassoCancel
         }}
         loading={{
@@ -9453,7 +9658,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             pointCloudLoading={this.state.pointCloudLoading}
             pointCloudSummary={this.state.pointCloudSummary}
             pointCloudIncomplete={this.state.pointCloudIncomplete}
-            onRetryPointCloud={() => void this.loadPointCloudLayer(true, true)}
+            onRetryPointCloud={this.retryPointCloud}
             pointCloudAutoPaused={!!this.state.pointCloudAutoPaused}
             pointCloudActive={!!this._pointCloudAcquisition.active}
             pointCloudVisible={this.state.pointCloudVisible}
@@ -9646,11 +9851,28 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             pointCloudIncomplete={this.state.pointCloudIncomplete}
             pointCloudAutoPaused={!!this.state.pointCloudAutoPaused}
             pointCloudPrevious={!!this.state.pointCloudPrevious}
-            onRetryPointCloud={() => { this._pointCloudAcquisition.resetFailures(); this.setState({ pointCloudAutoPaused: false }, () => void this.loadPointCloudLayer(false, true)); }}
+            onRetryPointCloud={this.retryPointCloud}
+            pointCloudScope={this._pointCloudAcquisition.result?.scope}
+            pointCloudCatalog={this.state.pointCloudCatalog?.imageId === this.state.imageId ? this.state.pointCloudCatalog : undefined}
+            onLoadRemainingPointCloud={() => void this.loadPointCloudLayer(false, !!this.state.pointCloudCatalog?.partial, "area")}
+            onFocusPointCloudCluster={this.focusPointCloudCluster}
+            pointCloudSourceImageId={this._pointCloudAcquisition.result?.sourceImageId}
+            onExpandPointCloud={() => void this.loadPointCloudLayer(false, false, "street")}
+            onCapturePointCloud={() => void this.loadPointCloudLayer(false, false, "capture")}
+            onFindNearbyPointCloud={() => void this.loadPointCloudLayer(false, false, "nearby")}
             pointCloudLoading={this.state.pointCloudLoading}
             pointCloudAdaptive={!!this.state.pointCloudAdaptive}
             onPointCloudAdaptiveChange={(enabled: boolean) => this.setState({ pointCloudAdaptive: enabled })}
             pointCloudVisible={this.state.pointCloudVisible}
+            pointCloudSceneFocus={this.state.pointCloudSceneFocus}
+            pointCloudLassoCount={this.state.lassoSelectedObjectIds.length}
+            lassoSelectionCount={this.state.lassoSelectionCount}
+            lassoDepth={this.state.lassoDepth}
+            onLassoDepthChange={this.calculateLassoSelection}
+            lassoDepthPicking={this.state.lassoDepthPicking}
+            onToggleLassoDepthPick={this.toggleLassoDepthPick}
+            onFocusPointCloudScene={this.focusPointCloudScene}
+            onClearPointCloudSceneFocus={this.clearPointCloudSceneFocus}
             pointCloudCorridorPointCount={this._filteredPointCloudPoints.length}
             isMeasureMode={this.state.isMeasureMode}
             measurePoints={this.state.measurePoints}
@@ -9661,6 +9883,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             onClearLasso={this.clearLasso}
             showCalibrationPanel={this.state.showCalibrationPanel}
             pointCloudColorMode={this.state.pointCloudColorMode}
+            pointCloudGroundMode={this.state.pointCloudGroundMode}
+            onToggleCloudColor={() => this.toggleKeyboardCloudColor()}
+            onToggleCloudGround={() => this.toggleKeyboardGroundMode()}
             nudgeStep={this.state.nudgeStep}
             onToggleCalibrationPanel={this.toggleCalibrationPanel}
             onJoystickNudge={this.handleJoystickNudge}

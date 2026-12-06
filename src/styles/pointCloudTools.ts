@@ -35,7 +35,7 @@ export function cloudMeasureTrackStyle(isMeasureMode: boolean | undefined): Reac
         width: "16px",
         height: "8px",
         borderRadius: "4px",
-        background: isMeasureMode ? "#1e90ff" : "rgba(255,255,255,0.3)",
+        background: isMeasureMode ? "var(--mly-theme-check, #37d582)" : "var(--mly-theme-border, #727272)",
         position: "relative",
     };
 }
@@ -47,11 +47,11 @@ export function cloudMeasureThumbStyle(isMeasureMode: boolean | undefined): Reac
         width: "6px",
         height: "6px",
         borderRadius: "50%",
-        background: "white",
+        background: "var(--mly-theme-panel, white)",
         transition: "left 0.2s",
     };
 }
-export const cloudToolHelpStyle: React.CSSProperties = { marginTop: "4px", fontSize: "7.5px", color: "#ccc", textAlign: "left" };
+export const cloudToolHelpStyle: React.CSSProperties = { marginTop: "4px", fontSize: "7.5px", color: "var(--mly-theme-muted, #b9d4c4)", textAlign: "left" };
 export const cloudToolNextStepStyle: React.CSSProperties = {
   color: "var(--mly-theme-text, #e0eee5)",
   fontSize: 10,
@@ -93,7 +93,7 @@ export function cloudLassoTrackStyle(isLassoMode: boolean | undefined): React.CS
         width: "16px",
         height: "8px",
         borderRadius: "4px",
-        background: isLassoMode ? "#00ffff" : "rgba(255,255,255,0.3)",
+        background: isLassoMode ? "var(--mly-theme-check, #37d582)" : "var(--mly-theme-border, #727272)",
         position: "relative",
     };
 }
@@ -105,7 +105,7 @@ export function cloudLassoThumbStyle(isLassoMode: boolean | undefined): React.CS
         width: "6px",
         height: "6px",
         borderRadius: "50%",
-        background: "white",
+        background: "var(--mly-theme-panel, white)",
         transition: "left 0.2s",
     };
 }
@@ -133,7 +133,7 @@ export function cloudSightTrackStyle(isSightMode: boolean | undefined): React.CS
         width: "16px",
         height: "8px",
         borderRadius: "4px",
-        background: isSightMode ? "#a855f7" : "rgba(255,255,255,0.3)",
+        background: isSightMode ? "var(--mly-theme-check, #37d582)" : "var(--mly-theme-border, #727272)",
         position: "relative",
     };
 }
@@ -145,7 +145,7 @@ export function cloudSightThumbStyle(isSightMode: boolean | undefined): React.CS
         width: "6px",
         height: "6px",
         borderRadius: "50%",
-        background: "white",
+        background: "var(--mly-theme-panel, white)",
         transition: "left 0.2s",
     };
 }
@@ -171,7 +171,7 @@ export function cloudViewshedTrackStyle(isViewshedMode: boolean | undefined): Re
         width: "16px",
         height: "8px",
         borderRadius: "4px",
-        background: isViewshedMode ? "#ff5555" : "rgba(255,255,255,0.3)",
+        background: isViewshedMode ? "var(--mly-theme-check, #37d582)" : "var(--mly-theme-border, #727272)",
         position: "relative",
     };
 }
@@ -183,7 +183,7 @@ export function cloudViewshedThumbStyle(isViewshedMode: boolean | undefined): Re
         width: "6px",
         height: "6px",
         borderRadius: "50%",
-        background: "white",
+        background: "var(--mly-theme-panel, white)",
         transition: "left 0.2s",
     };
 }

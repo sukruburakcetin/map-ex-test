@@ -11,7 +11,8 @@ hide:
 
 Mapillary Explorer connects an ArcGIS Experience Builder map to Mapillary imagery. Open a street-level capture, compare dates, and record what you observe.
 
-[Open your first capture](../docs/getting-started.md){ .md-button .md-button--primary }
+[Try the illustrated Quick Start](../docs/user-guide/quick-start.md){ .md-button .md-button--primary }
+[Open your first capture](../docs/getting-started.md){ .md-button }
 [Install the widget](../docs/installation.md){ .md-button }
 
 </div>
