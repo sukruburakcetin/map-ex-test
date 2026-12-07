@@ -30,7 +30,7 @@ Browse the [documentation website](https://sukruburakcetin.github.io/map-ex-test
 
 ## Status and participation
 
-Mapillary Explorer 5.0 targets Experience Builder Developer Edition **1.22**. Use Node.js 26 and pnpm 11 for the reference setup. The maintainer reports a successful 1.22 smoke test with the documented dependency pins. [Release status](docs/releases/README.md) · [Installation](docs/installation.md#1-check-the-requirements) · [Host acceptance](docs/development/exb-1.22-validation.md)
+Mapillary Explorer 5.0 targets Experience Builder Developer Edition **1.22**. Esri recommends Node.js 26 and pnpm 11 for this release. The maintainer reports a successful 1.22 smoke test with the documented dependency pins. [Release status](docs/releases/README.md) · [Installation](docs/installation.md#1-check-the-requirements) · [Host acceptance](docs/development/exb-1.22-validation.md)
 
 Help by testing a workflow, improving a guide, reviewing a translation, or submitting a focused change. [Contribution guide](CONTRIBUTING.md) · [Support](SUPPORT.md) · [Community standards](CODE_OF_CONDUCT.md)
 

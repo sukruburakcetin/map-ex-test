@@ -6,49 +6,35 @@ The repository is a widget, not a standalone app. Install and run the Experience
 
 ## 1. Check the requirements
 
-Use the **Mapillary Explorer 5.0** source throughout this guide. Select the row for your installed **Experience Builder Developer Edition** host. React, Jimu, and the ArcGIS Maps SDK come from that host.
+Use **Mapillary Explorer 5.0** with **ArcGIS Experience Builder Developer Edition 1.22** for this walkthrough. The widget manifest declares `exbVersion: 1.22.0`. The host supplies React 19, Jimu, ArcGIS Maps SDK for JavaScript 5.2, and Calcite 5.2.
 
-| Experience Builder | React supplied by the host | Package manager | Node.js |
-| --- | --- | --- | --- |
-| **1.18** | React 18 | npm | Use the version Esri lists for 1.18 |
-| **1.19** | React 19 | npm | Use the version Esri lists for 1.19 |
-| **1.20** | React 19 | npm | Use the version Esri lists for 1.20 |
-| 1.21 | React 19 | pnpm 11 | Node.js 24 |
-| **1.22 (reference)** | React 19 | pnpm 11 | Node.js 26 |
-
-The widget manifest declares `exbVersion: 1.22.0`. Developer Edition 1.22 is the reference host for Mapillary Explorer 5.0. Esri lists ArcGIS Maps SDK for JavaScript 5.2 and Calcite 5.2 for this release, with ArcGIS Online aligned to November 2026. Its release row has no ArcGIS Enterprise version entry. The maintainer reports the widget worked in 1.22 with the dependency pins below. For deployment, build and validate the release candidate in your exact host. [Esri installation guide](https://developers.arcgis.com/experience-builder/guide/install-guide/) · [Esri release matrix](https://developers.arcgis.com/experience-builder/guide/release-versions/) · [1.22 acceptance record](development/exb-1.22-validation.md)
+Esri **recommends Node.js 26 and pnpm 11** for Developer Edition 1.22. These are recommendations. For example, the maintainer has run 1.22 with Node.js **22.20.0** on Windows. If you use another Node.js version, check that your pnpm version runs on it and verify the client build and widget startup in your environment. [Esri release matrix](https://developers.arcgis.com/experience-builder/guide/release-versions/) · [1.22 acceptance record](development/exb-1.22-validation.md)
 
 ## 2. Install the host
 
-Download and extract the matching Developer Edition release. Use Esri’s instructions for the Client ID, organization, and development certificate. Keep each host in its own folder with its supplied package files and lockfiles. If the host already runs, skip to [copying the widget](#3-put-the-widget-in-the-correct-folder).
+1. Download and extract **Experience Builder Developer Edition 1.22**. Use an ArcGIS account with access to the organization where you will register the app.
+2. Follow Esri’s registration steps to get the Client ID and configure the localhost redirect URI. Keep the Client ID and your organization URL for first launch. Follow Esri’s certificate instructions if your browser does not trust the local development server. [Esri installation guide](https://developers.arcgis.com/experience-builder/guide/install-guide/)
+3. Check the Node.js and pnpm versions available in your terminal.
 
-### Experience Builder 1.22 with pnpm
+   ```sh
+   node --version
+   pnpm --version
+   ```
 
-Install Node.js 26 for 1.22, then install pnpm 11 once from a terminal. If you are testing an existing 1.21 host, use Node.js 24 with the same pnpm workflow.
+   If you need to install pnpm, you can use npm to install Esri’s recommended major.
 
-```sh
-node --version
-npm install --global pnpm@11
-pnpm --version
-```
+   ```sh
+   npm install --global pnpm@11
+   ```
 
-The last command should print an `11.x` version. If your terminal cannot find pnpm, open a new terminal after installation and check that npm’s global executable directory is on your PATH. Using npm here installs the pnpm executable.
+   After installing pnpm, run `pnpm --version` again. If your terminal cannot find it, open a new terminal and check that npm’s global executable directory is on your PATH.
+4. Run the following once in the extracted host’s **server** folder and once in its **client** folder. Keep each folder’s supplied package files and lockfile.
 
-Run the following once in the extracted host’s **server** folder and once in its **client** folder:
+   ```sh
+   pnpm install --frozen-lockfile
+   ```
 
-```sh
-pnpm install --frozen-lockfile
-```
-
-### Older npm-based hosts
-
-For **Experience Builder 1.18, 1.19, or 1.20**, install Node.js for that release. Check `node --version` and `npm --version`. Run the following once in the host’s **server** folder and once in its **client** folder:
-
-```sh
-npm ci
-```
-
-Use the existing lockfiles supplied with the host. Then continue with the same Mapillary Explorer 5.0 source and select the npm dependency command in step 4.
+If your 1.22 host already runs, skip to [copying the widget](#3-put-the-widget-in-the-correct-folder).
 
 ## 3. Put the widget in the correct folder
 
@@ -94,7 +80,7 @@ node -e "const p=require('./package.json'); if(p.name!=='exb-client') throw new 
 
 Continue only if the printed path is the intended installation's `client` folder and the package is `exb-client` at the expected version. If it fails, correct the directory first; do not run `npm init` or create a new package in that location.
 
-### Install with pnpm on Experience Builder 1.21 and 1.22
+### Install and verify the dependencies
 
 ```sh
 pnpm add --save-exact mapillary-js@4.1.2 pbf@5.2.1 @mapbox/vector-tile@3.0.0 pako@2.2.0
@@ -118,18 +104,7 @@ Check the installed dependencies in `client`:
 pnpm list mapillary-js pbf @mapbox/vector-tile pako --depth=0
 ```
 
-### Install with npm on older hosts
-
-From the npm-based host’s **client** folder:
-
-```sh
-npm install --save-exact mapillary-js@4.1.2 pbf@5.2.1 @mapbox/vector-tile@3.0.0 pako@2.2.0
-npm ls mapillary-js pbf @mapbox/vector-tile pako --depth=0
-```
-
-Keep the npm host’s `package-lock.json`. Live 5.0 compatibility on 1.18–1.20 remains unverified. Check compilation, imagery tiles, and point-cloud decoding in the exact host before deploying.
-
-All four packages should be listed as direct dependencies of **this `exb-client` package**, with the reviewed versions. Keep its `package.json` and lockfile together when sharing the host setup.
+Check that all four packages are direct dependencies of this `exb-client` package at the documented versions. Keep its `package.json` and lockfile together when sharing the host setup.
 
 ### If the widget works but dependencies appear missing
 
@@ -152,16 +127,30 @@ The isolated checker currently checks its selected dependency folder and the cli
 
 Set your Mapillary access token in the widget's `manifest.json`, under `properties.mapillaryAccessToken`.
 
-Start **server** and **client** in separate terminals. Run the command for your host in each directory.
+1. Open a terminal in the 1.22 **server** folder and run `pnpm start`. Keep it running.
+2. Open another terminal in the **client** folder and run `pnpm start`. Wait for the client to compile. If the client was running when you copied the widget or installed dependencies, restart it.
+3. Open **https://localhost:3001/**. On first launch, enter your ArcGIS organization URL and registered Client ID when prompted, then sign in.
+4. Create or open an experience, add a Map widget, then add **Mapillary Explorer** from the widget list. In its settings, select the Map widget it should use.
+5. Preview the experience, zoom in until image points appear, and click one. Confirm that imagery opens and that selecting another point updates the viewer. [Illustrated Quick Start](user-guide/quick-start.md)
 
-| Host | Start command |
-| --- | --- |
-| Experience Builder 1.18–1.20 | `npm start` |
-| Experience Builder 1.21–1.22 | `pnpm start` |
+Places, Enterprise notes and collaboration workspaces have separate setup instructions in the [documentation index](README.md). Basic imagery viewing works without configuring those services.
 
-Open **https://localhost:3001/**, finish the host organization/Client ID setup if needed, and create or open an experience. Add Mapillary Explorer, connect its map widget and configure the tools in widget settings. Restart the client after adding a new extension folder. On your first run, check imagery opens and coverage hover/click works before configuring optional backends. Then try the [illustrated Quick Start](user-guide/quick-start.md).
+## Earlier Developer Edition versions
 
-Places, Enterprise notes and collaboration workspaces have separate optional setup. Use the [documentation index](README.md); they are not prerequisites for basic Mapillary viewing.
+| Developer Edition | Esri’s recommended Node.js | Host package workflow | Host React |
+| --- | --- | --- | --- |
+| 1.21 | 24 | pnpm 11 | 19 |
+| 1.20 | 24 | npm | 19 |
+| 1.19 | 22 | npm | 19 |
+| 1.18 | 22 | npm | 18 |
+
+For 1.21, follow the pnpm workflow above in your 1.21 host folders. For 1.18–1.20, run `npm ci` and `npm start` in each host folder and use the dependency command below in **client**. Use the lockfiles supplied with your release. Live Mapillary Explorer 5.0 compatibility with 1.18–1.20 remains unverified. [Esri release matrix](https://developers.arcgis.com/experience-builder/guide/release-versions/)
+
+### Install with npm on older hosts
+
+```sh
+npm install --save-exact mapillary-js@4.1.2 pbf@5.2.1 @mapbox/vector-tile@3.0.0 pako@2.2.0
+```
 
 ## Move an existing app to 1.22
 
@@ -195,7 +184,7 @@ Record the host, Node.js, package manager, dependency versions, build outcome an
 
 | Symptom | First check |
 |---|---|
-| npm install is rejected on 1.21 or 1.22 | Use pnpm 11 for that host; do not use the old npm dependency command there. |
+| npm install is rejected on 1.21 or 1.22 | Use the host’s pnpm workflow. Esri recommends pnpm 11. |
 | `ERR_PNPM_ADDING_TO_ROOT` | Verify you are in host `client`, then use the explicit workspace-root variant above. |
 | Cannot find `pbf`, vector-tile or MapillaryJS | Install all four in the host's actual `client`; check the version list and restart the client. |
 | pbf has no default export | Update the widget's reader imports; the source and dependency generation do not match. |

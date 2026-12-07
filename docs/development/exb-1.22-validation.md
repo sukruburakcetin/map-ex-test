@@ -1,8 +1,8 @@
 # Experience Builder 1.22 live acceptance
 
-Developer Edition **1.22** is the reference host for Mapillary Explorer 5.0. Esri lists ArcGIS Maps SDK for JavaScript 5.2, Calcite 5.2, React 19, Node.js 26, and pnpm 11 for this release. [Esri release matrix](https://developers.arcgis.com/experience-builder/guide/release-versions/)
+Developer Edition **1.22** is the reference host for Mapillary Explorer 5.0. Esri lists ArcGIS Maps SDK for JavaScript 5.2, Calcite 5.2, and React 19 for this release, and recommends Node.js 26 and pnpm 11. [Esri release matrix](https://developers.arcgis.com/experience-builder/guide/release-versions/)
 
-The maintainer reported that the widget worked in 1.22 with the [documented dependency pins](runtime-dependencies.md). The exact widget revision, production build output, and per-scenario results remain to be recorded for the release candidate. Earlier 1.21 results remain in the historical acceptance record.
+The maintainer reported that the widget worked in 1.22 with the [documented dependency pins](runtime-dependencies.md). The maintainer also reported running 1.22 with Node.js 22.20.0 on Windows. The exact widget revision, production build output, and per-scenario results remain to be recorded for the release candidate. Earlier 1.21 results remain in the historical acceptance record.
 
 ## Identify the build
 
@@ -11,6 +11,7 @@ The maintainer reported that the widget worked in 1.22 with the [documented depe
 | Date and local time | |
 | Experience Builder client version | |
 | Browser and version | |
+| Node.js and pnpm versions | |
 | Widget stage or Git commit, if available | |
 | Widget runtime SHA-256 | |
 | Full host build result | |
@@ -20,6 +21,7 @@ From the widget root in Windows Command Prompt, capture the client version and n
 
 ```bat
 node -v
+pnpm --version
 node -p "require('../../../package.json').name + ' ' + require('../../../package.json').version"
 node -e "const fs=require('node:fs'),crypto=require('node:crypto');const src=fs.readFileSync('src/runtime/widget.tsx','utf8').replace(/^\uFEFF/,'').replace(/\r\n/g,'\n');console.log(crypto.createHash('sha256').update(src).digest('hex'))"
 ```

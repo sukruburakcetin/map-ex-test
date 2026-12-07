@@ -18,7 +18,7 @@ The updated `docs/installation.md` guides all readers toward Mapillary Explorer 
 | 1.19–1.20 | React 19 | npm |
 | 1.21–1.22 | React 19 | pnpm 11, installed with `npm install --global pnpm@11` |
 
-Use the Node.js version Esri lists for the host. Esri recommends Node.js 26 for 1.22 and Node.js 24 for 1.21. Place the widget under `client/your-extensions/widgets/mapillary-explorer` and install its direct runtime dependencies into the host `client` package. The current pins are `mapillary-js@4.1.2`, `pbf@5.2.1`, `@mapbox/vector-tile@3.0.0`, and `pako@2.2.0`. The maintainer reports a working 1.22 smoke test with the four pins above. The release-candidate build and full acceptance matrix remain open. Keep historical migration references where useful, and keep 4.6 out of the new-install instructions.
+Esri recommends Node.js 26 for 1.22 and Node.js 24 for 1.21. Place the widget under `client/your-extensions/widgets/mapillary-explorer` and install its direct runtime dependencies into the host `client` package. The current pins are `mapillary-js@4.1.2`, `pbf@5.2.1`, `@mapbox/vector-tile@3.0.0`, and `pako@2.2.0`. The maintainer reports a working 1.22 smoke test with the four pins above. The release-candidate build and full acceptance matrix remain open. Keep historical migration references where useful, and keep 4.6 out of the new-install instructions.
 
 ### Documentation installers
 
