@@ -43,7 +43,7 @@ Use the installed client TypeScript via `MAPILLARY_TYPESCRIPT` if it is not reso
 from the widget. The milestone contains the broader regression command.
 
 The available host is Experience Builder 1.20. The isolated bundle check does not
-prove full 1.21 packaging or live behavior. In the target 1.21 client, run its normal
+prove full 1.22 packaging or live behavior. In the target 1.22 client, run its normal
 start/build workflow and check nearby/associated tray tabs and scrolling,
 fullscreen/minimap expand-collapse, touch and RTL layouts, lasso/measurement,
 loading cancellation and ordinary imagery playback. No performance improvement is

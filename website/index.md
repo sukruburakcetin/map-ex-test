@@ -52,4 +52,4 @@ Mapillary Explorer connects an ArcGIS Experience Builder map to Mapillary imager
 [Configuration and integrations](../docs/reference.md) · [Troubleshooting](../docs/troubleshooting.md) · [Changelog](../CHANGELOG.md)
 
 !!! note "Host and release status"
-    The 5.0 development source targets Experience Builder Developer Edition 1.21. Check the [acceptance record](../docs/development/exb-1.21-validation.md) for the host tests that have been completed and those still pending.
+    The 5.0 development source targets Experience Builder Developer Edition 1.22. Check the [acceptance record](../docs/development/exb-1.22-validation.md) for the host tests that have been completed and those still pending.

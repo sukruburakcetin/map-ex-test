@@ -1,6 +1,6 @@
 # Contributing
 
-This is a React/TypeScript widget hosted by ArcGIS Experience Builder Developer Edition. The development and installer-testing target is Developer Edition 1.21, which uses pnpm. Use the host's supported Node/dependency versions and build pipeline; there is no standalone widget package manifest. Keep SDK/browser acceptance separate from portable unit checks. Follow the [version-specific installation guide](docs/installation.md) before running the host.
+This is a React/TypeScript widget hosted by ArcGIS Experience Builder Developer Edition. The development and installer-testing target is Developer Edition 1.22, which uses pnpm. Use the host's supported Node/dependency versions and build pipeline; there is no standalone widget package manifest. Keep SDK/browser acceptance separate from portable unit checks. Follow the [version-specific installation guide](docs/installation.md) before running the host.
 
 ## Your first contribution
 

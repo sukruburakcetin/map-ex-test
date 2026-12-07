@@ -1,7 +1,7 @@
 <!-- stage65-checkpoint-afca751 -->
 ## Stage 65 validation checkpoint
 
-This summary supersedes historical baseline/file-availability/build-status statements retained below. The current checkpoint is afca751, based on 609b81c, with the restored integration/selection modules and [isolated checker](isolated-build-check.md). Use the [complete portable runner](portable-tests.md) and [current baseline](../history/refactoring/test-baseline.md), not an obsolete focused-file inventory as a substitute for the full run. All 2,265 portable tests pass. The user supplied a passing isolated ExB 1.21.0 result; real route-budget, cancellation, geometry and provider/browser acceptance still follow the current feature contracts and [target worksheet](exb-1.21-validation.md). Existing routing history below is preserved.
+This summary supersedes historical baseline/file-availability/build-status statements retained below. The current checkpoint is afca751, based on 609b81c, with the restored integration/selection modules and [isolated checker](isolated-build-check.md). Use the [complete portable runner](portable-tests.md) and [current baseline](../history/refactoring/test-baseline.md), not an obsolete focused-file inventory as a substitute for the full run. All 2,265 portable tests pass. The user supplied a passing isolated ExB 1.21.0 result; real route-budget, cancellation, geometry and provider/browser acceptance still follow the current feature contracts and [target worksheet](exb-1.22-validation.md). Existing routing history below is preserved.
 
 <!-- isolated-build-check-stage47 -->
 > Stage 47 update: `tools/check-exb-build.cjs` is now restored. Statements below describing its absence concern the earlier baseline. See [current usage, results and limitations](isolated-build-check.md). The available 1.20 result is not target 1.21 browser validation.
@@ -18,9 +18,9 @@ Run the focused file list in [the milestone](../history/refactoring/REFACTORING-
 
 These checks do not prove host compatibility or playback performance. The previously reported `finalCaptureSelection.ts`, corresponding test and `tools/check-exb-build.cjs` are absent from the baseline. The baseline also omitted `captureRouteIntegration.test.cjs`; stage 20 now supplies a newly implemented controlled integration suite. Final recovery was inline at that baseline; stage 22 now supplies `finalCaptureSelection.ts` with characterization against that inline block. Do not assume the absent historical build checker exists.
 
-## Target Experience Builder 1.21 checks
+## Target Experience Builder 1.22 checks
 
-Use the actual client's normal build/start workflow and inspect its compiler output. A 1.21 SDK/client is not available in this continuation, so no host build or browser result is claimed.
+Use the actual client's normal build/start workflow and inspect its compiler output. Record the routing results from the 1.22 client against the release candidate.
 
 In the running experience, verify:
 

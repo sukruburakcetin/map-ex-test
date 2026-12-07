@@ -63,4 +63,4 @@ client for normal development/builds; see [installation](../installation.md).
 
 The isolated bundle checker validates exports/module resolution, using the
 available host's transpile-only loader. It cannot replace semantic type checking
-or live ExB 1.21, Mapillary, 2D/3D, mobile/RTL and Portal acceptance.
+or live ExB 1.22, Mapillary, 2D/3D, mobile/RTL and Portal acceptance.

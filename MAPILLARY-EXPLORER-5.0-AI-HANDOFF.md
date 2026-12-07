@@ -4,7 +4,7 @@ Recorded on 30 November 2026. Upload this Markdown file to the new account along
 
 ## Project and working baseline
 
-- Mapillary Explorer is a custom ArcGIS Experience Builder widget. The 5.0.0 manifest targets Developer Edition 1.21.0.
+- Mapillary Explorer is a custom ArcGIS Experience Builder widget. The 5.0.0 manifest targets Developer Edition 1.22.0. The reference host uses ArcGIS Maps SDK 5.2, Calcite 5.2, React 19, Node.js 26, and pnpm 11.
 - Public 4.6 reference is [v4.6.0](https://github.com/sukruburakcetin/mapillary-explorer/tree/v4.6.0), commit `b143e7db9f67dc393c2b9eb85e131f6141aeca9f`. That manifest targets Experience Builder 1.18.0.
 - The development checkout was `/workspace/map-ex-sync-f446015`, with origin `sukruburakcetin/map-ex-test` and HEAD `f44601512c5678b4f0547921a09b5489a6524ff7`. It also held uncommitted runtime, test, documentation and asset changes. Checking out that commit alone will not reproduce the session's latest work.
 - The owner applies Node installers from the Windows widget root under `client\your-extensions\widgets\mapillary-explorer`. The exact set of changes applied on Windows must be verified against the current files. Avoid applying every installer blindly, especially if the changes are already committed.

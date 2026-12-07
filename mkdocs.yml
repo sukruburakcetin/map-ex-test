@@ -104,7 +104,7 @@ nav:
           - Verify Places: docs/development/places-testing.md
           - Portable tests: docs/development/portable-tests.md
           - Browser fixtures: docs/development/browser-fixtures.md
-          - Experience Builder acceptance: docs/development/exb-1.21-validation.md
+          - Experience Builder acceptance: docs/development/exb-1.22-validation.md
       - Localization:
           - Translation workflow: docs/localization/CONTRIBUTING.md
           - Glossary: docs/localization/GLOSSARY.md

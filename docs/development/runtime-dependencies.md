@@ -4,7 +4,7 @@ Install these additional packages in the Experience Builder **client** directory
 
 First follow the installation guide's [directory verification](../installation.md#confirm-the-directory-before-installing). The terminal must identify the intended `exb-client` package before running the install command. A working widget can otherwise hide packages resolved from a parent `node_modules`. Verify both direct declarations and resolution after installation; see [missing-dependency diagnosis](../installation.md#if-the-widget-works-but-dependencies-appear-missing).
 
-**Experience Builder 1.21 (pnpm):**
+**Experience Builder 1.22 (pnpm):**
 
 ```sh
 pnpm add --save-exact mapillary-js@4.1.2 pbf@5.2.1 @mapbox/vector-tile@3.0.0 pako@2.2.0
@@ -36,4 +36,4 @@ and these packages resolvable from your environment:
 node --test tests/runtimeDependencies.test.cjs
 ```
 
-Use the [host acceptance checklist](exb-1.21-validation.md) to verify the widget in Developer Edition.
+Use the [host acceptance checklist](exb-1.22-validation.md) to verify the widget in Developer Edition.

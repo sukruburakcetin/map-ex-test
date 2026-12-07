@@ -23,7 +23,7 @@ Install Playwright in your test environment. `MAPILLARY_PLAYWRIGHT` may point to
 
 ## Host acceptance
 
-Verify in the Developer Edition 1.21 host, 2D/3D and each mobile layout:
+Verify in the Developer Edition 1.22 host, 2D/3D and each mobile layout:
 
 1. Places off makes no source requests. Explicit enable loads metadata, style, sprites and visible tiles; disable during loading leaves no late layer.
 2. Service/view changes retire old resources. A failed service shows retry feedback without a request loop.

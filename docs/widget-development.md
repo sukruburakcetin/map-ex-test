@@ -37,7 +37,7 @@ The [technical reference](reference.md) points to host integration, metadata, co
 ## Publish and verify
 
 1. Identify the candidate commit, the target Experience Builder version, and the previous known-good artifact. Preserve the experience configuration so you can restore it.
-2. Build with the target host and use the [live acceptance checklist](development/exb-1.21-validation.md). Verify the customizations in a test experience before updating the published app.
+2. Build with the target host and use the [live acceptance checklist](development/exb-1.22-validation.md). Verify the customizations in a test experience before updating the published app.
 3. Deploy the full widget build with runtime assets. From the published URL, open a capture as an ordinary viewer and check the features and services your deployment enables.
 
 See the [publisher guide](publishing.md) for review criteria, deployment checks and rollback. For an existing 4.6 deployment, follow the [5.0 migration guide](releases/5.0-migration.md).

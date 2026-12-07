@@ -13,17 +13,18 @@ Use the **Mapillary Explorer 5.0** source throughout this guide. Select the row 
 | **1.18** | React 18 | npm | Use the version Esri lists for 1.18 |
 | **1.19** | React 19 | npm | Use the version Esri lists for 1.19 |
 | **1.20** | React 19 | npm | Use the version Esri lists for 1.20 |
-| **1.21** | React 19 | pnpm 11 | Node.js 24 |
+| 1.21 | React 19 | pnpm 11 | Node.js 24 |
+| **1.22 (reference)** | React 19 | pnpm 11 | Node.js 26 |
 
-The widget manifest declares `exbVersion: 1.21.0`. Developer Edition 1.21 is the current development and installer-testing target. The npm steps below let you try the same 5.0 source on 1.18–1.20. Live 5.0 compatibility on those releases is unverified, so build and validate in the exact host before deploying. [Esri installation guide](https://developers.arcgis.com/experience-builder/guide/install-guide/) · [Esri release matrix](https://developers.arcgis.com/experience-builder/guide/release-versions/)
+The widget manifest declares `exbVersion: 1.22.0`. Developer Edition 1.22 is the reference host for Mapillary Explorer 5.0. Esri lists ArcGIS Maps SDK for JavaScript 5.2 and Calcite 5.2 for this release, with ArcGIS Online aligned to November 2026. Its release row has no ArcGIS Enterprise version entry. The maintainer reports the widget worked in 1.22 with the dependency pins below. For deployment, build and validate the release candidate in your exact host. [Esri installation guide](https://developers.arcgis.com/experience-builder/guide/install-guide/) · [Esri release matrix](https://developers.arcgis.com/experience-builder/guide/release-versions/) · [1.22 acceptance record](development/exb-1.22-validation.md)
 
 ## 2. Install the host
 
 Download and extract the matching Developer Edition release. Use Esri’s instructions for the Client ID, organization, and development certificate. Keep each host in its own folder with its supplied package files and lockfiles. If the host already runs, skip to [copying the widget](#3-put-the-widget-in-the-correct-folder).
 
-### Experience Builder 1.21 with pnpm
+### Experience Builder 1.22 with pnpm
 
-Install Node.js 24, then install pnpm 11 once from a terminal:
+Install Node.js 26 for 1.22, then install pnpm 11 once from a terminal. If you are testing an existing 1.21 host, use Node.js 24 with the same pnpm workflow.
 
 ```sh
 node --version
@@ -80,10 +81,10 @@ Install into the host's **`client` package**. A package command targets your cur
 For **Windows CMD**, replace this example path with your real installation path:
 
 ```bat
-cd /d "C:\path\to\arcgis-experience-builder-1.21\client"
+cd /d "C:\path\to\arcgis-experience-builder-1.22\client"
 ```
 
-In PowerShell use `Set-Location "C:\path\to\arcgis-experience-builder-1.21\client"`; on macOS/Linux use `cd /path/to/experience-builder/client`. From the standard widget folder, `cd ../../..` also reaches its owning client.
+In PowerShell use `Set-Location "C:\path\to\arcgis-experience-builder-1.22\client"`; on macOS/Linux use `cd /path/to/experience-builder/client`. From the standard widget folder, `cd ../../..` also reaches its owning client.
 
 Then run this check **before installing dependencies**:
 
@@ -93,7 +94,7 @@ node -e "const p=require('./package.json'); if(p.name!=='exb-client') throw new 
 
 Continue only if the printed path is the intended installation's `client` folder and the package is `exb-client` at the expected version. If it fails, correct the directory first; do not run `npm init` or create a new package in that location.
 
-### Install with pnpm on Experience Builder 1.21
+### Install with pnpm on Experience Builder 1.21 and 1.22
 
 ```sh
 pnpm add --save-exact mapillary-js@4.1.2 pbf@5.2.1 @mapbox/vector-tile@3.0.0 pako@2.2.0
@@ -126,7 +127,7 @@ npm install --save-exact mapillary-js@4.1.2 pbf@5.2.1 @mapbox/vector-tile@3.0.0 
 npm ls mapillary-js pbf @mapbox/vector-tile pako --depth=0
 ```
 
-Keep the npm host’s `package-lock.json`. Verify compilation, imagery tiles, and point-cloud decoding on that host before deploying.
+Keep the npm host’s `package-lock.json`. Live 5.0 compatibility on 1.18–1.20 remains unverified. Check compilation, imagery tiles, and point-cloud decoding in the exact host before deploying.
 
 All four packages should be listed as direct dependencies of **this `exb-client` package**, with the reviewed versions. Keep its `package.json` and lockfile together when sharing the host setup.
 
@@ -156,15 +157,15 @@ Start **server** and **client** in separate terminals. Run the command for your 
 | Host | Start command |
 | --- | --- |
 | Experience Builder 1.18–1.20 | `npm start` |
-| Experience Builder 1.21 | `pnpm start` |
+| Experience Builder 1.21–1.22 | `pnpm start` |
 
 Open **https://localhost:3001/**, finish the host organization/Client ID setup if needed, and create or open an experience. Add Mapillary Explorer, connect its map widget and configure the tools in widget settings. Restart the client after adding a new extension folder. On your first run, check imagery opens and coverage hover/click works before configuring optional backends. Then try the [illustrated Quick Start](user-guide/quick-start.md).
 
 Places, Enterprise notes and collaboration workspaces have separate optional setup. Use the [documentation index](README.md); they are not prerequisites for basic Mapillary viewing.
 
-## Move an existing app to 1.21
+## Move an existing app to 1.22
 
-Install 1.21 in a separate folder and copy the current widget source. Follow [Esri's upgrade guide](https://developers.arcgis.com/experience-builder/guide/upgrade/) to move your app, then verify the builder and published experience before replacing your existing deployment.
+Install 1.22 in a separate folder and copy the current widget source. Follow [Esri's upgrade guide](https://developers.arcgis.com/experience-builder/guide/upgrade/) to move your app, then verify the builder and published experience before replacing your existing deployment.
 
 ## Contributor checks
 
@@ -180,7 +181,7 @@ node --test tests/runtimeDependencies.test.cjs
 
 With pnpm, resolve dependencies through their owning `client` package; do not rely on npm's old hoisting accidentally making an undeclared package available. If portable tests cannot find TypeScript, set `MAPILLARY_TYPESCRIPT` to the host's installed TypeScript module path.
 
-From `client`, list the host scripts with `npm run` or `pnpm run`. If the host provides `build:prod`, run `npm run build:prod` on 1.18–1.20 or `pnpm run build:prod` on 1.21. After building, validate:
+From `client`, list the host scripts with `npm run` or `pnpm run`. If the host provides `build:prod`, run `npm run build:prod` on 1.18–1.20 or `pnpm run build:prod` on 1.21–1.22. After building, validate:
 
 - Builder settings and preview, including a translated language.
 - 2D and 3D imagery navigation, coverage hover/click, bearing cones and sequence selection.
@@ -194,7 +195,7 @@ Record the host, Node.js, package manager, dependency versions, build outcome an
 
 | Symptom | First check |
 |---|---|
-| npm install is rejected on 1.21 | Use pnpm 11 for that host; do not use the old npm dependency command there. |
+| npm install is rejected on 1.21 or 1.22 | Use pnpm 11 for that host; do not use the old npm dependency command there. |
 | `ERR_PNPM_ADDING_TO_ROOT` | Verify you are in host `client`, then use the explicit workspace-root variant above. |
 | Cannot find `pbf`, vector-tile or MapillaryJS | Install all four in the host's actual `client`; check the version list and restart the client. |
 | pbf has no default export | Update the widget's reader imports; the source and dependency generation do not match. |

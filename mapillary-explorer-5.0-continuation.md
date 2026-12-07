@@ -3,7 +3,7 @@
 ## Workspace and release state
 
 - Repository is `sukruburakcetin/map-ex-test`. Cloud working copy is `/workspace/map-ex-test-synced`. At handoff, its base commit is `db3c003` with uncommitted 5.0 changes. Inspect `git status --short` and `git diff` before syncing or consolidating. The Windows widget copy may have a different subset of installer patches.
-- The current development target is ArcGIS Experience Builder Developer Edition 1.21. Preserve the distinction between passing portable tests, a documentation build, and live Experience Builder acceptance.
+- The current development target is ArcGIS Experience Builder Developer Edition 1.22. Preserve the distinction between passing portable tests, a documentation build, and live Experience Builder acceptance.
 - The user applies narrowly scoped, reversible Node `.cjs` installers from the widget repository root. Cloud downloads are in `/workspace/shared/downloads`. Verify installer prerequisites against the user's actual files if a patch fails.
 
 ## Documentation completed
@@ -16,9 +16,9 @@ The updated `docs/installation.md` guides all readers toward Mapillary Explorer 
 | --- | --- | --- |
 | 1.18 | React 18 | npm |
 | 1.19–1.20 | React 19 | npm |
-| 1.21 | React 19 | pnpm 11, installed with `npm install --global pnpm@11` |
+| 1.21–1.22 | React 19 | pnpm 11, installed with `npm install --global pnpm@11` |
 
-Use the Node.js version Esri lists for the host. The 1.21 guide specifies Node.js 24. Place the widget under `client/your-extensions/widgets/mapillary-explorer` and install its direct runtime dependencies into the host `client` package. The current pins are `mapillary-js@4.1.2`, `pbf@5.2.1`, `@mapbox/vector-tile@3.0.0`, and `pako@2.2.0`. Live 5.0 compatibility on 1.18–1.20 remains unverified. Keep historical migration references where useful, and keep 4.6 out of the new-install instructions.
+Use the Node.js version Esri lists for the host. Esri recommends Node.js 26 for 1.22 and Node.js 24 for 1.21. Place the widget under `client/your-extensions/widgets/mapillary-explorer` and install its direct runtime dependencies into the host `client` package. The current pins are `mapillary-js@4.1.2`, `pbf@5.2.1`, `@mapbox/vector-tile@3.0.0`, and `pako@2.2.0`. The maintainer reports a working 1.22 smoke test with the four pins above. The release-candidate build and full acceptance matrix remain open. Keep historical migration references where useful, and keep 4.6 out of the new-install instructions.
 
 ### Documentation installers
 
@@ -44,6 +44,6 @@ python tools/build_docs_site.py
 ## Next session
 
 1. Confirm the user's Windows revision and which installers are applied. Keep the cloud changes available while reconciling them with the user's copy.
-2. Verify the 5.0 release candidate in a live 1.21 experience. Exercise a normal and broad Street Coverage analysis, a first-attempt lasso at close 3D zoom, and reconstruction expansion followed by export.
+2. Verify the 5.0 release candidate in a live 1.22 experience. Exercise a normal and broad Street Coverage analysis, a first-attempt lasso at close 3D zoom, and reconstruction expansion followed by export.
 3. Check the narrow Point Cloud panel in Porcelain and Sandstone, including slider readability, button wrapping, and the captions for Analyze Coverage and Focus Photo View.
 4. Consolidate the installer sequence into the release only after those checks. Verify one clean install and an upgrade before publishing. Validate older hosts individually before claiming compatibility.

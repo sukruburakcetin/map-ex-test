@@ -13,7 +13,7 @@
 
 The widget still coordinates cone presentation with the current image and ArcGIS view. Geometry, screen presentation and resource cleanup have dedicated helpers. Shared-note synchronization, publication and editing still bind panel state, authentication and Enterprise writers in the widget. These are retained coordination boundaries for the checkpoint. Future changes should start with the existing owners and preserve view identity, image identity and explicit write actions.
 
-P12 records validation for the exact installed source using the [browser acceptance matrix](exb-1.21-validation.md#browser-acceptance-matrix). Earlier build and test counts in the history apply to their respective stages.
+P12 records validation for the exact installed source using the [browser acceptance matrix](exb-1.22-validation.md#browser-acceptance-matrix). Earlier build and test counts in the history apply to their respective stages.
 
 # Architecture history
 

@@ -37,7 +37,7 @@
 
 - [Repository contribution guide](../CONTRIBUTING.md)
 - [Runtime architecture](development/runtime-architecture.md)
-- [Portable checks](development/portable-tests.md) and [live Experience Builder acceptance](development/exb-1.21-validation.md)
+- [Portable checks](development/portable-tests.md) and [live Experience Builder acceptance](development/exb-1.22-validation.md)
 - [Places API contract](development/places-service-contract.md) and [package format](development/places-packages.md)
 - [Translations](localization/CONTRIBUTING.md) and [glossary](localization/GLOSSARY.md)
 - [Changelog](../CHANGELOG.md)
