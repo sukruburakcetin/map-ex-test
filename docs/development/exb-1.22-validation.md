@@ -42,6 +42,19 @@ Use **Pass**, **Fail**, **Blocked**, or **Not run**. For failures, capture the m
 | Cold/warm startup and close/reopen | The widget opens imagery and reopens cleanly. Check the console for errors tied to startup or disposal. | Pending |
 | Fullscreen enter, exit, and resize | Record image/pose restoration, viewer recreation or cover flash, minimap, and access to controls. | Pending |
 
+## Shared-link and map switching checks
+
+The widget stores the map center and zoom as `lat`, `lng`, and `z`, with the map type in `mt`. A 2D link can store rotation in `mr`. A 3D link retains heading and tilt in `mh` and `mtl`, and can store the full camera pose in `mc` as spatial reference WKID, x, y, altitude, heading, and tilt. Older 3D links fall back to the saved center, zoom and available orientation. The image ID and photo bearing use `pKey` and `b`.
+
+| Scenario | What to verify |
+| --- | --- |
+| Share from 3D and reopen | Copy a new link containing `mc`. At the same map pane size, compare framing and image direction. Check that the saved center stays in the URL while idle and updates after moving the map. |
+| Share from 2D and open with 3D active | Rotate the 2D map before copying. Reopen the `mt=2d` link in a fresh tab and verify the switch, center, zoom, rotation, and photo. Repeat in the opposite direction. |
+| Requested map type is unavailable | Open a link in an experience with only the other map type configured. Check that the shared photo can still open. |
+| Older 3D link | Open a link without `mc`, including one without `mh` and `mtl`. Check that the photo bearing stays independent of the scene heading. |
+
+In the reported 1.22 draft, the globe jumped on the first drag even with Mapillary Explorer removed. Clearing the Map widget’s custom **Initial view** resolved it in that draft. If you see the same jump, compare with the Web Scene’s default view in a test draft before changing a published experience. This observation applies to the tested draft.
+
 ## Browser acceptance matrix
 
 Portable tests and isolated webpack checks are prerequisites, not substitutes for these observations. Record source hash/commit, ExB/dependency versions, date, scenario and result.

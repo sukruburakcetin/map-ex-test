@@ -21,6 +21,17 @@ Open the Experience Builder app and look for Mapillary Explorer. Your app builde
 - [Explore configured Places data](../places/README.md#explore-the-published-data)
 - [Troubleshoot a problem](../troubleshooting.md)
 
+## Share the current view
+
+Open an image, set the map and photo to the views you want to share, then choose **Share view** from the image tools’ **More** menu. Share a link from the published experience when the recipient needs access outside your local or draft environment.
+
+- A **2D** link restores the map center, zoom, and rotation. A **3D** link can restore the ArcGIS camera position, altitude, heading, and tilt.
+- The photo and its viewing direction are restored independently. A photo facing south can be shared with a north-up map.
+- If the link requests the other map type, the widget waits briefly for the configured map and switches to it. If that map is unavailable, the shared photo can still open in the current view.
+- Older links still open. Copy a fresh link to capture the full 3D camera. Compare framing at the same map pane size because a resized pane can show different edges of the scene.
+
+The URL keeps the saved map coordinates while the restored view is idle. Moving the map updates the bookmark. When sending a long link in a message, use a descriptive label such as **Open the Salem scene**.
+
 ## Manage an app you own
 
 Use the builder to add, configure, or remove a widget instance. Preview and save your changes, then publish them through the host's normal process. For a deployed widget update, follow the [publisher guide](../publishing.md). Workspace memberships, shared data, and service permissions are managed through their own services. [Enterprise administration](../administration/enterprise-notes.md) · [Workspace operator guide](../../tools/community-notes/README.md)

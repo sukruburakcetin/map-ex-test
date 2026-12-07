@@ -159,7 +159,7 @@ import { ExplorerLayerControls, type ExplorerLayerRole } from '../features/map-g
 import { MapSymbolLegend } from '../features/map-graphics/MapSymbolLegend';
 import { syncBrowserUrl, copyBrowserShareLink } from '../features/navigation/browserUrlState';
 import type { BrowserUrlStateHost, BrowserShareLinkHost } from '../features/navigation/browserUrlState';
-import { readSharedLinkParameters, restoreSharedMapCamera, restoreSharedViewerBearing } from '../features/navigation/sharedLinkRestoration';
+import { readSharedLinkParameters, restoreSharedMapCamera, restoreSharedViewerBearing, switchSharedMapView } from '../features/navigation/sharedLinkRestoration';
 import type { SharedViewerBearingHost } from '../features/navigation/sharedLinkRestoration';
 import { needsHoverBearingMetadata, mergeHoverBearingMetadata, hoverPreviewBearing } from '../features/imagery/hoverBearingMetadata';
 import { HoverBearingSector } from '../features/map-graphics/HoverBearingSector';
@@ -4631,6 +4631,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   private copyShareLink = async () => {
     if (!this.state.imageId) return;
+    this.updateUrlWithCurrentImage(this.state.imageId);
     await copyBrowserShareLink(this._browserShareLinkHost, url=>applySharedComparison(url));
   };
 
@@ -4648,6 +4649,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   private copyComparisonLink = async (comparison: SharedComparison) => {
     if (this.props.config.hideShareButton || this.state.imageId !== comparison.imageId) return false;
+    this.updateUrlWithCurrentImage(comparison.imageId);
     let copied = false;
     await copyBrowserShareLink({ ...this._browserShareLinkHost,
       onCopied: () => { copied = true; },
@@ -4706,113 +4708,96 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     // MAP VIEW TYPE CHECK AND SWITCH
     const targetMapType = params.get(SHARE_PARAMS.MAP_TYPE); // '2d' or '3d'
 
-    if ((targetMapType === "2d" || targetMapType === "3d") && this.state.jimuMapView && !this._hasAttemptedMapSwitch) {
-      const currentType = this.state.jimuMapView.view.type;
-
-      // If the link was 2D but the map opened in 3D (or vice versa)
-      if (currentType !== targetMapType) {
-        try {
-          const mvManager = MapViewManager.getInstance();
-          const mapGroup = mvManager.getJimuMapViewGroup(this.state.jimuMapView.mapWidgetId);
-
-          if (mapGroup) {
-            this.log(`Map mismatch: URL wants ${targetMapType}, current is ${currentType}. Switching...`);
-
-            this._hasAttemptedMapSwitch = true;
-            // Observe asynchronous SDK switch failures; the new view starts its own setup.
-            await mapGroup.switchMap();
-
-            // Exit now. The map will switch, trigger onActiveViewChange, and come back here automatically.
-            return;
-          }
-        } catch (err) {
-          if (!current()) return;
-          console.warn("Could not auto-switch map view:", err);
-        }
+    if ((targetMapType === "2d" || targetMapType === "3d") && sharedView.type !== targetMapType && !this._hasAttemptedMapSwitch) {
+      this._hasAttemptedMapSwitch = true;
+      const mapWidgetId = this.state.jimuMapView?.mapWidgetId;
+      try {
+        const manager = MapViewManager.getInstance();
+        if (mapWidgetId) await switchSharedMapView(() => manager.getJimuMapViewGroup(mapWidgetId), targetMapType, current);
+      } catch (error) {
+        if (current()) console.warn("Could not auto-switch map view:", error);
       }
+      // The replacement view owns restoration once Experience Builder activates it.
+      if (!current()) return;
     }
 
-    if (sharedId) {
-      this.log("Shared Mapillary ID found:", sharedId);
-      this.setState({ isSharedState: true });
+    const readNumber = (key: string): number | undefined => {
+      const value = params.get(key)?.trim();
+      if (!value) return undefined;
+      const number = Number(value);
+      return Number.isFinite(number) ? number : undefined;
+    };
+    const latitude = readNumber(SHARE_PARAMS.LAT);
+    const longitude = readNumber(SHARE_PARAMS.LON);
+    const savedCenter = latitude !== undefined && Math.abs(latitude) <= 90 &&
+      longitude !== undefined && Math.abs(longitude) <= 180 ? [longitude, latitude] : undefined;
+    const savedZoom = readNumber(SHARE_PARAMS.ZOOM);
+    const tilt = readNumber(SHARE_PARAMS.MAP_TILT);
+    const orientation = {
+      heading: readNumber(SHARE_PARAMS.MAP_HEADING),
+      tilt: tilt !== undefined && tilt >= 0 && tilt <= 180 ? tilt : undefined,
+      rotation: readNumber(SHARE_PARAMS.MAP_ROTATION),
+      cameraPose: targetMapType === "3d" ? params.get(SHARE_PARAMS.MAP_CAMERA) : null,
+    };
 
-      // Get camera params
-      const bearing = parseFloat(params.get(SHARE_PARAMS.BEARING) || "0");
-      // SHARE_PARAMS.ZOOM stores the ArcGIS map zoom level (e.g. 19.0),
-      // NOT a Mapillary viewer zoom (0–1). Use it to restore the map position.
-      const mapZoom = parseFloat(params.get(SHARE_PARAMS.ZOOM) || "19");
+    let imageCoordinates: number[] | undefined;
+    let restoredCenter: URLSearchParams | undefined;
+    try {
+      if (sharedId) {
+        this.log("Shared Mapillary ID found:", sharedId);
+        this.setState({ isSharedState: true });
+        const bearing = readNumber(SHARE_PARAMS.BEARING) ?? 0;
 
-      try {
-        // Fetch image details to get sequence ID and coords
-        const resp = await fetch(`${GRAPH_API.BASE}/${sharedId}?fields=sequence,geometry`, {
-          headers: { Authorization: `OAuth ${this.accessToken}` },
-        });
-
-        if (!current()) return;
-        if (resp.ok) {
-          const data = await resp.json();
+        try {
+          const response = await fetch(`${GRAPH_API.BASE}/${sharedId}?fields=sequence,geometry`, {
+            headers: { Authorization: `OAuth ${this.accessToken}` },
+          });
           if (!current()) return;
-          const seqId = data.sequence;
-          const coords = data.geometry?.coordinates; // [lon, lat]
-
-          if (seqId && coords) {
-            // Pin the saved heading while the SDK opens/centers the image.
-            this._isFlyInActive = true; this._sharedStartupImageId = String(sharedId); this._sharedStartupBearing = bearing; this._lastBearing = bearing;
-            try {
-              await this.loadSequenceById(seqId, sharedId);
-              const restoreCurrent = () => current() && String(this.state.imageId) === String(sharedId);
-              if (!restoreCurrent()) return;
-              await restoreSharedViewerBearing(sharedId, coords, bearing, this._sharedViewerBearingHost, restoreCurrent);
-              if (!restoreCurrent()) return;
-              // Anchoring can run in parallel with the camera flight when detail
-              // coverage is already available; it never blocks imagery or flight.
-              this.refreshActivePulseAnchor(sharedView);
-              if (this.ArcGISModules) {
-                const { Point } = this.ArcGISModules;
-                await restoreSharedMapCamera(sharedView, coords, bearing, mapZoom, properties => new Point(properties), restoreCurrent);
+          if (response.ok) {
+            const data = await response.json();
+            if (!current()) return;
+            const coordinates = data.geometry?.coordinates;
+            if (Array.isArray(coordinates) && Number.isFinite(coordinates[0]) && Number.isFinite(coordinates[1])) {
+              imageCoordinates = coordinates;
+            }
+            if (data.sequence && imageCoordinates) {
+              this._isFlyInActive = true;
+              this._sharedStartupImageId = String(sharedId);
+              this._sharedStartupBearing = bearing;
+              this._lastBearing = bearing;
+              await this.loadSequenceById(data.sequence, sharedId);
+              const imageCurrent = () => current() && String(this.state.imageId) === String(sharedId);
+              if (imageCurrent()) {
+                await restoreSharedViewerBearing(sharedId, imageCoordinates, bearing, this._sharedViewerBearingHost, imageCurrent);
+                if (imageCurrent()) this.refreshActivePulseAnchor(sharedView);
               }
-              if (!restoreCurrent()) return;
-              this.refreshActivePulseAnchor(sharedView);
-              this.requestConeRedraw(sharedView);
-            } finally {
-              if (current()) { this._sharedStartupImageId = null; this._sharedStartupBearing = null; this._isFlyInActive = false; }
             }
           }
-        }
-      } catch (err) {
-        if (current()) {
-          this._isFlyInActive = false;
-          if ((err as any)?.name !== "AbortError") console.error("Failed to load shared state", err);
+        } catch (error) {
+          if (current() && (error as any)?.name !== "AbortError") console.error("Failed to load shared imagery", error);
         }
       }
-    }
 
-    /*
-     * Initial URL/shared-state restoration is complete.
-     *
-     * Important:
-     * if switchMap() above is needed, that branch returns
-     * before reaching here. The NEW active view will run
-     * checkUrlForSharedState() again.
-     */
-    if (!sharedId && current()) {
-      const latText = params.get(SHARE_PARAMS.LAT), lonText = params.get(SHARE_PARAMS.LON);
-      const zoomText = params.get(SHARE_PARAMS.ZOOM), bearingText = params.get(SHARE_PARAMS.BEARING);
-      const latitude = latText?.trim() ? Number(latText) : NaN;
-      const longitude = lonText?.trim() ? Number(lonText) : NaN;
-      const zoom = zoomText?.trim() ? Number(zoomText) : sharedView.zoom;
-      const bearing = bearingText?.trim() ? Number(bearingText) : 0;
-      if (Number.isFinite(latitude) && Math.abs(latitude) <= 90 && Number.isFinite(longitude) && Math.abs(longitude) <= 180 &&
-        Number.isFinite(zoom) && Number.isFinite(bearing)) {
+      if (!current()) return;
+      const center = savedCenter ?? imageCoordinates;
+      const zoom = savedZoom ?? (savedCenter ? sharedView.zoom : 19);
+      if (center && Number.isFinite(zoom) && this.ArcGISModules) {
         this._isFlyInActive = true;
-        try {
-          const { Point } = this.ArcGISModules;
-          await restoreSharedMapCamera(sharedView, [longitude, latitude], bearing, zoom, properties => new Point(properties), current);
-        } catch (error) {
-          if (current() && (error as any)?.name !== "AbortError") console.warn("[MapView] Could not restore the shared viewport:", error);
-        } finally {
-          if (current()) this._isFlyInActive = false;
-        }
+        const { Point } = this.ArcGISModules;
+        await restoreSharedMapCamera(sharedView, center, orientation, zoom, properties => new Point(properties), current);
+        if (current() && savedCenter && (!targetMapType || targetMapType === sharedView.type)) restoredCenter = params;
+      }
+      if (current() && sharedId && String(this.state.imageId) === String(sharedId)) {
+        this.refreshActivePulseAnchor(sharedView);
+        this.requestConeRedraw(sharedView);
+      }
+    } catch (error) {
+      if (current() && (error as any)?.name !== "AbortError") console.warn("[MapView] Could not restore the shared viewport:", error);
+    } finally {
+      if (current()) {
+        this._sharedStartupImageId = null;
+        this._sharedStartupBearing = null;
+        this._isFlyInActive = false;
       }
     }
     if (current()) {
@@ -4824,7 +4809,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         this.ensureAlwaysOnCoverageLayer();
         if (this.state.turboModeActive) void this.enableTurboCoverageLayer();
       }
-      this.updateUrlWithCurrentImage(this.state.imageId ?? undefined);
+      this.updateUrlWithCurrentImage(this.state.imageId ?? undefined, undefined, undefined, restoredCenter);
     }
   };
 
@@ -9244,10 +9229,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * Legacy image-coordinate arguments remain accepted but are intentionally unused.
    * Parameter formatting, parent-history access and warning behavior live in browserUrlState.
    */
-  private updateUrlWithCurrentImage(imageId?: string | null, _imageLat?: number, _imageLon?: number) {
+  private updateUrlWithCurrentImage(imageId?: string | null, _imageLat?: number, _imageLon?: number, restoredCenter?: URLSearchParams) {
     // Do not overwrite the incoming 2D/3D bookmark with the host's provisional view.
     if (!this._sharedStateRestoreComplete) return;
-    syncBrowserUrl(imageId, this._browserUrlStateHost);
+    syncBrowserUrl(imageId, this._browserUrlStateHost, restoredCenter);
   }
 
   /** Bind live browser/map readers once; the navigation module owns the serialization contract. */

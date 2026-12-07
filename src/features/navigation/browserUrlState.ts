@@ -8,7 +8,17 @@ export interface UrlStatePoint {
   y: number;
   spatialReference?: { isWGS84?: boolean } | null;
 }
-export interface UrlStateView<P> { center: P | null | undefined; zoom: number; type: string; }
+export interface UrlStateView<P> {
+  center: P | null | undefined;
+  zoom: number;
+  type: string;
+  camera?: {
+    heading?: number;
+    tilt?: number;
+    position?: { x: number; y: number; z?: number; spatialReference?: { wkid?: number } | null };
+  };
+  rotation?: number;
+}
 export interface UrlStateWindow {
   self: unknown;
   top: unknown;
@@ -24,16 +34,25 @@ export interface BrowserUrlStateHost<P> {
   warn(error: unknown): void;
 }
 
+interface RestoredBookmarkCenter {
+  view: object;
+  viewport: string;
+  latitude: string;
+  longitude: string;
+}
+
+const restoredBookmarkCenters = new WeakMap<object, RestoredBookmarkCenter>();
+
 /** Write the existing bookmark contract without adding history entries or navigation.
  * Serializes map centre (not image coordinates): lat/lon use six decimal places,
  * zoom/bearing one. Retains unrelated query parameters, clears the transient hash,
  * and uses parent history when framed. Cross-origin/SDK/history errors are reported
  * through the host's existing warning. Bearing remains present in map-only URLs,
  * including the original delete/reinsert order; changing that is a separate behavior change.
- * No listeners, timers, debounce, caches or requests are created by this module.
+ * No listeners, timers, debounce or requests are created by this module.
  */
 export function syncBrowserUrl<P extends UrlStatePoint>(imageId: string | null | undefined,
-  host: BrowserUrlStateHost<P>): void {
+  host: BrowserUrlStateHost<P>, restoredCenter?: URLSearchParams): void {
     try {
       const view = host.getView();
       if (!view) return;
@@ -79,16 +98,42 @@ export function syncBrowserUrl<P extends UrlStatePoint>(imageId: string | null |
 
       const url = new URL(targetWindow.location.href);
 
-      /*
-       * MAP viewport state
-       */
-      url.searchParams.set(SHARE_PARAMS.LAT, lat.toFixed(6));
+      const scene = view.type === '3d';
+      const zoom = Number.isFinite(view.zoom) ? view.zoom.toFixed(1) : '';
+      const orientation = [
+        [SHARE_PARAMS.MAP_HEADING, scene ? view.camera?.heading : undefined],
+        [SHARE_PARAMS.MAP_TILT, scene ? view.camera?.tilt : undefined],
+        [SHARE_PARAMS.MAP_ROTATION, scene ? undefined : view.rotation],
+      ] as const;
+      const camera = scene ? view.camera : undefined;
+      const position = camera?.position;
+      const wkid = position?.spatialReference?.wkid;
+      const poseValues = [wkid, position?.x, position?.y, position?.z, camera?.heading, camera?.tilt];
+      const pose = wkid !== undefined && Number.isSafeInteger(wkid) && wkid > 0 && poseValues.every(Number.isFinite)
+        ? poseValues.join(',') : null;
+      if (pose) url.searchParams.set(SHARE_PARAMS.MAP_CAMERA, pose);
+      else url.searchParams.delete(SHARE_PARAMS.MAP_CAMERA);
 
-      url.searchParams.set(SHARE_PARAMS.LON, lon.toFixed(6));
+      // Keep the incoming center while the SDK remains at the restored viewport.
+      const viewport = JSON.stringify([lat.toFixed(6), lon.toFixed(6), zoom, view.type, pose,
+        ...orientation.map(([, angle]) => angle !== undefined && Number.isFinite(angle) ? angle.toFixed(1) : null)]);
+      const savedLatitude = restoredCenter?.get(SHARE_PARAMS.LAT);
+      const savedLongitude = restoredCenter?.get(SHARE_PARAMS.LON);
+      if (savedLatitude != null && savedLongitude != null) {
+        restoredBookmarkCenters.set(host, { view, viewport, latitude: savedLatitude, longitude: savedLongitude });
+      }
+      const restored = restoredBookmarkCenters.get(host);
+      const sameViewport = restored?.view === view && restored.viewport === viewport;
+      if (!sameViewport) restoredBookmarkCenters.delete(host);
 
-      url.searchParams.set(SHARE_PARAMS.ZOOM, Number.isFinite(view.zoom) ? view.zoom.toFixed(1) : "");
-
-      url.searchParams.set(SHARE_PARAMS.MAP_TYPE, view.type === "3d" ? "3d" : "2d");
+      url.searchParams.set(SHARE_PARAMS.LAT, sameViewport ? restored.latitude : lat.toFixed(6));
+      url.searchParams.set(SHARE_PARAMS.LON, sameViewport ? restored.longitude : lon.toFixed(6));
+      url.searchParams.set(SHARE_PARAMS.ZOOM, zoom);
+      url.searchParams.set(SHARE_PARAMS.MAP_TYPE, scene ? '3d' : '2d');
+      for (const [parameter, angle] of orientation) {
+        if (angle !== undefined && Number.isFinite(angle)) url.searchParams.set(parameter, angle.toFixed(1));
+        else url.searchParams.delete(parameter);
+      }
 
       /*
        * MAPILLARY viewer state

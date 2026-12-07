@@ -8,6 +8,12 @@ export interface SharedLinkWindow {
 export interface SharedLinkMapView {
   type: string;
   zoom?: number;
+  camera?: {
+    heading?: number;
+    tilt?: number;
+    clone?(): { position: any; heading: number; tilt: number };
+  };
+  rotation?: number;
   center?: { longitude?: number; latitude?: number };
   when(): PromiseLike<unknown>;
   goTo(target: any, options: any): PromiseLike<unknown>;
@@ -35,6 +41,32 @@ export function readSharedLinkParameters(getWindow: () => SharedLinkWindow = () 
   return new URLSearchParams(search);
 }
 
+interface SharedMapSwitchGroup {
+  jimuMapViews?: Record<string, { view?: { type: string; destroyed?: boolean } | null }>;
+  switchMap(): unknown;
+}
+
+/** The active scene can be ready before Experience Builder registers its paired map. */
+export async function switchSharedMapView(
+  getGroup: () => SharedMapSwitchGroup | null | undefined,
+  targetType: '2d' | '3d',
+  current: () => boolean,
+  wait: () => Promise<void> = () => new Promise(resolve => setTimeout(resolve, 100)),
+): Promise<void> {
+  for (let attempt = 0; attempt <= 20 && current(); attempt++) {
+    const group = getGroup();
+    if (group && (!group.jimuMapViews || Object.values(group.jimuMapViews).some(
+      entry => entry?.view?.type === targetType && !entry.view.destroyed,
+    ))) {
+      await group.switchMap();
+      // Some hosts notify onActiveViewChange after switchMap has returned.
+      for (let notice = 0; notice < 20 && current(); notice++) await wait();
+      return;
+    }
+    if (attempt < 20) await wait();
+  }
+}
+
 /** Duration reflects travel distance/zoom change, while SDK reduced-motion
  * preferences remain authoritative. Inputs may omit a geographic center. */
 export function sharedMapFlightDuration(view: SharedLinkMapView, coordinates: readonly number[], zoom: number): number {
@@ -49,15 +81,47 @@ export function sharedMapFlightDuration(view: SharedLinkMapView, coordinates: re
  return Math.round(Math.min(scene?5000:4000,Math.max(scene?2000:1400,(scene?2000:1400)+delta*220+Math.log2(1+distance)*150)));
 }
 
+interface SharedMapOrientation {
+  heading?: number;
+  tilt?: number;
+  rotation?: number;
+  cameraPose?: string | null;
+}
+
 /** Await view readiness and camera completion; cancelled startup work never
  * starts a new flight. No fixed post-flight delay is added. */
 export async function restoreSharedMapCamera(view: SharedLinkMapView, coordinates: readonly number[],
-  bearing: number, mapZoom: number, createPoint: (properties: any) => any, current:()=>boolean=()=>true): Promise<void> {
+  orientation: SharedMapOrientation, mapZoom: number, createPoint: (properties: any) => any, current:()=>boolean=()=>true): Promise<void> {
   await view.when();
   if(!current())return;
+  const options = { animate: true, duration: sharedMapFlightDuration(view, coordinates, mapZoom), easing: 'ease-in-out' };
+  if (view.type === '3d' && orientation.cameraPose && view.camera?.clone) {
+    const values = orientation.cameraPose.split(',');
+    const [wkid, x, y, z, heading, tilt] = values.map(Number);
+    if (values.length === 6 && values.every(value => value.trim()) &&
+        [wkid, x, y, z, heading, tilt].every(Number.isFinite) && Number.isSafeInteger(wkid) && wkid > 0 &&
+        heading >= 0 && heading <= 360 && tilt >= 0 && tilt <= 180 &&
+        (wkid !== 4326 || (Math.abs(x) <= 180 && Math.abs(y) <= 90))) {
+      try {
+        const camera = view.camera.clone();
+        camera.position = createPoint({ x, y, z, spatialReference: { wkid } });
+        camera.heading = heading;
+        camera.tilt = tilt;
+        await view.goTo(camera, options);
+        return;
+      } catch (error) {
+        if (!current() || (error as { name?: string } | null)?.name === 'AbortError') throw error;
+        // A destination scene may not support the saved camera spatial reference.
+      }
+    }
+  }
+
   const targetPoint=createPoint({longitude:coordinates[0],latitude:coordinates[1],spatialReference:{wkid:4326}});
-  const target=view.type==='3d'?{target:targetPoint,heading:bearing,tilt:60,zoom:mapZoom}:{target:targetPoint,zoom:mapZoom};
-  await view.goTo(target,{animate:true,duration:sharedMapFlightDuration(view,coordinates,mapZoom),easing:'ease-in-out'});
+  const target = view.type === '3d'
+    ? { target: targetPoint, zoom: mapZoom, heading: orientation.heading ?? view.camera?.heading,
+        tilt: orientation.tilt ?? view.camera?.tilt }
+    : { target: targetPoint, zoom: mapZoom, rotation: orientation.rotation ?? view.rotation };
+  await view.goTo(target, options);
 }
 
 /** Restore viewer bearing through normalized centre coordinates, without calling setZoom.

@@ -190,6 +190,10 @@ export const SHARE_PARAMS = {
   PITCH: 'p',
   ZOOM: 'z',
   MAP_TYPE: 'mt',
+  MAP_HEADING: 'mh',
+  MAP_TILT: 'mtl',
+  MAP_CAMERA: 'mc',
+  MAP_ROTATION: 'mr',
   LAT: 'lat',
   LON: 'lng'
 } as const;
