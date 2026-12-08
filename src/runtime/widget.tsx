@@ -1,3 +1,6 @@
+import { findNerfNearbyImages } from '../features/nerf/nerfNearby';
+import { openNerfPlayer } from '../features/nerf/nerfPlayer';
+import { configuredNerfSite, loadNerfMarkerThumbnail, supremeCourtNerfSite } from '../features/nerf/nerfSite';
 import { resizeForBrowserFullscreen, resizeForWindow } from '../features/lifecycle/viewerResize';
 import { transitionFullscreen } from '../features/lifecycle/fullscreenTransition';
 import { cleanupWidgetEnvironment, unmountWidget, type WidgetTeardownHost } from '../features/lifecycle/widgetTeardown';
@@ -8426,6 +8429,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       appearance.applyWidgetThemeVariables(this.tooltipDiv, theme);
     }
     reconcileWidgetUpdate(prevProps, prevState, this.widgetUpdateHost());
+    if (prevProps.config !== this.props.config || prevState.jimuMapView !== this.state.jimuMapView ||
+        prevProps.state !== this.props.state || prevProps.visible !== this.props.visible) this.syncNerfSite();
   }
 
   /** Bind live update inputs, UI commits and feature operations while retaining concrete resource ownership. */
@@ -8512,13 +8517,124 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * This is the final teardown path; minimize/close cleanup is handled separately.
    */
   componentWillUnmount() {
+    this.clearNerfSite();
     this.disposeStartupResources();
     this._explorerLayerControls?.clear();
     unmountWidget(this.widgetTeardownHost());
   }
 
+  private nerfSiteLayer?: {
+    view: __esri.MapView | __esri.SceneView;
+    map: __esri.SceneView["map"];
+    layer: __esri.GraphicsLayer;
+    site: NonNullable<ReturnType<typeof configuredNerfSite>>;
+    marker: __esri.Graphic;
+    signature: string;
+    cancelThumbnail?: () => void;
+  };
+
+  private closeNerfPlayer?: () => void;
+
+  private clearNerfSite() {
+    this.closeNerfPlayer?.();
+    const owner = this.nerfSiteLayer;
+    this.nerfSiteLayer = undefined;
+    if (!owner) return;
+    owner.cancelThumbnail?.();
+    owner.map.remove(owner.layer);
+    owner.layer.destroy();
+  }
+
+  private syncNerfSite() {
+    const view = this.state.jimuMapView?.view;
+    const config = this.props.config;
+    const site = config.enableNerfSite === true
+      ? configuredNerfSite(config) ?? configuredNerfSite({ ...supremeCourtNerfSite, enableNerfSite: true })
+      : null;
+    const modules = this.ArcGISModules;
+    if (!view || view.destroyed || !view.map || !site || !modules ||
+        this.props.state === "CLOSED" || this.props.visible === false) {
+      this.clearNerfSite();
+      return;
+    }
+    const signature = JSON.stringify(site);
+    if (this.nerfSiteLayer?.view === view && this.nerfSiteLayer.map === view.map && this.nerfSiteLayer.signature === signature) return;
+    this.clearNerfSite();
+
+    const { GraphicsLayer, Graphic, Point } = modules;
+    const scene = view.type === "3d";
+    const layer = new GraphicsLayer({ title: this._owned("Mapillary NeRF"), popupEnabled: false,
+      ...(scene ? { elevationInfo: { mode: "relative-to-scene", offset: 3, unit: "meters" } } : {}),
+    }) as __esri.GraphicsLayer;
+    const symbol = (href?: string) => scene ? {
+      type: "point-3d",
+      symbolLayers: [{
+        type: "icon", size: 30,
+        resource: href ? { href } : { primitive: "circle" },
+        ...(href ? {} : { material: { color: "#247b54" }, outline: { color: "#e4f6ed", size: 2 } }),
+      }],
+    } : href
+      ? { type: "picture-marker", url: href, width: 30, height: 30 }
+      : { type: "simple-marker", style: "circle", size: 16, color: "#247b54",
+          outline: { color: "#e4f6ed", width: 2 } };
+    const marker = new Graphic({
+      geometry: new Point({ longitude: site.longitude, latitude: site.latitude, spatialReference: { wkid: 4326 } }),
+      symbol: symbol(),
+    }) as __esri.Graphic;
+    const owner = { view, map: view.map, layer, site, marker, signature, cancelThumbnail: undefined as (() => void) | undefined };
+    this.nerfSiteLayer = owner;
+    layer.add(marker);
+    owner.map.add(layer);
+    if (site.thumbnail) owner.cancelThumbnail = loadNerfMarkerThumbnail(site.thumbnail, href => {
+      if (this.nerfSiteLayer === owner && !view.destroyed) marker.symbol = symbol(href) as unknown as __esri.Graphic["symbol"];
+    });
+  }
+
+  private openNerfSite(view: __esri.MapView | __esri.SceneView, graphic: __esri.Graphic): boolean {
+    const owner = this.nerfSiteLayer;
+    if (!owner || owner.view !== view || graphic.layer !== owner.layer || !owner.layer.visible || view.destroyed) return false;
+    if (owner.site.video) {
+      this.closeNerfPlayer?.();
+      this.closeNerfPlayer = openNerfPlayer({
+        ...owner.site,
+        video: owner.site.video,
+        loadNearby: this.accessToken ? signal =>
+          findNerfNearbyImages(owner.site.latitude, owner.site.longitude, this.accessToken, signal) : undefined,
+        onNearbyImage: image => {
+          if (this.nerfSiteLayer !== owner || view.destroyed || this.state.jimuMapView?.view !== view) return;
+          void this.loadSequenceById(image.sequence, image.id).catch(error => this.log("Could not open nearby NeRF imagery", error));
+        },
+      }, this._owned,
+        () => { this.closeNerfPlayer = undefined; });
+      return true;
+    }
+    const content = document.createElement("div");
+    if (owner.site.thumbnail) {
+      const image = document.createElement("img");
+      image.alt = "";
+      image.referrerPolicy = "no-referrer";
+      image.style.cssText = "display:block;width:100%;max-height:180px;object-fit:cover;border-radius:8px;margin-bottom:10px";
+      image.onerror = () => image.remove();
+      image.src = owner.site.thumbnail;
+      content.append(image);
+    }
+    const link = document.createElement("a");
+    link.textContent = this._owned("Open 360° on Mapillary");
+    link.href = owner.site.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    content.append(link);
+    const heading = document.createElement("h3");
+    heading.textContent = owner.site.title;
+    content.prepend(heading);
+    void Promise.resolve(view.openPopup({ title: this._owned("Mapillary NeRF"), content,
+      location: owner.marker.geometry as __esri.Point })).catch(error => this.log("Could not open the NeRF preview", error));
+    return true;
+  }
+
   /** Reattach enabled detection coverage and legend presentation to the newly active ArcGIS view. */
   private restoreMapillaryFeatureLayersForView(jmv: JimuMapView) {
+    this.syncNerfSite();
     this.syncMapLegendLayer();
     const view = jmv.view;
     this.syncExplorerLayerControls(view);
@@ -8764,6 +8880,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       get signLayer() { return widget.mapillaryTrafficSignsFeatureLayer; },
       get sharedNotesPopup() { return widget._sharedNotesPopupHandle; },
       set sharedNotesPopup(value) { widget._sharedNotesPopupHandle = value; },
+      get nerfLayer() { return widget.nerfSiteLayer?.view === view ? widget.nerfSiteLayer.layer : undefined; },
+      openNerfSite: graphic => this.openNerfSite(view, graphic),
       get cloudHits() { return widget._pointCloudHits; },
       get tilePlacesOwner() { return widget._placesTilesOwner; },
       get sequenceCache() { return widget.sequenceCoordsCache; },

@@ -50,6 +50,7 @@
   "routingServiceUrl": "",
   "osrmServerMode": "public",
   "osrmServerUrl": "",
+  "enableNerfSite": false,
   "enableSolar": false,
   "enableElevationProfile": false,
   "sharedFieldNotesEnabled": false,

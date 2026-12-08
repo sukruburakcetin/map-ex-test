@@ -1174,6 +1174,19 @@ class Setting extends React.PureComponent<AllWidgetSettingProps<IMConfig>, any> 
             </div>
           </SettingRow>
         </BuilderSettingsSection>
+        <BuilderSettingsSection title={this.context.owned("Mapillary NeRF")}>
+          <SettingRow label={this.context.owned("Enable NeRF data")}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <a href="https://help.mapillary.com/hc/en-us/articles/17262288782108-What-is-a-NeRF"
+                aria-label={this.context.owned("What is a NeRF?")} title={this.context.owned("What is a NeRF?")}
+                style={{ border: "1px solid currentColor", borderRadius: "50%", display: "inline-grid",
+                  placeItems: "center", minWidth: 20, height: 20, textDecoration: "none" }}
+                target="_blank" rel="noopener noreferrer">?</a>
+              <Switch aria-label={this.context.owned("Enable NeRF data")} checked={config.enableNerfSite === true}
+                onChange={event => this.props.onSettingChange({ id: this.props.id, config: config.set("enableNerfSite", event.target.checked) })} />
+            </div>
+          </SettingRow>
+        </BuilderSettingsSection>
         <BuilderSettingsSection title={t('advancedSettings')}>
           <SettingRow label={t('enableSolarModeling')}>
             <Switch checked={config.enableSolar === true} onChange={evt => this.props.onSettingChange({ id: this.props.id, config: config.set("enableSolar", evt.target.checked) })} />

@@ -125,6 +125,13 @@ export interface Config {
    */
   hideLegend?: boolean;
   /** Opt-in controls; missing values are disabled for existing saved apps too. */
+  enableNerfSite?: boolean;
+  nerfSiteTitle?: string;
+  nerfSiteLatitude?: string;
+  nerfSiteLongitude?: string;
+  nerfSiteUrl?: string;
+  nerfSiteThumbnail?: string;
+  nerfSiteVideo?: string;
   enableSolar?: boolean;
   enableElevationProfile?: boolean;
 

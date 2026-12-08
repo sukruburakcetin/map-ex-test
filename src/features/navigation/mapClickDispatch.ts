@@ -54,6 +54,8 @@ export interface MapClickHost {
   readonly objectLayer: unknown;
   readonly signLayer: unknown;
   sharedNotesPopup: Removable | null;
+  readonly nerfLayer?: __esri.GraphicsLayer;
+  openNerfSite?(graphic: __esri.Graphic): boolean;
   readonly cloudHits: Pick<PointCloudHitRouting<__esri.Point & PointCloudHitGeometry>, 'route'>;
   readonly tilePlacesOwner: Places | null;
   readonly sequenceCache: Record<string, LoadedFramePoint[]>;
@@ -133,7 +135,7 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
       sharedNotes: !!host.sharedNotesLayer || host.fieldNotes.hasPickTargets,
       pointCloud: !!host.pointCloudMapLayer?.layer,
       places: !!host.placesActive,
-      detectionFeatures: !!host.objectLayer || !!host.signLayer,
+      detectionFeatures: !!host.objectLayer || !!host.signLayer || !!host.nerfLayer,
     }, hitTest);
     if (typeof (evt as any).defer === 'function' && (host.trafficSignsActive || host.objectsActive) && (host.sharedNotesLayer || host.fieldNotes.hasPickTargets)) {
       deferNoteObjectPopup(evt as any, responsePromise, hit => hit.results.some((result: any) =>
@@ -174,6 +176,12 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
     }
 
     if (host.cloudHits.route(response.results)) return;
+    const nerfLayer = host.nerfLayer;
+    const nerf = nerfLayer && response.results.find((result: any) => result.graphic?.layer === nerfLayer);
+    if (nerf && host.openNerfSite?.((nerf as { graphic: __esri.Graphic }).graphic)) {
+      evt.stopPropagation();
+      return;
+    }
 
     // A direct Places marker hit opens local details before coverage's wider pick radius.
     // Route/annotation modes, shared notes and point-cloud tools retain priority.
