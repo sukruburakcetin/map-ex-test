@@ -15,7 +15,32 @@ export interface NearbyFrameDependencies {
   tiles: (bbox: TurboBbox, zoom: number) => Iterable<Tile>;
   load: (tile: Tile, signal: AbortSignal) => Promise<TileSource | null>;
   distance: (lat1: number, lon1: number, lat2: number, lon2: number) => number;
+  tileLowerBound?: (location: { lon: number; lat: number }, tile: Tile) => number;
 }
+
+/** Conservative haversine lower bound for any point inside this Web Mercator tile. */
+export function coverageTileDistanceLowerBound(location: { lon: number; lat: number }, [x, y, zoom]: Tile): number {
+  const size = 2 ** zoom;
+  const radians = Math.PI / 180;
+  const west = x / size * 360 - 180;
+  const east = (x + 1) / size * 360 - 180;
+  const latitude = (row: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * row / size))) / radians;
+  const north = latitude(y), south = latitude(y + 1);
+  const gap = (value: number, min: number, max: number) => Math.max(min - value, value - max, 0);
+  const lon = ((location.lon + 180) % 360 + 360) % 360 - 180;
+  const deltaLon = Math.min(gap(lon, west, east), gap(lon - 360, west, east), gap(lon + 360, west, east));
+  const deltaLat = gap(location.lat, south, north);
+  // Each nonnegative term uses an independent minimum, so the result cannot overestimate.
+  const cosine = Math.cos(location.lat * radians) * Math.cos(Math.max(Math.abs(south), Math.abs(north)) * radians);
+  const a = Math.sin(deltaLat * radians / 2) ** 2 + cosine * Math.sin(deltaLon * radians / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(Math.min(1, a)));
+}
+
+// Reuse the sequence membership found during a complete cold scan. The decoded
+// layer is tied to cached tile bytes, with only a few bounded memberships per tile.
+const nearbyMembers = new WeakMap<ImageLayer, Map<string, Uint32Array>>();
+const maxMembership = 8192;
+const maxSequencesPerTile = 4;
 
 /** Await abort even when an SDK/network adapter fails to settle after cancellation. */
 function cancellable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -60,6 +85,9 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
     const cx = Math.max(0, Math.min(n - 1, Math.floor((location.lon + 180) / 360 * n)));
     const cy = Math.max(0, Math.min(n - 1, Math.floor((1 - Math.asinh(Math.tan(location.lat * Math.PI / 180)) / Math.PI) / 2 * n)));
     const ordered = [...tiles.values()].sort((a, b) => Number(b[0] === cx && b[1] === cy) - Number(a[0] === cx && a[1] === cy));
+    const remaining = new Map(ordered.map(tile => [tile, dependencies.tileLowerBound?.(location, tile) ?? 0]));
+    // Leave a small margin for rounding. Equal-distance tiles retain their existing behavior.
+    const canSkip = (lowerBound: number) => nearest !== undefined && lowerBound > best + 0.01;
     let next = 0;
     const inspect = async (tile: Tile) => {
       check();
@@ -67,10 +95,17 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
       check();
       if (!source) return;
       const [tx, ty, z] = tile, n = 2 ** z;
+      const memberships = nearbyMembers.get(source.layer);
+      const cached = memberships?.get(sequenceId);
+      let found: number[] | undefined = cached || source.index ? undefined : [];
       const consider = (i: number) => {
         check();
         const feature = source.layer.feature(i), props = feature.properties;
         if (props.id == null || props.sequence_id == null || String(props.sequence_id) !== sequenceId) return;
+        if (found) {
+          if (found.length < maxMembership) found.push(i);
+          else found = undefined;
+        }
         if (dependencies.matches && !dependencies.matches(props)) return;
         const point = feature.loadGeometry()?.[0]?.[0], extent = Number(feature.extent) || 4096;
         if (!point || point.x < 0 || point.y < 0 || point.x >= extent || point.y >= extent) return;
@@ -84,19 +119,30 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
         for (const box of boxes) await cancellable(source.index.visitIndices(box, controller.signal, consider), controller.signal);
       } else {
         let deadline = performance.now() + 8;
-        for (let i = 0; i < source.layer.length; i++) {
+        const count = cached?.length ?? source.layer.length;
+        for (let i = 0; i < count; i++) {
           if ((i & 255) === 0 && performance.now() >= deadline) {
             await new Promise(resolve => setTimeout(resolve, 0)); deadline = performance.now() + 8;
           }
-          consider(i);
+          consider(cached ? cached[i] : i);
+        }
+        if (found) {
+          const entries = memberships ?? new Map<string, Uint32Array>();
+          if (entries.size >= maxSequencesPerTile) entries.delete(entries.keys().next().value!);
+          entries.set(sequenceId, Uint32Array.from(found));
+          nearbyMembers.set(source.layer, entries);
         }
       }
     };
     const worker = async () => {
       while (next < ordered.length && !controller.signal.aborted) {
         const tile = ordered[next++];
-        try { await inspect(tile); }
-        catch (error) { if (controller.signal.aborted) throw error; tileError = error; }
+        if (!canSkip(remaining.get(tile) ?? 0)) {
+          try { await inspect(tile); }
+          catch (error) { if (controller.signal.aborted) throw error; tileError = error; }
+        }
+        remaining.delete(tile);
+        if (remaining.size && [...remaining.values()].every(canSkip)) controller.abort();
       }
     };
     await Promise.all([worker(), worker()]);

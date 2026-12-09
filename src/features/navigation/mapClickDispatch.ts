@@ -1,3 +1,4 @@
+import { nerfMarkerHits } from '../nerf/nerfMarkerChoices';
 import { coverageClickHitTest } from '../coverage/coverageClickDispatch';
 import { nearestLoadedFrame, type LoadedFramePoint } from '../coverage/nearestLoadedFrame';
 import { tilePlace } from '../places/tilePlace';
@@ -55,7 +56,7 @@ export interface MapClickHost {
   readonly signLayer: unknown;
   sharedNotesPopup: Removable | null;
   readonly nerfLayer?: __esri.GraphicsLayer;
-  openNerfSite?(graphic: __esri.Graphic): boolean;
+  openNerfSite?(graphic: __esri.Graphic, overlapping: readonly __esri.Graphic[]): boolean;
   readonly cloudHits: Pick<PointCloudHitRouting<__esri.Point & PointCloudHitGeometry>, 'route'>;
   readonly tilePlacesOwner: Places | null;
   readonly sequenceCache: Record<string, LoadedFramePoint[]>;
@@ -177,8 +178,8 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
 
     if (host.cloudHits.route(response.results)) return;
     const nerfLayer = host.nerfLayer;
-    const nerf = nerfLayer && response.results.find((result: any) => result.graphic?.layer === nerfLayer);
-    if (nerf && host.openNerfSite?.((nerf as { graphic: __esri.Graphic }).graphic)) {
+    const nerf = nerfLayer ? nerfMarkerHits(response.results, nerfLayer) : [];
+    if (nerf.length && host.openNerfSite?.(nerf[0], nerf)) {
       evt.stopPropagation();
       return;
     }

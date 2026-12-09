@@ -38,6 +38,7 @@ export interface MapHoverHost {
   readonly coverageRevision: number;
   readonly coverageLayer: __esri.VectorTileLayer | null;
   readonly previewStatus: Pick<DelayedHoverStatus, 'begin'> | null;
+  readonly nerfHover?: { pick(point: { x: number; y: number }, signal: AbortSignal): Promise<boolean> };
   readonly pendingHover: Pick<PendingCoverageHover<HoverView>, 'begin'> | null;
   readonly cloudMap: { readonly updating: boolean } | null;
   readonly cloudRenderer: { readonly selectedIndex: number; setHighlight(index: number): void } | null;
@@ -152,9 +153,20 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
     hoverHitTestTimeout = setTimeout(async () => {
       try {
         if (hoverController.signal.aborted || host.currentView !== view) return;
+        const nerfHover = host.nerfHover;
+        if (nerfHover) {
+          const ownsHover = await nerfHover.pick(screenPoint, hoverController.signal);
+          if (hoverController.signal.aborted || host.currentView !== view) return;
+          if (ownsHover) {
+            host.clearTurboHoverDetails();
+            host.places?.setHover(null);
+            host.tilePlaces?.cancelHover();
+            return;
+          }
+        }
         const finishCoveragePreview = host.turboModeActive && host.coverageLayer
           ? host.previewStatus?.begin(hoverController.signal) : undefined;
-        const finishPending = host.turboModeActive && host.coverageLayer && view.zoom < 14
+        const finishPending = host.turboModeActive && host.coverageLayer
           ? host.pendingHover?.begin(view, screenPoint, hoverController.signal) : undefined;
         const coverage = host.turboModeActive && host.coverageLayer
           ? (view.zoom < 14

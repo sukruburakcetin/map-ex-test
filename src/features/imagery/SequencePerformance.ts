@@ -1,10 +1,12 @@
 export const SEQUENCE_PERFORMANCE_KINDS = [
   'click-dispatch', 'viewer-open', 'click-image', 'hover-highlight', 'context-ready', 'tile-load', 'sequence-index',
+  'hover-frame-lookup', 'hover-metadata', 'hover-thumbnail', 'hover-to-thumbnail', 'hover-sequence-thumbnail',
 ] as const;
 export type SequencePerformanceKind = typeof SEQUENCE_PERFORMANCE_KINDS[number];
 export const SEQUENCE_PERFORMANCE_COUNTERS = [
   'clicks', 'hoverRequests', 'tileRequests', 'sharedTileRequests', 'tileCacheHits',
   'indexBuilds', 'indexHits', 'backgroundRequests', 'cancelledWork',
+  'hoverFrameLookups', 'hoverFrameTimeouts',
 ] as const;
 export type SequencePerformanceCounter = typeof SEQUENCE_PERFORMANCE_COUNTERS[number];
 export interface SequenceMeasurement { finish(): void; cancel(): void }

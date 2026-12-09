@@ -81,6 +81,7 @@ export interface WidgetState {
   turboModeActive?: boolean;
   turboLoading?: boolean;
   turboUpdatingVisible?: boolean;
+  coverageTilesUpdating?: boolean;
   hoverPreviewLoading?: boolean;
   coverageHelpOpen?: boolean;
   nearbyFramesHintVisible?: boolean;

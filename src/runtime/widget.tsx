@@ -1,6 +1,10 @@
+import { nerfCatalog, type NerfCatalogSite } from '../features/nerf/nerfCatalog';
+import { fetchNerfRelatedImages, nerfRelatedImageIds } from '../features/nerf/nerfRelated';
 import { findNerfNearbyImages } from '../features/nerf/nerfNearby';
+import { attachNerfHoverPreview } from '../features/nerf/nerfHoverPreview';
+import { showNerfMarkerChoices } from '../features/nerf/nerfMarkerChoices';
 import { openNerfPlayer } from '../features/nerf/nerfPlayer';
-import { configuredNerfSite, loadNerfMarkerThumbnail, supremeCourtNerfSite } from '../features/nerf/nerfSite';
+import { configuredNerfSite, loadNerfMarkerThumbnail } from '../features/nerf/nerfSite';
 import { resizeForBrowserFullscreen, resizeForWindow } from '../features/lifecycle/viewerResize';
 import { transitionFullscreen } from '../features/lifecycle/fullscreenTransition';
 import { cleanupWidgetEnvironment, unmountWidget, type WidgetTeardownHost } from '../features/lifecycle/widgetTeardown';
@@ -21,7 +25,8 @@ import { downloadImageFile } from "../features/imagery/downloadImageFile";
 import { selectedImageZoomTarget, zoomToImagesTarget } from "../features/navigation/zoomToImagesTarget";
 import { SequenceDiagnostics } from "../features/imagery/SequenceDiagnostics";
 import { fetchCoverageTile } from "../features/coverage/coverageTileTransport";
-import { waitForCoverageReady } from "../features/coverage/coverageReadiness";
+import { centralCoverageTiles, CoverageTilePrefetch } from "../features/coverage/coverageTilePrefetch";
+import { waitForCoverageReady, watchCoverageTileUpdates } from "../features/coverage/coverageReadiness";
 import { PendingCoverageHover } from "../features/coverage/PendingCoverageHover";
 import { HoverAnchorProjection } from "../features/imagery/HoverAnchorProjection";
 import { CurrentImageBearing } from "../features/imagery/CurrentImageBearing";
@@ -246,7 +251,7 @@ import type { RoutingEngine } from "../config";
 import { TURBO_LIMITS, TurboSpatialIndex, TurboIndexCache, TurboTileCache, turboTiles, visitTurboImageLayer, turboPointMatches, turboTileStyle, turboFootprintBboxes, TurboMetadataCache, detectionThumbnailBounds } from "../utils/turboCoverageUtils";
 import { CoverageGuide, type CoverageGuideStatus } from "../features/coverage/CoverageGuide";
 import type { TurboBbox, TurboFilters, TurboPoint } from "../utils/turboCoverageUtils";
-import { findNearbySequenceFrame } from "../features/coverage/nearbySequenceFrame";
+import { coverageTileDistanceLowerBound, findNearbySequenceFrame } from "../features/coverage/nearbySequenceFrame";
 import { CoverageFrameLookup, coverageFrameKey } from "../features/coverage/CoverageFrameLookup";
 import { RepresentativePickCache } from "../features/coverage/RepresentativePickCache";
 import { DelayedHoverStatus } from "../features/imagery/DelayedHoverStatus";
@@ -356,6 +361,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private trafficSignsStationaryHandle: IHandle | null = null;
   private trafficSignsZoomHandle: __esri.WatchHandle | null = null;
   private objectsZoomHandle: __esri.WatchHandle | null = null;
+  private readonly _coverageTilePrefetch = new CoverageTilePrefetch();
   private readonly _turboViewBindings = new TurboViewBindings<__esri.MapView | __esri.SceneView>({
     currentView: () => this.state.jimuMapView?.view,
     active: () => this.state.turboModeActive,
@@ -1393,8 +1399,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private _turboDismissedWarning: string | null = null;
   private _hoverBearingHints = new HoverBearingHintCache();
   private _coverageFrameLookup: CoverageFrameLookup | null = null;
-  private _coverageFrameHoverTimer: ReturnType<typeof setTimeout> | null = null;
-  private _coverageFrameHoverTarget: { key: string; sequenceId: string; location: { lon: number; lat: number } } | null = null;
+  private _coverageFrameHoverTarget: {
+    key: string; sequenceId: string; location: { lon: number; lat: number }; lookup?: Promise<string | undefined>;
+  } | null = null;
+  private readonly _nearbyFrameImageLayers = new WeakMap<ArrayBuffer, VectorTile["layers"][string]>();
   private _turboHoveredScreen: { x: number; y: number } | null = null;
   private _representativePickCache: RepresentativePickCache | null = null;
   private _coverageHoverResume: CoverageHoverResume | null = null;
@@ -2871,7 +2879,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * No Graph image search or partial sequence cache is created.
    * No match falls back to the line representative; playback never calls this.
    */
-  private async nearestCoverageImage(sequenceId: string, clickPoint: { lon: number; lat: number }, signal: AbortSignal): Promise<string | undefined> {
+  private async nearestCoverageImage(sequenceId: string, clickPoint: { lon: number; lat: number }, signal: AbortSignal, hover = false): Promise<string | undefined> {
     const check = () => { if (signal.aborted) throw new DOMException("Cancelled", "AbortError"); };
     check();
     let nearest: string | undefined;
@@ -2892,17 +2900,27 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       }
       return nearest;
     }
+    const view = this.state.jimuMapView?.view;
+    const revision = this._turboRequestCount;
+    const canHandoff = hover && view ? () => signal.aborted && this.state.turboModeActive &&
+      this.state.jimuMapView?.view === view && view.stationary !== false && !view.destroyed &&
+      this._turboRequestCount === revision : undefined;
     return findNearbySequenceFrame(sequenceId, clickPoint, signal, {
       boxes: turboFootprintBboxes,
       tiles: turboTiles,
       distance: distanceMeters,
+      tileLowerBound: coverageTileDistanceLowerBound,
       matches: properties => turboPointMatches(properties, filters),
       load: async (tile, requestSignal) => {
         const index = this._turboIndexCache.get(tile.join("/"));
-        const buffer = index?.buffer || await this.getTurboTileBuffer(tile, requestSignal);
+        const buffer = index?.buffer || await this.getTurboTileBuffer(tile, requestSignal, false, canHandoff);
         if (requestSignal.aborted) throw new DOMException("Cancelled", "AbortError");
         if (!buffer.byteLength) return null;
-        const layer = new VectorTile(new Pbf(new Uint8Array(buffer))).layers.image;
+        let layer = this._nearbyFrameImageLayers.get(buffer);
+        if (!layer) {
+          layer = new VectorTile(new Pbf(new Uint8Array(buffer))).layers.image;
+          if (layer) this._nearbyFrameImageLayers.set(buffer, layer);
+        }
         return layer ? { layer, index } : null;
       },
     });
@@ -2910,12 +2928,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   /** Reuse nearby-frame work across hover and click without loading full routes. */
   private ensureCoverageFrameLookup(): CoverageFrameLookup {
-    return this._coverageFrameLookup ??= new CoverageFrameLookup((sequence, location, signal) => this.nearestCoverageImage(sequence, location, signal));
+    return this._coverageFrameLookup ??= new CoverageFrameLookup((sequence, location, signal, hover) => this.nearestCoverageImage(sequence, location, signal, hover));
   }
 
-  /** Speculate after a short dwell, independently of the tooltip. Leaving the
-   * pointer target releases hover ownership while an accepted click stays alive.
-   */
+  /** Start local tile work as soon as a regional line is picked. The tooltip keeps its dwell. */
   private prepareCoverageFrameHover(graphic: __esri.Graphic) {
     const view = this.state.jimuMapView?.view, attrs = graphic.attributes;
     if (!view || view.zoom < 6 || view.zoom >= 14 || !attrs?.turbo_representative || !attrs.sequence_id) return;
@@ -2926,14 +2942,23 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const sequenceId = String(attrs.sequence_id), location = { lon: geographic.longitude, lat: geographic.latitude };
     const key = coverageFrameKey(sequenceId, location);
     if (this._coverageFrameHoverTarget?.key === key) return;
-    if (this._coverageFrameHoverTimer) clearTimeout(this._coverageFrameHoverTimer);
-    this._coverageFrameLookup?.clearHover();
-    const target = { key, sequenceId, location }; this._coverageFrameHoverTarget = target;
-    this._coverageFrameHoverTimer = setTimeout(() => {
-      this._coverageFrameHoverTimer = null;
-      if (this._coverageFrameHoverTarget !== target || this.state.jimuMapView?.view !== view || !this.state.turboModeActive || view.stationary === false) return;
-      void this.ensureCoverageFrameLookup().warm(view, sequenceId, location).catch(() => { /* Click may retry speculative failures. */ });
-    }, 150);
+    const target: NonNullable<typeof this._coverageFrameHoverTarget> = { key, sequenceId, location };
+    this._coverageFrameHoverTarget = target;
+    if (view.stationary === false) return;
+    if (this.getTurboOrganizationId() === undefined && this.state.sequenceId === sequenceId && this._liveSequenceFrames.complete) {
+      this._coverageFrameLookup?.clearHover();
+      return;
+    }
+    // warm() subscribes to the new target before releasing the previous target.
+    const timing = this._sequencePerformance?.begin('hover-frame-lookup');
+    this._sequencePerformance?.count('hoverFrameLookups');
+    target.lookup = this.ensureCoverageFrameLookup().warm(view, sequenceId, location);
+    void target.lookup.then(() => timing?.finish(), error => {
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        this._sequencePerformance?.count('hoverFrameTimeouts');
+        timing?.finish();
+      } else timing?.cancel();
+    });
   }
 
   /** Cancel nearest-frame discovery before viewer navigation; preserve the last successful selection. */
@@ -3073,8 +3098,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    */
   private clearSequenceCache = () => {
     this._turboClickPickAbort?.abort(); this._coverageFrameLookup?.clear();
-    if (this._coverageFrameHoverTimer) clearTimeout(this._coverageFrameHoverTimer);
-    this._coverageFrameHoverTimer = null; this._coverageFrameHoverTarget = null;
+    this._coverageFrameHoverTarget = null;
     this.setState({ coverageFrameResolving: false });
     ++this._selectionRequestId;
     this._selectionAbort?.abort(); this._selectionAbort = null;
@@ -3309,8 +3333,6 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       cancelCoveragePicks: () => {
         this._turboClickPickAbort?.abort();
         this._coverageFrameLookup?.clear();
-        if (this._coverageFrameHoverTimer) clearTimeout(this._coverageFrameHoverTimer);
-        this._coverageFrameHoverTimer = null;
         this._coverageFrameHoverTarget = null;
         this.setState({ coverageFrameResolving: false });
       },
@@ -4906,6 +4928,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (pending && pending.view === view && pending.map === view.map && pending.key === key &&
       !pending.controller.signal.aborted) return pending.promise;
     this._turboAbortController?.abort();
+    this._sharedTileRequests?.clearHandoffs();
     this._turboHoverPickAbort?.abort();
     this.clearTurboHoverDetails();
     this._turboClickPickAbort?.abort();
@@ -4951,6 +4974,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (requestId === this._turboRequestCount) {
           this.finishTurboLoading();
           if (loaded && current() && attached()) {
+            if (this._turboPickWarning && this._turboPickWarning === this._t('appCoverageCouldNotLoadCheckYourConnectionAndChoose')) {
+              this.updateTurboPickWarning();
+            }
             this.showTurboInteractionHelp();
             this._coverageHoverResume?.ready(view, requestId);
           }
@@ -5195,8 +5221,40 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.bindTileSequenceHighlights(view, style.layers);
       this.updateNativeSequenceSelection();
     }
-    await this.waitForTurboCoverageReady(view, layer, controller.signal);
-    if (controller.signal.aborted || requestId !== this._turboRequestCount || this.state.jimuMapView?.view !== view) return;
+    // Native tiles can keep drawing while the decoded coverage picker is already usable.
+    await waitForCoverageReady(view, layer, controller.signal, 'attached', layerView => {
+      if (!current()) return;
+      watchCoverageTileUpdates(layerView, controller.signal, coverageTilesUpdating => {
+        if (!this._sharedNotesDisposed && (!coverageTilesUpdating || current())) this.setState({ coverageTilesUpdating });
+      });
+      const schedulePrefetch = (stationary: boolean) => {
+        if (!stationary || !current() || !layer.visible || view.zoom < 6 || view.zoom >= 14) {
+          this._coverageTilePrefetch.clear();
+          return;
+        }
+        this._coverageTilePrefetch.schedule(() => {
+          if (!current() || view.stationary === false || !layer.visible || view.zoom < 6 || view.zoom >= 14 || this.state.isLoading) return [];
+          const center = view.toMap({ x: view.width / 2, y: view.height / 2 });
+          return center ? centralCoverageTiles(center.longitude, center.latitude) : [];
+        }, (tile, signal) => this.getTurboTileBuffer(tile, signal, true));
+      };
+      const movement = view.watch("stationary", (stationary: boolean) => {
+        if (!stationary && current()) {
+          this._coverageFrameLookup?.clearHover();
+          this._turboHoverInfoAbort?.abort();
+          this._sharedTileRequests.clearHandoffs();
+        }
+        schedulePrefetch(stationary);
+      });
+      const visibility = layer.watch("visible", () => schedulePrefetch(view.stationary));
+      controller.signal.addEventListener("abort", () => {
+        movement.remove();
+        visibility.remove();
+        this._coverageTilePrefetch.clear();
+      }, { once: true });
+      schedulePrefetch(view.stationary);
+    });
+    if (!current() || layer.destroyed || map.findLayerById(LAYER_IDS.COVERAGE_VT) !== layer) return;
     this.setState({ turboYearLegend: years.map((year, i) => ({ year, color: `rgb(${YEAR_COLOR_PALETTE[i % YEAR_COLOR_PALETTE.length].slice(0, 3).join(",")})` })) });
     this._loadedTurboFiltersKey = key;
     void this.refreshSequenceMarkerWindow();
@@ -5252,7 +5310,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   }
 
   /** Reuse raw tile bytes or share an in-flight tile request; decoding and selection remain separate consumers. */
-  private async getTurboTileBuffer(tile: [number, number, number], signal: AbortSignal): Promise<ArrayBuffer> {
+  private async getTurboTileBuffer(tile: [number, number, number], signal: AbortSignal, prefetch = false, canHandoff?: () => boolean): Promise<ArrayBuffer> {
     if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
     const token = this.accessToken, [x, y, z] = tile, key = `${z}/${x}/${y}`;
     if (this._tileRequestToken !== token) {
@@ -5267,7 +5325,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (cached) { this._sequencePerformance?.count('tileCacheHits'); return cached; }
     const before = this._sharedTileRequests.stats;
     const result = this._sharedTileRequests.get(`${token}:${key}`, signal,
-      requestSignal => this.fetchTurboTileBuffer(tile, requestSignal, token));
+      requestSignal => this.fetchTurboTileBuffer(tile, requestSignal, token, prefetch), canHandoff);
+    // Subscribe first so a foreground request for the same tile inherits the download.
+    if (!prefetch) this._coverageTilePrefetch.clear();
     if (this._sharedTileRequests.stats.shared > before.shared) this._sequencePerformance?.count('sharedTileRequests');
     return result;
   }
@@ -5281,8 +5341,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   };
 
   /** Shared-request ownership stays here; the coverage feature owns transport mechanics. */
-  private fetchTurboTileBuffer(tile: [number, number, number], signal: AbortSignal, token: string): Promise<ArrayBuffer> {
-    return fetchCoverageTile(tile, signal, token, TILE_URLS.COVERAGE, this._coverageTileTransportHost);
+  private fetchTurboTileBuffer(tile: [number, number, number], signal: AbortSignal, token: string, prefetch = false): Promise<ArrayBuffer> {
+    return fetchCoverageTile(tile, signal, token, TILE_URLS.COVERAGE, this._coverageTileTransportHost, prefetch);
   }
 
   private async visitTurboCoverage(bbox: TurboBbox, filters: TurboFilters, signal: AbortSignal, visit: (point: TurboPoint) => void) {
@@ -5472,6 +5532,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (this.state.turboModeActive && this.getTurboOrganizationId() !== undefined && zoom < 6) return { text: this._t('appZoomCloserForOrganizationCoverage'), action: "show", label: findImagery ?? this._t('appZoomToCoverage'), shortLabel: findImagery };
     if (this.state.imageId && this.state.selectionError) return { text: this.state.selectionError.startsWith("Image is open") ? this._t('uiImageReadyNoSequence') : this._t('uiImageCouldNotLoad') };
     if (this.state.turboModeActive && this.state.hoverPreviewLoading) return { text: this._t('uiFindingPreview'), busy: true };
+    if (this.state.turboModeActive && this.state.coverageTilesUpdating && this.turboCoverageLayer?.visible) {
+      return { text: this._owned('Updating map coverage…'), busy: true };
+    }
     if (this.state.turboModeActive && this.state.turboFilterOnFoot !== undefined && zoom < 6) return { text: this._t('appZoomCloserForTravelMethodCoverage'), action: "show", label: findImagery ?? this._t('appZoomToImages'), shortLabel: findImagery };
     if ((this.state.trafficSignsActive || this.state.objectsActive) && zoom + 1e-4 < ZOOM.FEATURES_INTERACTIVE) {
       return { text: this._t(this.state.trafficSignsActive && this.state.objectsActive ? 'uiExploreSignsObjects' : this.state.trafficSignsActive ? 'uiExploreSigns' : 'uiExploreObjects'), action: "data", label: findImagery ?? this._t('appZoomCloser'), shortLabel: findImagery };
@@ -5963,8 +6026,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   private clearTurboHoverDetails(preserveSequenceHighlight = false) {
     this._pendingCoverageHover?.clear();
-    if (this._coverageFrameHoverTimer) clearTimeout(this._coverageFrameHoverTimer);
-    this._coverageFrameHoverTimer = null; this._coverageFrameHoverTarget = null;
+    this._coverageFrameHoverTarget = null;
     this._coverageFrameLookup?.clearHover();
     this._turboHoverInfoAbort?.abort();
     this._turboHoverInfoAbort = null;
@@ -6031,6 +6093,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const cachedPreviewId = localKey ? this._hoverBearingHints.peek(view, frames, localKey)
       : regionalHover && frameTarget ? this._coverageFrameLookup?.peek(view, sequenceId!, frameTarget.location)
         : !regionalHover && !localRoute ? imageId : undefined;
+    const totalTiming = this._sequencePerformance?.begin('hover-to-thumbnail', started);
+    let thumbnailTiming: ReturnType<SequencePerformance['begin']> | undefined;
+    const showCard = (data: any, fallbackDate: any, loading: boolean, settled?: () => void) => {
+      if (data?.thumb_256_url) thumbnailTiming ??= this._sequencePerformance?.begin('hover-thumbnail');
+      renderImageryHoverCard(this.tooltipDiv, data, fallbackDate, loading, this._presentation, settled, undefined, () => {
+        if (!isCurrent()) return;
+        thumbnailTiming?.finish();
+        totalTiming?.finish();
+      });
+    };
     const present = (previewId: string, data: any, fallbackDate: any) => {
       if (!isCurrent()) return;
       const panorama = data.is_pano === true;
@@ -6047,50 +6119,110 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         this._turboHoverBearing.show(this._turboHoverAnchor, hoverPreviewBearing(data),
           panorama ? ZOOM.TILE_FETCH : undefined, readPanoramaBearing);
       }
+      sequencePreviewVisible = false;
       this._renderedCoveragePreviewOwner = controller;
-      renderImageryHoverCard(this.tooltipDiv, data, fallbackDate, undefined, this._presentation, finishPreview);
+      showCard(data, fallbackDate, false, finishPreview);
       this.highlightSequenceOnVTL(data.sequence || attrs.sequence_id || null);
     };
+    const showPreviewNotice = (notice: string) => {
+      renderImageryHoverCard(this.tooltipDiv, null, undefined, false, this._presentation, finishPreview, notice);
+    };
+    const logPreviewFailure = (stage: "nearby frame" | "image details", error: unknown) => {
+      const status = error instanceof Error ? /^Image details: HTTP (\d{3})$/.exec(error.message)?.[1] : undefined;
+      const reason = status ? `HTTP ${status}` : error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request failed";
+      console.warn(`[Mapillary] Hover preview: ${stage} ${reason}`);
+    };
+    const requestPreviewMetadata = (previewId: string, signal: AbortSignal) => this.runSequenceBackground(async requestSignal => {
+      const response = await fetch(`${GRAPH_API.BASE}/${previewId}?fields=id,sequence,geometry,creator,captured_at,thumb_256_url,computed_compass_angle,compass_angle,is_pano`, {
+        headers: { Authorization: `OAuth ${this.accessToken}` }, signal: requestSignal,
+      });
+      if (!response.ok) throw new Error(`Image details: HTTP ${response.status}`);
+      return response.json();
+    }, signal, 'hover');
+
+    let sequencePreviewVisible = false;
+    let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+    let fallbackRequest: AbortController | undefined;
+    const stopFallback = () => {
+      clearTimeout(fallbackTimer);
+      fallbackRequest?.abort();
+      controller.signal.removeEventListener('abort', stopFallback);
+    };
+    const beginFallback = () => {
+      if (!regionalHover || localRoute || cachedPreviewId || !/^[0-9]+$/.test(imageId)) return;
+      const timing = this._sequencePerformance?.begin('hover-sequence-thumbnail', started);
+      controller.signal.addEventListener('abort', stopFallback, { once: true });
+      fallbackTimer = setTimeout(async () => {
+        if (!isCurrent()) return;
+        const request = new AbortController();
+        fallbackRequest = request;
+        try {
+          const cached = this._turboMetadataCache.get(imageId);
+          const data = cached?.thumb_256_url ? cached
+            : await requestPreviewMetadata(imageId, request.signal);
+          if (!isCurrent() || request.signal.aborted || !data?.thumb_256_url || String(data.id) !== imageId) return;
+          this._renderedCoveragePreviewOwner = undefined;
+          sequencePreviewVisible = true;
+          renderImageryHoverCard(this.tooltipDiv, data, undefined, false, this._presentation, undefined, undefined, () => {
+            if (isCurrent() && sequencePreviewVisible) timing?.finish();
+          }, this._owned('Sequence preview'));
+        } catch {
+          // The nearby lookup owns user-facing feedback.
+        }
+      }, Math.max(0, 450 - (performance.now() - started)));
+    };
+
     const enrich = async (previewId: string, cached: any, fallbackDate: any) => {
       if (!isCurrent()) return;
+      const metadataTiming = this._sequencePerformance?.begin('hover-metadata');
       try {
-        const responseData = await this.runSequenceBackground(async signal => {
-          const response = await fetch(`${GRAPH_API.BASE}/${previewId}?fields=id,sequence,geometry,creator,captured_at,thumb_256_url,computed_compass_angle,compass_angle,is_pano`, {
-            headers: { Authorization: `OAuth ${this.accessToken}` }, signal,
-          });
-          if (!response.ok) throw new Error(`Image details: HTTP ${response.status}`);
-          return response.json();
-        }, controller.signal, 'hover');
+        const responseData = await requestPreviewMetadata(previewId, controller.signal);
         if (!isCurrent()) return;
         const data = mergeHoverBearingMetadata(cached, responseData, previewId);
+        metadataTiming?.finish();
         this._turboMetadataCache.set(previewId, data);
         present(previewId, data, fallbackDate);
       } catch (error) {
-        if (isCurrent()) renderImageryHoverCard(this.tooltipDiv, cached || null, fallbackDate, undefined, this._presentation, finishPreview);
-      }
+        if (!isCurrent()) return;
+        logPreviewFailure("image details", error);
+        if (sequencePreviewVisible && !cached?.thumb_256_url) finishPreview?.();
+        else if (cached?.creator?.username || cached?.captured_at || cached?.thumb_256_url || fallbackDate) {
+          showCard(cached, fallbackDate, false, finishPreview);
+        } else showPreviewNotice(this._t('uiImageCouldNotLoad'));
+      } finally { metadataTiming?.cancel(); }
     };
     const resolvePreview = async () => {
       this._hoverTimeout = null;
       if (!isCurrent()) return;
       try {
         if (!cachedPreviewId) renderImageryHoverCard(this.tooltipDiv, null, undefined, true, this._presentation, finishPreview);
+        beginFallback();
         const previewId = cachedPreviewId || await hoverBearingImageId({
           imageId, sequenceId,
           representative: !!attrs.turbo_representative, zoom: view?.zoom ?? 0, location,
           activeSequence: this.state.sequenceId, loadedRoute: !!this._liveSequenceFrames.complete,
           frames, organizationId, signal: controller.signal,
-          distance: distanceMeters, lookup: (sequence, point, signal) => this.ensureCoverageFrameLookup().resolve(view, sequence, point, signal)
+          distance: distanceMeters, lookup: (sequence, point, signal) => frameTarget?.lookup ??
+            this.ensureCoverageFrameLookup().resolve(view, sequence, point, signal)
         });
         if (!isCurrent()) { finishPreview?.(); return; }
-        if (!previewId) { renderImageryHoverCard(this.tooltipDiv, null, undefined, false, this._presentation, finishPreview); return; }
+        if (!previewId) {
+          if (sequencePreviewVisible) finishPreview?.();
+          else showPreviewNotice(this._t('appNoNearbyFrameWasFoundHereZoomCloserTo'));
+          return;
+        }
+        stopFallback();
         if (localKey) this._hoverBearingHints.remember(view, frames, localKey, previewId);
         const fallbackDate = previewId === imageId ? attrs.captured_at : undefined;
         const entry = this._turboMetadataCache.get(previewId);
         const cached = entry && String(entry.id) === previewId ? entry : undefined;
         if (cached && !needsHoverBearingMetadata(cached)) { present(previewId, cached, fallbackDate); return; }
         // Cached thumbnails/text are useful immediately; only missing network enrichment waits.
-        this._renderedCoveragePreviewOwner = controller;
-        renderImageryHoverCard(this.tooltipDiv, cached, fallbackDate, !cached, this._presentation, cached?.thumb_256_url ? finishPreview : undefined);
+        if (!sequencePreviewVisible || cached?.thumb_256_url) {
+          sequencePreviewVisible = false;
+          this._renderedCoveragePreviewOwner = controller;
+          showCard(cached, fallbackDate, !cached, cached?.thumb_256_url ? finishPreview : undefined);
+        }
         const remaining = dwell - (performance.now() - started);
         if (remaining > 0) this._hoverTimeout = setTimeout(async () => {
           this._hoverTimeout = null;
@@ -6098,7 +6230,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         }, remaining);
         else await enrich(previewId, cached, fallbackDate);
       } catch (error) {
-        if (isCurrent()) renderImageryHoverCard(this.tooltipDiv, null, undefined, undefined, this._presentation, finishPreview);
+        if (!isCurrent()) return;
+        logPreviewFailure("nearby frame", error);
+        if (sequencePreviewVisible) { finishPreview?.(); return; }
+        showPreviewNotice(error instanceof Error && error.name === "TimeoutError"
+          ? this._owned("Nearby imagery is taking longer to respond. Try again; downloaded tiles will be reused.")
+          : this._owned("Nearby imagery could not load. Check your connection and try again."));
       }
     };
     // Use the TTL-aware cache contract; TurboMetadataCache is not a Map.
@@ -8421,12 +8558,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * Handle close/reopen, fullscreen resize observation and background-work priority without owning feature implementation details.
    */
   componentDidUpdate(prevProps: AllWidgetProps<any>, prevState: State) {
-    if (this.tooltipDiv && (prevState.widgetTheme !== this.state.widgetTheme ||
+    if (prevState.widgetTheme !== this.state.widgetTheme ||
         prevProps.config.widgetTheme !== this.props.config.widgetTheme ||
-        prevProps.config.allowUserThemeChoice !== this.props.config.allowUserThemeChoice)) {
-      const theme = appearance.resolveWidgetTheme(this.props.config.widgetTheme,
-        appearance.canSelectVisitorTheme(this.props.config.allowUserThemeChoice), this.state.widgetTheme);
-      appearance.applyWidgetThemeVariables(this.tooltipDiv, theme);
+        prevProps.config.allowUserThemeChoice !== this.props.config.allowUserThemeChoice) {
+      const theme = this.getWidgetTheme();
+      if (this.tooltipDiv) appearance.applyWidgetThemeVariables(this.tooltipDiv, theme);
+      this.nerfSiteLayer?.hoverPreview?.setTheme(theme);
+      this.nerfPlayer?.setTheme(theme);
     }
     reconcileWidgetUpdate(prevProps, prevState, this.widgetUpdateHost());
     if (prevProps.config !== this.props.config || prevState.jimuMapView !== this.state.jimuMapView ||
@@ -8523,24 +8661,35 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     unmountWidget(this.widgetTeardownHost());
   }
 
+  private getWidgetTheme(): appearance.WidgetTheme {
+    const config = this.props.config;
+    return appearance.resolveWidgetTheme(config.widgetTheme,
+      appearance.canSelectVisitorTheme(config.allowUserThemeChoice), this.state.widgetTheme);
+  }
+
   private nerfSiteLayer?: {
     view: __esri.MapView | __esri.SceneView;
     map: __esri.SceneView["map"];
     layer: __esri.GraphicsLayer;
-    site: NonNullable<ReturnType<typeof configuredNerfSite>>;
-    marker: __esri.Graphic;
+    sites: readonly NerfCatalogSite[];
     signature: string;
-    cancelThumbnail?: () => void;
+    cancelThumbnails: (() => void)[];
+    orderHandle?: { remove(): void };
+    hoverPreview?: ReturnType<typeof attachNerfHoverPreview>;
   };
 
-  private closeNerfPlayer?: () => void;
+  private nerfPlayer?: ReturnType<typeof openNerfPlayer>;
+  private closeNerfChoices?: () => void;
 
   private clearNerfSite() {
-    this.closeNerfPlayer?.();
+    this.closeNerfChoices?.();
+    this.nerfPlayer?.close();
     const owner = this.nerfSiteLayer;
     this.nerfSiteLayer = undefined;
     if (!owner) return;
-    owner.cancelThumbnail?.();
+    owner.cancelThumbnails.forEach(cancel => cancel());
+    owner.orderHandle?.remove();
+    owner.hoverPreview?.remove();
     owner.map.remove(owner.layer);
     owner.layer.destroy();
   }
@@ -8548,87 +8697,133 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private syncNerfSite() {
     const view = this.state.jimuMapView?.view;
     const config = this.props.config;
-    const site = config.enableNerfSite === true
-      ? configuredNerfSite(config) ?? configuredNerfSite({ ...supremeCourtNerfSite, enableNerfSite: true })
-      : null;
+    const saved = configuredNerfSite(config);
+    const savedSlug = saved ? new URL(saved.url).searchParams.get("nerf") : null;
+    const matchesSaved = (site: NerfCatalogSite) => !!savedSlug && !!site.url &&
+      new URL(site.url).searchParams.get("nerf") === savedSlug;
+    const sites = !config.enableNerfSite ? [] : nerfCatalog.map(site => saved && matchesSaved(site)
+      ? { ...site, ...saved, url: site.url, video: saved.video ?? site.video, thumbnail: saved.thumbnail ?? site.thumbnail }
+      : site);
+    if (saved && !nerfCatalog.some(matchesSaved)) sites.push({ ...saved, relatedIds: nerfRelatedImageIds(saved.url) });
     const modules = this.ArcGISModules;
-    if (!view || view.destroyed || !view.map || !site || !modules ||
+    if (!view || view.destroyed || !view.map || !sites.length || !modules ||
         this.props.state === "CLOSED" || this.props.visible === false) {
       this.clearNerfSite();
       return;
     }
-    const signature = JSON.stringify(site);
+    sites.sort((left, right) => Number(!!left.foreground) - Number(!!right.foreground));
+    const signature = JSON.stringify(sites);
     if (this.nerfSiteLayer?.view === view && this.nerfSiteLayer.map === view.map && this.nerfSiteLayer.signature === signature) return;
     this.clearNerfSite();
 
     const { GraphicsLayer, Graphic, Point } = modules;
     const scene = view.type === "3d";
-    const layer = new GraphicsLayer({ title: this._owned("Mapillary NeRF"), popupEnabled: false,
+    const layer = new GraphicsLayer({ id: `mapillary-nerf-site-${this.props.id}`, title: this._owned("Mapillary NeRF"), popupEnabled: false,
       ...(scene ? { elevationInfo: { mode: "relative-to-scene", offset: 3, unit: "meters" } } : {}),
     }) as __esri.GraphicsLayer;
     const symbol = (href?: string) => scene ? {
       type: "point-3d",
       symbolLayers: [{
-        type: "icon", size: 30,
+        type: "icon", size: 26,
         resource: href ? { href } : { primitive: "circle" },
         ...(href ? {} : { material: { color: "#247b54" }, outline: { color: "#e4f6ed", size: 2 } }),
       }],
     } : href
-      ? { type: "picture-marker", url: href, width: 30, height: 30 }
-      : { type: "simple-marker", style: "circle", size: 16, color: "#247b54",
+      ? { type: "picture-marker", url: href, width: 26, height: 26 }
+      : { type: "simple-marker", style: "circle", size: 14, color: "#247b54",
           outline: { color: "#e4f6ed", width: 2 } };
-    const marker = new Graphic({
-      geometry: new Point({ longitude: site.longitude, latitude: site.latitude, spatialReference: { wkid: 4326 } }),
-      symbol: symbol(),
-    }) as __esri.Graphic;
-    const owner = { view, map: view.map, layer, site, marker, signature, cancelThumbnail: undefined as (() => void) | undefined };
+    const owner: NonNullable<typeof this.nerfSiteLayer> = {
+      view, map: view.map, layer, sites, signature, cancelThumbnails: [],
+    };
     this.nerfSiteLayer = owner;
-    layer.add(marker);
-    owner.map.add(layer);
-    if (site.thumbnail) owner.cancelThumbnail = loadNerfMarkerThumbnail(site.thumbnail, href => {
-      if (this.nerfSiteLayer === owner && !view.destroyed) marker.symbol = symbol(href) as unknown as __esri.Graphic["symbol"];
+    sites.forEach((site, index) => {
+      const marker = new Graphic({
+        geometry: new Point({ longitude: site.longitude, latitude: site.latitude, spatialReference: { wkid: 4326 } }),
+        symbol: symbol(),
+        attributes: { nerfSiteIndex: index, nerfForeground: site.foreground === true },
+      }) as __esri.Graphic;
+      layer.add(marker);
+      if (site.thumbnail) owner.cancelThumbnails.push(loadNerfMarkerThumbnail(site.thumbnail, href => {
+        if (this.nerfSiteLayer === owner && !view.destroyed) marker.symbol = symbol(href) as unknown as __esri.Graphic["symbol"];
+      }));
     });
+    owner.map.add(layer);
+    owner.hoverPreview = attachNerfHoverPreview(view, layer, sites, this._owned, this.getWidgetTheme());
+    let orderQueued = false;
+    owner.orderHandle = owner.map.layers.on("change", () => {
+      if (orderQueued) return;
+      orderQueued = true;
+      // Coverage, the active sequence, and the selection pulse can reorder in one update.
+      queueMicrotask(() => {
+        orderQueued = false;
+        if (this.nerfSiteLayer !== owner || view.destroyed || view.map !== owner.map) return;
+        const layers = owner.map.layers.toArray();
+        const index = layers.indexOf(layer);
+        // Keep all NeRF layers above the operational layers without competing with other widget instances.
+        if (index >= 0 && layers.slice(index + 1).some(item => !item.id.startsWith("mapillary-nerf-site-"))) {
+          owner.map.reorder(layer, layers.length - 1);
+        }
+      });
+    });
+
   }
 
-  private openNerfSite(view: __esri.MapView | __esri.SceneView, graphic: __esri.Graphic): boolean {
+  private openNerfSite(view: __esri.MapView | __esri.SceneView, graphic: __esri.Graphic,
+    overlapping: readonly __esri.Graphic[] = []): boolean {
     const owner = this.nerfSiteLayer;
     if (!owner || owner.view !== view || graphic.layer !== owner.layer || !owner.layer.visible || view.destroyed) return false;
-    if (owner.site.video) {
-      this.closeNerfPlayer?.();
-      this.closeNerfPlayer = openNerfPlayer({
-        ...owner.site,
-        video: owner.site.video,
+    const site = owner.sites[graphic.attributes?.nerfSiteIndex];
+    if (!site) return false;
+    const choices = overlapping.filter(marker => marker.layer === owner.layer &&
+      owner.sites[marker.attributes?.nerfSiteIndex]);
+    if (choices.length > 1) {
+      this.closeNerfChoices?.();
+      this.closeNerfChoices = showNerfMarkerChoices(
+        choices.map(marker => owner.sites[marker.attributes.nerfSiteIndex]), this._owned,
+        index => { if (this.nerfSiteLayer === owner) this.openNerfSite(view, choices[index]); },
+        () => { this.closeNerfChoices = undefined; }, this.getWidgetTheme());
+      return true;
+    }
+    if (site.video) {
+      this.nerfPlayer?.close();
+      const relatedIds = site.relatedIds;
+      this.nerfPlayer = openNerfPlayer({
+        ...site,
+        video: site.video,
+        loadRelated: this.accessToken && relatedIds.length ? signal =>
+          fetchNerfRelatedImages(relatedIds, this.accessToken, signal) : undefined,
         loadNearby: this.accessToken ? signal =>
-          findNerfNearbyImages(owner.site.latitude, owner.site.longitude, this.accessToken, signal) : undefined,
+          findNerfNearbyImages(site.latitude, site.longitude, this.accessToken, signal) : undefined,
         onNearbyImage: image => {
           if (this.nerfSiteLayer !== owner || view.destroyed || this.state.jimuMapView?.view !== view) return;
           void this.loadSequenceById(image.sequence, image.id).catch(error => this.log("Could not open nearby NeRF imagery", error));
         },
       }, this._owned,
-        () => { this.closeNerfPlayer = undefined; });
+        () => { this.nerfPlayer = undefined; }, this.getWidgetTheme());
       return true;
     }
     const content = document.createElement("div");
-    if (owner.site.thumbnail) {
+    if (site.thumbnail) {
       const image = document.createElement("img");
       image.alt = "";
       image.referrerPolicy = "no-referrer";
       image.style.cssText = "display:block;width:100%;max-height:180px;object-fit:cover;border-radius:8px;margin-bottom:10px";
       image.onerror = () => image.remove();
-      image.src = owner.site.thumbnail;
+      image.src = site.thumbnail;
       content.append(image);
     }
     const link = document.createElement("a");
     link.textContent = this._owned("Open 360° on Mapillary");
-    link.href = owner.site.url;
+    if (!site.url) return false;
+    link.href = site.url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     content.append(link);
     const heading = document.createElement("h3");
-    heading.textContent = owner.site.title;
+    heading.textContent = site.title;
     content.prepend(heading);
     void Promise.resolve(view.openPopup({ title: this._owned("Mapillary NeRF"), content,
-      location: owner.marker.geometry as __esri.Point })).catch(error => this.log("Could not open the NeRF preview", error));
+      location: graphic.geometry as __esri.Point })).catch(error => this.log("Could not open the NeRF preview", error));
     return true;
   }
 
@@ -8881,7 +9076,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       get sharedNotesPopup() { return widget._sharedNotesPopupHandle; },
       set sharedNotesPopup(value) { widget._sharedNotesPopupHandle = value; },
       get nerfLayer() { return widget.nerfSiteLayer?.view === view ? widget.nerfSiteLayer.layer : undefined; },
-      openNerfSite: graphic => this.openNerfSite(view, graphic),
+      openNerfSite: (graphic, overlapping) => this.openNerfSite(view, graphic, overlapping),
       get cloudHits() { return widget._pointCloudHits; },
       get tilePlacesOwner() { return widget._placesTilesOwner; },
       get sequenceCache() { return widget.sequenceCoordsCache; },
@@ -8967,6 +9162,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       pickTurboRepresentative: (...args) => this.pickTurboRepresentative(...args),
       pickTurboGraphic: (...args) => this.pickTurboGraphic(...args),
       updateTurboHover: (...args) => this.updateTurboHover(...args),
+      get nerfHover() { return widget.nerfSiteLayer?.view === widget.state.jimuMapView?.view
+        ? widget.nerfSiteLayer?.hoverPreview : undefined; },
       hitTestHoverLayers: (...args) => this.hitTestHoverLayers(...args),
       pickMapFeature: (...args) => this.pickMapFeature(...args),
       log: (...args) => this.log(...args),

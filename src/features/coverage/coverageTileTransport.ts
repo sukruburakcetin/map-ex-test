@@ -7,7 +7,7 @@ export interface CoverageTileTransportHost {
 }
 
 /** Existing bounded tile transport, including retry and token-valid cache publication. */
-export async function fetchCoverageTile(tile: [number, number, number], signal: AbortSignal, token: string, urlTemplate: string, host: CoverageTileTransportHost): Promise<ArrayBuffer> {
+export async function fetchCoverageTile(tile: [number, number, number], signal: AbortSignal, token: string, urlTemplate: string, host: CoverageTileTransportHost, prefetch = false): Promise<ArrayBuffer> {
   const [x, y, z] = tile, key = `${z}/${x}/${y}`;
   const url = `${urlTemplate.replace("{z}", String(z)).replace("{x}", String(x)).replace("{y}", String(y))}?access_token=${token}`;
   const timing = host.begin();
@@ -16,7 +16,9 @@ export async function fetchCoverageTile(tile: [number, number, number], signal: 
     for (let attempt = 0; attempt < 2; attempt++) {
       if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
       try {
-        const response = await fetch(url, { signal });
+        const options: RequestInit & { priority?: "low" } = { signal };
+        if (prefetch) options.priority = "low";
+        const response = await fetch(url, options);
         if (response.status === 204 || response.status === 404) {
           if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
           const empty = new ArrayBuffer(0);

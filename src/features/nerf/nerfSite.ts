@@ -2,7 +2,7 @@ export const supremeCourtNerfSite = {
   nerfSiteTitle: 'US Supreme Court, Washington, DC',
   nerfSiteLatitude: '38.8906',
   nerfSiteLongitude: '-77.0044',
-  nerfSiteUrl: 'https://www.mapillary.com/app/user/sukruburakcetin_map?lat=20&lng=0&z=2.41171875&nerf=washington-dc-supreme-court-1',
+  nerfSiteUrl: 'https://www.mapillary.com/app/?lat=21.17120472949243&lng=-23.71105989758007&z=2.41171875&nerf=washington-dc-supreme-court-1',
   nerfSiteThumbnail: '',
   nerfSiteVideo: '',
 };
@@ -35,11 +35,31 @@ export function configuredNerfSite(settings: NerfSiteSettings) {
       !Number.isFinite(longitude) || Math.abs(longitude) > 180 || !url ||
       !['mapillary.com', 'www.mapillary.com'].includes(url.hostname) || url.port ||
       !(url.pathname === '/app' || url.pathname.startsWith('/app/')) || !url.searchParams.get('nerf')?.trim()) return null;
+  if (url.pathname.startsWith('/app/user/')) url.pathname = '/app/';
   return { title, latitude, longitude, url: url.href, thumbnail: httpsUrl(settings.nerfSiteThumbnail)?.href, video: httpsUrl(settings.nerfSiteVideo)?.href };
+}
+
+/** Mapillary's signed Facebook CDN media can include a hex Unix expiry in seconds. */
+export function nerfMediaExpiresAt(value: string): number | undefined {
+  const url = httpsUrl(value);
+  if (!url || !/(^|\.)fbcdn\.net$/i.test(url.hostname)) return;
+  const expiry = url.searchParams.get('oe');
+  if (expiry && /^[0-9a-f]{8}$/i.test(expiry)) return Number.parseInt(expiry, 16) * 1000;
+}
+
+export function isNerfMediaExpired(value: string): boolean {
+  return (nerfMediaExpiresAt(value) ?? Infinity) <= Date.now();
+}
+
+export function nerfTourLabel(site: { video?: string; url?: string; playback?: 'flat' | '360' }): string | undefined {
+  if (!site.video) return site.url ? 'On Mapillary' : undefined;
+  if (isNerfMediaExpired(site.video)) return 'Tour link expired';
+  return site.playback === 'flat' ? 'Recorded tour' : 'Interactive 360°';
 }
 
 /** A canvas natively masks the supplied thumbnail for an ArcGIS billboard icon. */
 export function loadNerfMarkerThumbnail(url: string, onReady: (href: string) => void): () => void {
+  if (isNerfMediaExpired(url)) return () => {};
   const image = new Image();
   image.crossOrigin = 'anonymous';
   image.referrerPolicy = 'no-referrer';

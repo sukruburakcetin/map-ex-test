@@ -50,7 +50,7 @@ export function clearImageryHoverCardCache(host: HTMLElement | null | undefined)
  * Same-image enrichment keeps the existing loading/decoded image; target changes
  * never borrow another target's pixels. A four-entry host-owned decoded-image cache makes exact revisits immediate.
  */
-export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDate?: unknown, loading = false, l10n: Presentation = englishPresentation, onSettled?: () => void): void {
+export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDate?: unknown, loading = false, l10n: Presentation = englishPresentation, onSettled?: () => void, notice?: string, onThumbnailShown?: () => void, thumbnailLabel?: string): void {
   const id = data?.id == null ? '' : String(data.id);
   const url = typeof data?.thumb_256_url === 'string' ? data.thumb_256_url : '';
   const previous = retainedHoverImages.get(host);
@@ -63,6 +63,11 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
   l10n.release(host); l10n.bind(host,'dir',()=>l10n.locale==='ar'?'rtl':'ltr'); host.textContent = ''; const doc = host.ownerDocument;
   const portal = doc.fullscreenElement || doc.body;
   if (portal && host.parentNode !== portal) portal.appendChild(host);
+  if (notice) {
+    host.textContent = notice;
+    onSettled?.();
+    return;
+  }
   const user = doc.createElement('div'); Object.assign(user.style, styles.creator);
   const userIcon = cardIcon(doc, 'creator'); userIcon.setAttribute('aria-hidden', 'true'); userIcon.style.color = 'var(--mly-theme-accent, #83c9a5)';
   const name = doc.createElement('b'); Object.assign(name.style, styles.name); l10n.bind(name,"textContent",()=>loading ? l10n.text("Loading image details…") : data?.creator?.username || l10n.text("Creator unavailable"));
@@ -95,7 +100,20 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
       if (!current()) return;
       preview.textContent = '';
       preview.appendChild(image);
+      if (thumbnailLabel) {
+        preview.style.position = 'relative';
+        const badge = doc.createElement('span');
+        badge.textContent = thumbnailLabel;
+        Object.assign(badge.style, {
+          position: 'absolute', right: '6px', bottom: '6px', maxWidth: 'calc(100% - 12px)',
+          boxSizing: 'border-box', padding: '2px 6px', borderRadius: '4px', fontWeight: '600',
+          background: 'var(--mly-theme-control, #27463b)', color: 'var(--mly-theme-text, #fff)',
+          border: '1px solid var(--mly-theme-border, #5d8871)',
+        });
+        preview.appendChild(badge);
+      }
       rememberDecoded(host, id, url, image);
+      onThumbnailShown?.();
       onSettled?.();
     };
     image.onload = show;

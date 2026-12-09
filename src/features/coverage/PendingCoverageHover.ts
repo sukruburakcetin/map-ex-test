@@ -1,4 +1,11 @@
-interface PendingView { container?: unknown; destroyed?: boolean; width?: number; height?: number; }
+interface PendingView {
+  container?: unknown;
+  destroyed?: boolean;
+  width?: number;
+  height?: number;
+  stationary?: boolean;
+  watch?(property: 'stationary', callback: (stationary: boolean) => void): { remove(): void };
+}
 /** Neutral lookup feedback. Uses the existing delayed-status signal, with no timer or animation loop. */
 export class PendingCoverageHover<V extends PendingView> {
   private pending: { view: V; x: number; y: number; signal: AbortSignal; finish(): void } | null = null;
@@ -9,15 +16,20 @@ export class PendingCoverageHover<V extends PendingView> {
 
   begin(view: V, point: { x: number; y: number }, signal: AbortSignal): () => void {
     this.pending?.finish();
-    if (signal.aborted || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return () => {};
+    if (signal.aborted || view.stationary === false || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return () => {};
+    let movement: { remove(): void } | undefined;
     const finish = () => {
       signal.removeEventListener('abort', finish);
+      movement?.remove();
+      movement = undefined;
       if (this.pending !== token) return;
       this.pending = null; this.hide();
     };
     const token = { view, x: point.x, y: point.y, signal, finish };
     this.pending = token; signal.addEventListener('abort', finish, { once: true });
-    if (signal.aborted) finish(); else this.render();
+    movement = view.watch?.('stationary', stationary => { if (!stationary) finish(); });
+    if (signal.aborted || this.pending !== token) finish();
+    else this.render();
     return finish;
   }
   loading(busy: boolean): void { this.busy = busy; this.render(); }
