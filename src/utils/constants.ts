@@ -120,6 +120,9 @@ export const ZOOM = {
   /** Native traffic-sign/object tiles expose individual features at source zoom 14. */
   FEATURES_INTERACTIVE: 14,
 
+  /** Recommended scene zoom for exploring detection sprites around buildings. */
+  FEATURES_SCENE_GUIDANCE: 17,
+
   /** Minimum zoom for Turbo Mode coverage points */
   TURBO_MIN: 0,
 

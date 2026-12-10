@@ -1,4 +1,4 @@
-import { ScreenDirectionCone, mobileCloseZoomIndicator } from './ScreenDirectionCone';
+import { ScreenDirectionCone, mobileCloseZoomIndicator, coverageSizedIndicatorScale } from './ScreenDirectionCone';
 import { renderedGroundPoint } from './SelectionPulse';
 import { nativeCurrentImageMesh } from './nativeCurrentImageMesh';
 
@@ -8,6 +8,7 @@ export class NativeCurrentImageMarker {
  private frame:number|null=null;private fallbackFrame:FrameRequestCallback|null=null;private revision=0;
  private model:any=null;private marker=false;private fan=false;private nativeActive=false;private key='';private scale=0;private warned=false;
  private fallback:ScreenDirectionCone;private settled:any=null;
+ private fanHeightScale = 1;
  constructor(private factory:{point:(p:any)=>any;layer:(p:any)=>any;graphic:(p:any)=>any;mesh:(p:any)=>any;element:()=>HTMLDivElement},
   private clock:{request:(cb:FrameRequestCallback)=>number;cancel:(id:number)=>void},private presented:(active:boolean,view:any)=>void, private isVisible = () => true){
   this.fallback=new ScreenDirectionCone(factory.point,factory.element,{request:cb=>{this.fallbackFrame=cb;return 1},cancel:()=>{this.fallbackFrame=null}},(active,view)=>{if(!this.nativeActive)this.presented(active,view)},undefined,isVisible);
@@ -25,6 +26,11 @@ export class NativeCurrentImageMarker {
  }
  show(view:any,lon:number,lat:number,heading:number,metres:number,spread:number):void{
   this.useView(view);this.fan=true;this.model={...this.model,lon,lat,heading,metres,spread};this.start();
+ }
+ setFanHeightScale(scale: number): void {
+  if (scale === this.fanHeightScale) return;
+  this.fanHeightScale = scale;
+  this.settled = null;
  }
  hideCone():void{this.fan=false;this.key='';this.fallback.hideCone();if(!this.marker)this.clear();}
  hideMarker():void{this.marker=false;this.key='';this.fallback.hideMarker();this.presented(false,this.view);if(!this.fan)this.clear();}
@@ -59,9 +65,9 @@ export class NativeCurrentImageMarker {
   const source=this.factory.point({longitude:m.lon,latitude:m.lat,spatialReference:{wkid:4326}}),ground=renderedGroundPoint(view,source,this.factory.point);
   if(!ground){this.showFallback(true);return;}
   const origin=view.toScreen(ground),cos=Math.max(.01,Math.cos(m.lat*Math.PI/180));
-  // At close phone zooms the old 10m probe can cross the near plane and report
-  // an enormous derivative, shrinking the mesh. Sample a few local pixels instead.
-  const d=mobileCloseZoomIndicator(view)
+  // At extreme zoom the 10m probe can cross the near plane and shrink the mesh.
+  // Keep the existing mobile threshold and use a local probe on desktop too.
+  const d=view.zoom>=23||mobileCloseZoomIndicator(view)
    ?Math.min(10,Math.max(.001,156543.03392804097/2**view.zoom*cos*4)):10;
   if(Number.isFinite(origin?.x)&&Number.isFinite(origin?.y)&&(origin.x<0||origin.y<0||origin.x>view.width||origin.y>view.height)){
    // Hide both native mesh and SVG while retaining presentation ownership.
@@ -76,11 +82,11 @@ export class NativeCurrentImageMarker {
   const ex=(east.x-origin.x)/d,ey=(east.y-origin.y)/d,nx=(north.x-origin.x)/d,ny=(north.y-origin.y)/d;
   const aa=ex*ex+ey*ey,bb=nx*nx+ny*ny,dot=ex*nx+ey*ny,px=Math.sqrt((aa+bb+Math.sqrt((aa-bb)**2+4*dot*dot))/2);
   if(!(px>.0001)){this.showFallback(true);return;}
-  let scale=1/px;const radius=Math.min(52,Math.max(18,32*Math.sqrt((m.metres||10)/10))),extent=(this.fan?radius:8)*scale;
+  let scale=coverageSizedIndicatorScale(view.zoom,px)/px;const radius=Math.min(52,Math.max(18,32*Math.sqrt((m.metres||10)/10))),extent=(this.fan?radius:8)*scale;
   if(extent>(this.nativeActive?275:225)){this.showFallback(true);return;}
   if(this.scale&&Math.abs(scale/this.scale-1)<.03)scale=this.scale;
   const height=Math.round(ground.z/Math.max(.005,scale*.05))*Math.max(.005,scale*.05);
-  const key=JSON.stringify([m.lon,m.lat,height,scale,m.heading||0,radius,m.spread||60,this.marker,this.fan,m.color,m.id]);
+  const key=JSON.stringify([m.lon,m.lat,height,scale,m.heading||0,radius,m.spread||60,this.marker,this.fan,m.color,m.id,this.fanHeightScale]);
   if(!this.layer){
    const layer=this.factory.layer({id:'mapillary-current-image-native-trial',title:'Current image native 3D trial',listMode:'hide',elevationInfo:{mode:'absolute-height'}});
    view.map.add(layer);this.layer=layer;const revision=++this.revision;
@@ -88,7 +94,7 @@ export class NativeCurrentImageMarker {
   }
   this.layer.visible=true;
   if(key!==this.key){
-   const geometry=this.factory.mesh(nativeCurrentImageMesh(m.lon,m.lat,height,scale,radius,m.spread||60,m.heading||0,this.marker,this.fan,m.color));
+   const geometry=this.factory.mesh(nativeCurrentImageMesh(m.lon,m.lat,height,scale,radius,m.spread||60,m.heading||0,this.marker,this.fan,m.color,this.fanHeightScale));
    if(this.graphic){this.graphic.geometry=geometry;this.graphic.attributes={image_id:m.id||''};}
    else {this.graphic=this.factory.graphic({geometry,attributes:{image_id:m.id||''},symbol:{type:'mesh-3d',symbolLayers:[{type:'fill',castShadows:false}]}});this.layer.add(this.graphic);}
    this.key=key;this.scale=scale;
@@ -101,6 +107,6 @@ export class NativeCurrentImageMarker {
   const view=this.view;this.nativeActive=false;this.fallback.clear();this.presented(false,view);
   if(this.frame!=null)this.clock.cancel(this.frame);this.frame=null;this.fallbackFrame=null;
   ++this.revision;if(this.layer){view?.map?.remove(this.layer);this.layer.destroy();}
-  this.layer=null;this.graphic=null;this.layerView=null;this.view=null;this.model=null;this.marker=false;this.fan=false;this.key='';this.scale=0;this.settled=null;
+  this.fanHeightScale=1;this.layer=null;this.graphic=null;this.layerView=null;this.view=null;this.model=null;this.marker=false;this.fan=false;this.key='';this.scale=0;this.settled=null;
  }
 }

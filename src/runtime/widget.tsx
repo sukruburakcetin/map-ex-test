@@ -12,6 +12,7 @@ import { reconcileWidgetUpdate, type WidgetUpdateHost } from '../features/lifecy
 import { mountWidget, disposeWidgetStartup, type WidgetStartupHost } from '../features/lifecycle/widgetStartup';
 import { openSequence, type SequenceOpeningHost, type OpeningState } from '../features/imagery/sequenceOpening';
 import { bindViewerEvents, type ViewerEventsHost } from '../features/imagery/viewerEventBinding';
+import { briefPanoramaTilt, panoramaOrbitOffset, panoramaSceneHeading, sceneHeadingChanged } from '../features/imagery/panoramaSceneOrientation';
 import type { ViewerImageTrackingHost } from '../features/imagery/viewerImageTracking';
 import { bindDetectionHover, type DetectionHoverHost } from '../features/detections/detectionHover';
 import { createMapHoverHandler, type MapHoverHost } from '../features/navigation/mapHoverDispatch';
@@ -144,7 +145,7 @@ import { nativeCoverageStyle, type CoverageQualityBand } from "../features/cover
 import { orderCoverageLayers, replaceNativeCoverage } from "../features/coverage/nativeCoverageLayers";
 import { organizationFilterId } from "../utils/organizationFilter";
 import { OrganizationNameLookup } from "../features/coverage/organizationNameLookup";
-import { discoverPointCloudCatalog, clusterKey, loadPointCloud, PointCloudClusterCache, diffPointCloudFeatures, summarizePointCloud, pointCloudDisplayExpression, buildPointCloudPly, buildPointCloudLas } from "../utils/pointCloudUtils";
+import { enuToWgs84, discoverPointCloudCatalog, clusterKey, loadPointCloud, PointCloudClusterCache, diffPointCloudFeatures, summarizePointCloud, pointCloudDisplayExpression, buildPointCloudPly, buildPointCloudLas } from "../utils/pointCloudUtils";
 import { PointCloudAdaptiveDisplay } from '../features/point-cloud/PointCloudAdaptiveDisplay';
 import { NativeTileHighlightCache } from "../features/coverage/NativeTileHighlightCache";
 import { TileSequenceHighlights } from "../features/coverage/TileSequenceHighlights";
@@ -2171,6 +2172,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    */
   private bindMapillaryEvents() {
     bindViewerEvents(this.viewerEventsHost());
+    this.syncPanoramaHeadingRenderer();
   }
 
   /** Bind live viewer-event capabilities without starting SDK listeners, timers or rendering while binding. */
@@ -2184,6 +2186,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       get turbo() { return widget.state.turboModeActive; },
       get selectedSequence() { return widget.state.selectedSequenceId; },
       get syncHeading() { return widget.state.syncHeading; },
+      get panoramaHeading() { return widget.hasPanoramaHeading(); },
+      trackHeadingImage: image => {
+        this._headingPanoramaId = image.cameraType === "spherical" ? String(image.id) : null;
+        this._headingImageRevision++;
+        this._nativeCurrentImageMarker?.setFanHeightScale(1);
+      },
       get locked() { return widget.state.lockToImage; },
       get viewer() { return widget.mapillaryViewer; },
       get bearing() { return widget._currentImageBearing; },
@@ -3142,6 +3150,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (this.mapillaryViewer) {
         this._playbackBindings?.clear();
         try {
+          this.releasePanoramaHeadingRenderer();
           this._lasso?.cancelGesture();
           this._measurement?.detachViewer();
           this.mapillaryViewer.remove();
@@ -5529,6 +5538,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }
   }
 
+  private getDetectionGuidanceZoom(viewType?: "2d" | "3d"): number {
+    return viewType === "3d" ? ZOOM.FEATURES_SCENE_GUIDANCE : ZOOM.FEATURES_INTERACTIVE;
+  }
+
   /** Derive status text and busy state from current coverage/selection conditions without initiating requests. */
   private getCoverageBarPresentation(): CoverageGuideStatus {
     const view = this.state.jimuMapView?.view;
@@ -5549,8 +5562,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       return { text: this._owned('Updating map coverage…'), busy: true };
     }
     if (this.state.turboModeActive && this.state.turboFilterOnFoot !== undefined && zoom < 6) return { text: this._t('appZoomCloserForTravelMethodCoverage'), action: "show", label: findImagery ?? this._t('appZoomToImages'), shortLabel: findImagery };
-    if ((this.state.trafficSignsActive || this.state.objectsActive) && zoom + 1e-4 < ZOOM.FEATURES_INTERACTIVE) {
-      return { text: this._t(this.state.trafficSignsActive && this.state.objectsActive ? 'uiExploreSignsObjects' : this.state.trafficSignsActive ? 'uiExploreSigns' : 'uiExploreObjects'), action: "data", label: findImagery ?? this._t('appZoomCloser'), shortLabel: findImagery };
+    if ((this.state.trafficSignsActive || this.state.objectsActive) && zoom + 1e-4 < this.getDetectionGuidanceZoom(view?.type)) {
+      return { text: this._t(this.state.trafficSignsActive && this.state.objectsActive ? 'uiExploreSignsObjects' : this.state.trafficSignsActive ? 'uiExploreSigns' : 'uiExploreObjects'), action: "data", label: (view?.type === "2d" && this.state.turboModeActive ? findImagery : undefined) ?? this._t('appZoomCloser') };
     }
     if (this.state.turboModeActive && zoom < 14) return { text: this._t('appZoomCloserForImagePoints'), action: "show", label: findImagery ?? this._t('appZoomToImages'), shortLabel: findImagery };
     const error = !!this.state.zoomWarningMessage && this.shouldShowCoverageNotice() && !this.state.turboWarningIsHelp;
@@ -5616,10 +5629,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (this.getTurboOrganizationId() !== undefined && (this.state.jimuMapView?.view?.zoom ?? 0) < 6) return this._owned("Zoom closer to view this organization's coverage");
     if (this.state.turboFilterOnFoot !== undefined && (this.state.jimuMapView?.view?.zoom ?? 0) < 6) return this._owned("Zoom closer for travel-method coverage");
     if (this.state.turboLoading) return this._owned("You can keep exploring while coverage loads");
-    const zoom = this.state.jimuMapView?.view?.zoom ?? 0;
+    const view = this.state.jimuMapView?.view;
+    const zoom = view?.zoom ?? 0;
     if (this.state.trafficSignsActive || this.state.objectsActive) {
       const feature = this.state.trafficSignsActive && this.state.objectsActive ? "sign or object" : this.state.trafficSignsActive ? "traffic sign" : "object";
-      if (zoom + 1e-4 < ZOOM.FEATURES_INTERACTIVE) return touch
+      if (zoom + 1e-4 < this.getDetectionGuidanceZoom(view?.type)) return touch
         ? this._owned("Zoom closer, then tap a {value0}", { value0: String(feature) })
         : this._owned("Zoom closer, then hover or click a {value0}", { value0: String(feature) });
       return touch ? this._owned("Tap a {value0} for details", { value0: String(feature) }) : this._owned("Hover or click a {value0} for details", { value0: String(feature) });
@@ -5813,18 +5827,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     this._coverageZoomLookup?.abort();
     this._coverageZoomLookup = null;
     const view = this.state.jimuMapView?.view;
-    if (!view || !this.state.turboModeActive) return;
-    const discovery: CoverageZoomDiscovery | undefined = this.state.imageId ? undefined : {};
+    if (!view || (!this.state.turboModeActive && action !== "data")) return;
+    const zoomToMapCenter = action === "data" && (view.type === "3d" || !this.state.turboModeActive);
+    const discovery: CoverageZoomDiscovery | undefined = this.state.imageId || zoomToMapCenter ? undefined : {};
     const selectionRevision = this._selectionRequestId;
     if (action === "show" || action === "data" || action === "tilt") {
       try {
         if (action === "show" || action === "data") {
-          // Scene buildings obscure feature sprites at the source-tile selection threshold.
-          // Use a closer navigation target only; tile loading and hit-test thresholds stay unchanged.
-          const targetZoom = action === "data"
-            ? (view.type === "3d" ? Math.max(17, ZOOM.FEATURES_INTERACTIVE) : ZOOM.FEATURES_INTERACTIVE)
-            : 14;
-          const center = await this.findCoverageZoomCenter(view, discovery);
+          const targetZoom = action === "data" ? this.getDetectionGuidanceZoom(view.type) : 14;
+          const center = zoomToMapCenter ? view.center : await this.findCoverageZoomCenter(view, discovery);
           if (!center || this.state.jimuMapView?.view !== view || view.destroyed) return;
           if (view.type === "3d") {
             await view.goTo({ center, zoom: targetZoom + 0.5, tilt: 0 });
@@ -8672,6 +8683,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * This is the final teardown path; minimize/close cleanup is handled separately.
    */
   componentWillUnmount() {
+    this.releasePanoramaHeadingRenderer();
     this.clearNerfSite();
     this.disposeStartupResources();
     this._explorerLayerControls?.clear();
@@ -9719,9 +9731,148 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       );
     }
   };
+  private _headingRendererViewer: Viewer | null = null;
+  private _headingPanoramaId: string | null = null;
+  private _headingImageRevision = 0;
+  private _headingFrame: number | null = null;
+  private _headingSampleAt = -Infinity;
+  private _panoramaTiltBaseline?: {
+    view: __esri.SceneView; imageId: string; pitch: number; lastPitch: number; tilt: number; appliedTilt: number;
+  };
+
+  private hasPanoramaHeading(): boolean {
+    return !!this._headingRendererViewer && this._headingRendererViewer === this.mapillaryViewer &&
+      this._headingPanoramaId !== null && this._headingPanoramaId === String(this.state.imageId);
+  }
+
+  private releasePanoramaHeadingRenderer(): void {
+    if (this._headingFrame !== null) cancelAnimationFrame(this._headingFrame);
+    this._headingFrame = null;
+    try { this._headingRendererViewer?.removeCustomRenderer("mapillary-panorama-heading"); } catch { /* Viewer already disposed. */ }
+    this._headingRendererViewer = null;
+    this._headingPanoramaId = null;
+    this._headingSampleAt = -Infinity;
+    this._panoramaTiltBaseline = undefined;
+    this._nativeCurrentImageMarker?.setFanHeightScale(1);
+    this._headingImageRevision++;
+  }
+
+  private syncPanoramaHeadingRenderer(): void {
+    const viewer = this.mapillaryViewer;
+    if (viewer && viewer === this._headingRendererViewer) return;
+    this.releasePanoramaHeadingRenderer();
+    const revision = this._headingImageRevision;
+    if (!viewer) return;
+
+    try {
+      viewer.addCustomRenderer({
+        id: "mapillary-panorama-heading",
+        renderPass: RenderPass.Opaque,
+        onAdd() {},
+        onRemove() {},
+        render: (_context, matrix) => this.samplePanoramaHeading(viewer, matrix),
+      });
+      this._headingRendererViewer = viewer;
+      void viewer.getImage().then(image => {
+        if (this._headingRendererViewer !== viewer || this._headingImageRevision !== revision) return;
+        this._headingPanoramaId = image?.cameraType === "spherical" ? String(image.id) : null;
+        if (this._headingPanoramaId) viewer.resize();
+      }).catch(() => { /* The next image event can confirm the active panorama. */ });
+    } catch (error) { this.log("Panorama camera orientation is unavailable", error); }
+  }
+
+  private samplePanoramaHeading(viewer: Viewer, matrix: ArrayLike<number>): void {
+    const view = this.state.jimuMapView?.view;
+    if (view?.type !== "3d" || view.destroyed || this._isFlyInActive || !this.hasPanoramaHeading()) return;
+    const up = -matrix[10], horizontal = Math.hypot(matrix[2], matrix[6]);
+    if (!Number.isFinite(up) || !Number.isFinite(horizontal) || Math.hypot(up, horizontal) <= 1e-6) return;
+    const pitch = Math.atan2(up, horizontal) * 180 / Math.PI;
+    const imageId = this._headingPanoramaId;
+    if (imageId === null) return;
+
+    let baseline = this._panoramaTiltBaseline;
+    let tiltRebased = false;
+    if (this.state.syncHeading) {
+      const tilt = view.camera.tilt;
+      if (!baseline || baseline.view !== view || baseline.imageId !== imageId) {
+        baseline = this._panoramaTiltBaseline = { view, imageId, pitch, lastPitch: pitch, tilt, appliedTilt: tilt };
+      } else if (view.interacting || Math.abs(baseline.appliedTilt - tilt) >= 0.5) {
+        // Use the last rendered pitch so a manual map tilt cannot consume the next panorama drag.
+        const reference = view.interacting ? pitch : baseline.lastPitch;
+        tiltRebased = !view.interacting;
+        baseline = this._panoramaTiltBaseline = { view, imageId, pitch: reference, lastPitch: pitch, tilt, appliedTilt: tilt };
+      }
+      baseline.lastPitch = pitch;
+    }
+
+    const now = performance.now();
+    if (!tiltRebased && now - this._headingSampleAt < 80) return;
+    this._headingSampleAt = now;
+    if (this._nativeCurrentImageMarker) {
+      const heightDelta = Math.max(-0.4, Math.min(0.4, pitch * 0.014));
+      this._nativeCurrentImageMarker.setFanHeightScale(Math.round((1 + heightDelta) * 10) / 10);
+    }
+    if (!baseline || !this.state.syncHeading || view.interacting || this._edgeFollowPan?.view === view ||
+        this._headingFrame !== null) return;
+    const heading = panoramaSceneHeading(matrix) ?? view.camera.heading;
+    const headingChanged = sceneHeadingChanged(view.camera.heading, heading);
+    const image = this._liveSequenceFrames.find(imageId) ??
+      this.state.sequenceImages.find(frame => String(frame.id) === imageId);
+    const anchor = image && Number.isFinite(image.lon) && Number.isFinite(image.lat)
+      ? this.getCoverageDisplayPosition(String(imageId), image.lon, image.lat)
+      : undefined;
+    const makePoint = (properties: __esri.PointProperties) => new this.ArcGISModules.Point(properties);
+    const ground = anchor && renderedGroundPoint(view, makePoint({
+      longitude: anchor.lon, latitude: anchor.lat, spatialReference: { wkid: 4326 },
+    }), makePoint);
+    const tilt = briefPanoramaTilt(up, horizontal, baseline.pitch, baseline.tilt);
+    if (!headingChanged && Math.abs(tilt - view.camera.tilt) < 0.5) return;
+    this._headingFrame = requestAnimationFrame(() => {
+      this._headingFrame = null;
+      if (this.mapillaryViewer !== viewer || this.state.jimuMapView?.view !== view || view.destroyed ||
+          view.interacting || this._isFlyInActive || this._edgeFollowPan?.view === view ||
+          !this.state.syncHeading || !this.hasPanoramaHeading() || this._headingPanoramaId !== imageId ||
+          this._panoramaTiltBaseline !== baseline || Math.abs(view.camera.tilt - baseline.appliedTilt) >= 0.5) return;
+      const current = view.camera;
+      const camera = current.clone();
+      const position = current.position;
+      camera.heading = heading;
+      camera.tilt = tilt;
+      const screen = ground && view.toScreen(ground);
+      // Follow an on-screen marker at its current pixel offset. A manual pan
+      // becomes the next starting composition without saving screen coordinates.
+      if (anchor && Number.isFinite(ground?.z) && screen &&
+          screen.x >= 0 && screen.x <= view.width && screen.y >= 0 && screen.y <= view.height &&
+          [position.longitude, position.latitude, position.z].every(Number.isFinite)) {
+        const target = { longitude: anchor.lon, latitude: anchor.lat, altitude: ground.z };
+        const currentOffset = geodeticToEnu(position.longitude, position.latitude, position.z,
+          target.longitude, target.latitude, target.altitude);
+        if (currentOffset.every(Number.isFinite) && Math.hypot(...currentOffset) > 0.1) {
+          let offset = panoramaOrbitOffset(currentOffset, current, camera);
+          if (offset.z <= 0) {
+            camera.tilt = current.tilt;
+            offset = panoramaOrbitOffset(currentOffset, current, camera);
+          }
+          if (offset.z > 0) {
+            const next = enuToWgs84(offset, target);
+            camera.position = makePoint({
+              longitude: next.lon, latitude: next.lat, z: next.alt, spatialReference: { wkid: 4326 },
+            });
+          }
+        }
+      } else if (ground) {
+        camera.tilt = current.tilt;
+      }
+      if (camera.tilt === current.tilt && !headingChanged) return;
+      baseline.appliedTilt = camera.tilt;
+      view.camera = camera;
+    });
+  }
+
   /** Toggle camera/map heading synchronization and publish its existing feedback. */
   private handleToggleSyncHeading = () => {
     const newSyncHeading = !this.state.syncHeading;
+    this._panoramaTiltBaseline = undefined;
     this.setState({ syncHeading: newSyncHeading });
 
     this.showToast(

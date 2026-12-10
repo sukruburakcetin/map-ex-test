@@ -230,7 +230,7 @@ function isInFrustum(
 }
 
 export function enuToWgs84(
-    p:   SfmRawPoint,
+    p:   Pick<SfmRawPoint, "x" | "y" | "z">,
     ref: ReferenceLla
 ): { lon: number; lat: number; alt: number } {
     const a = 6378137, e2 = 6.6943799901413165e-3;

@@ -20,6 +20,8 @@ export interface ViewerEventsHost<Viewer extends EventViewer, View extends Event
   readonly turbo: boolean;
   readonly selectedSequence: string | null;
   readonly syncHeading: boolean;
+  readonly panoramaHeading?: boolean;
+  trackHeadingImage?(image: { id: string; cameraType?: string }): void;
   readonly locked: boolean;
   readonly bearing: { invalidate(): void; read(viewer: Viewer | null, image: string | null): number | undefined; refresh(viewer: Viewer | null): unknown } | null;
   readonly flying: boolean;
@@ -181,10 +183,11 @@ export function bindViewerEvents<Viewer extends EventViewer, View extends EventV
 
     const view = host.view;
 
-    if (view && view.type === "3d" && host.syncMap === true && !host.flying && host.syncHeading && (host.locked || view.stationary !== false)) {
-      const activeImg = host.frames.current || host.frames.find(host.imageId);
+    const lockPosition = host.syncMap === true && host.locked;
+    if (view && view.type === "3d" && !host.flying && host.syncHeading && !host.panoramaHeading && (lockPosition || view.stationary !== false)) {
+      const activeImg = host.syncMap === true ? host.frames.current || host.frames.find(host.imageId) : undefined;
 
-      if (activeImg && host.locked) {
+      if (activeImg && lockPosition) {
         host.navigateMapView(view,
           {
             center: [activeImg.lon, activeImg.lat],
@@ -209,6 +212,9 @@ export function bindViewerEvents<Viewer extends EventViewer, View extends EventV
 
   // 3. Image Change Event
   const imageTrackingHost = host.imageTrackingHost();
-  host.viewer!.on("image", event => trackViewerImage(event, profileEventViewer, redrawCone, imageTrackingHost));
+  host.viewer!.on("image", event => {
+    if (host.viewer === profileEventViewer && event.image) host.trackHeadingImage?.(event.image);
+    return trackViewerImage(event, profileEventViewer, redrawCone, imageTrackingHost);
+  });
 
 }

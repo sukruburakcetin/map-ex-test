@@ -1,5 +1,5 @@
 /** Beveled, closed local-metre solids in one Mesh, with per-component materials. */
-export function nativeCurrentImageMesh(lon:number,lat:number,z:number,scale:number,radius:number,spread:number,heading:number,marker:boolean,fan:boolean,color:number[]=[0,255,0,1]) {
+export function nativeCurrentImageMesh(lon:number,lat:number,z:number,scale:number,radius:number,spread:number,heading:number,marker:boolean,fan:boolean,color:number[]=[0,255,0,1],fanHeightScale=1) {
  const position:number[]=[],components:any[]=[];
  const section=(inner:number,outer:number,start:number,end:number,n:number,rgba:number[],height:(r:number)=>number)=>{
   const faces:number[]=[],base=position.length/3,full=Math.abs(end-start-360)<.001;
@@ -23,7 +23,7 @@ export function nativeCurrentImageMesh(lon:number,lat:number,z:number,scale:numb
   section(6,8,0,360,32,[255,255,255,1],r=>1.15-(r-6)*.2);
  }
  if(fan){
-  const height=(r:number)=>.4+Math.min(8,Math.max(0,r-8.5)*.2),edge=Math.max(8.5,radius-.8);
+  const height=(r:number)=>(.4+Math.min(8,Math.max(0,r-8.5)*.2))*fanHeightScale,edge=Math.max(8.5,radius-.8);
   section(8.5,edge,heading-spread/2,heading+spread/2,20,[255,179,0,.85],height);
   section(edge,radius,heading-spread/2,heading+spread/2,20,[255,153,0,1],height);
  }
