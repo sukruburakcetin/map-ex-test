@@ -70,3 +70,9 @@ byte-exact backups and supports `--uninstall`. It appends documentation notes
 without replacing existing milestone text. It does not install dependencies.
 Restart the client and hard-refresh after application. Keep the backup directory;
 uninstall refuses to overwrite edits made after installation.
+
+## Time Travel candidate and loading behavior
+
+The nearby query retains the 12-metre radius, one-day minimum gap, different-sequence requirement, and 22.5-degree heading limit with a panorama exception. The picker can show up to 12 alternatives from a bounded lookup of up to three 50-candidate pages, newest first.
+
+Opening the normal preview starts abortable metadata requests unless a recent result exists. Opening a shared comparison requests the saved capture IDs directly. Closing the dialog or changing the active image cancels pending preview work. Reopening the same capture reuses recent results for two minutes, or ten seconds if no alternatives were found.

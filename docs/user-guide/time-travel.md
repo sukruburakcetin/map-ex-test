@@ -4,8 +4,8 @@ Use **Time travel** on the current image to review captures from other dates. Th
 
 1. Choose a date under **Related capture**.
 2. Select **Compare with current image**, then move the slider to reveal either side. The slider also works with the arrow keys.
-3. To compare two alternative captures, choose the desired alternative and use **Use [date] as starting image**. Choose the other image under **Compare it to**.
-4. Use the fullscreen icon to expand the comparison. The selected captures and slider position carry through the transition. **Explore on Mapillary** opens the external Time Travel view.
+3. The **Starting image** appears on the left. To change it, pick an alternative and choose **Set as starting image**. Choose the right-hand image under **Compare it to**.
+4. **Fill** is the default and can crop the edges. Choose **Fit** to see the full frame. Use the fullscreen icon to expand the comparison. The selected captures and slider position carry through the transition. **Explore on Mapillary** opens the external Time Travel view.
 
 ## Browse the timeline
 
@@ -21,11 +21,3 @@ Timeline uses the same nearby preview images as Comparison. Switch back to **Com
 
 !!! note "How to interpret the preview"
     Time Travel compares static thumbnails. Different capture positions, directions, and panorama projections can affect alignment. The nearby picker uses a bounded result set.
-
-## Candidate and loading behavior
-
-The nearby query retains the 12-metre radius, one-day minimum gap, different-sequence requirement, and 22.5-degree heading limit with a panorama exception. The picker can show up to 12 alternatives from a bounded lookup of up to three 50-candidate pages, newest first.
-
-Opening the normal preview starts abortable metadata requests unless a recent result exists. Opening a shared comparison requests the saved capture IDs directly. Closing the dialog or changing the active image cancels pending preview work. Reopening the same capture reuses recent results for two minutes, or ten seconds if no alternatives were found.
-
-For code changes, follow the host build and live imagery checks in [contributing](../../CONTRIBUTING.md).

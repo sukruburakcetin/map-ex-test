@@ -323,6 +323,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private _startupRevision = 0;
   private _startupAbort = new AbortController();
   private _spritePreloadTimer: ReturnType<typeof setTimeout> | null = null;
+  private _introCoverageDrawn?: () => boolean;
   private _introDismissTimer: ReturnType<typeof setTimeout> | null = null;
   private _overrideStyleSheet: HTMLStyleElement | null = null;
   viewerContainer = React.createRef<HTMLDivElement>();
@@ -2228,8 +2229,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   //   setupDirectionHover        → subscribes to DirectionComponent._hoveredId$
   //       └─ handleDirectionHover    → finds image coords from state/cache/API
   //           ├─ DirectionHoverDiscovery → sequence/cache lookup and API fallback
-  //           └─ drawDirectionHighlight  → draws pulsing yellow marker on map
-  //   clearDirectionHighlight    → removes marker + stops pulse animation
+  //           └─ drawDirectionHighlight  → draws a static marker and bearing cone on the map
+  //   clearDirectionHighlight    → removes the marker and cone
 
   /** Bind direction events and touch simulation through one disposable owner. */
   private setupDirectionHover() {
@@ -2261,7 +2262,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     this.ensureDirectionHoverDiscovery().handle(hoveredId);
   }
 
-  /** Bind live host dependencies once; marker and interval lifetime belong to the owner. */
+  /** Bind live host dependencies once; marker and cone lifetime belong to the owner. */
   private ensureDirectionHoverMarker(): DirectionHoverMarker<__esri.Graphic> {
     return this._directionHighlight ??= new DirectionHoverMarker({
       getView: () => this.state.jimuMapView?.view,
@@ -2271,16 +2272,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         properties => new this.ArcGISModules.Point(properties), () => document.createElement('div'),
         { request: callback => requestAnimationFrame(callback), cancel: frame => cancelAnimationFrame(frame) },
         visible => presented(visible)),
-      setInterval: (callback, milliseconds) => setInterval(callback, milliseconds),
-      clearInterval: handle => clearInterval(handle),
     });
   }
 
-  /** Forward the resolved navigation target to the map/minimap pulse owner. */
+  /** Forward the resolved navigation target to the map and minimap marker owner. */
   private drawDirectionHighlight(hoveredImg: { id: string; lon: number; lat: number }) {
     const view = this.state.jimuMapView?.view;
     if (!view || !this.ArcGISModules) return;
-    if (view.type !== '3d') { this.ensureDirectionHoverMarker().draw(view, hoveredImg); return; }
     void this.resolveDirectionHoverAnchor(view, hoveredImg);
   }
 
@@ -2351,7 +2349,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }
   }
 
-  /** Release the navigation-target marker, matching minimap marker and pulse interval. */
+  /** Release the navigation-target marker, matching minimap marker and bearing cone. */
   private clearDirectionHighlight() {
     this._directionAnchorAbort?.abort(); this._directionAnchorAbort = null;
     this._directionHighlight?.clear();
@@ -4273,23 +4271,25 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }
   }
 
-  // Helper to set loaded flag
-  /** Dismiss the introduction after both sprite catalogs are ready, using the startup-owned dismissal timer. */
+  /** Give the initial coverage draw a bounded head start after the sprites are ready. */
   private checkFiltersLoaded() {
-    if (this._startupDisposed) return;
+    if (this._startupDisposed || this.state.showIntro === false || this.state.filtersLoaded ||
+        this.state.trafficSignsOptions.length <= 1 || this.state.objectsOptions.length <= 1) return;
     const signal = this._startupAbort?.signal;
-    // Check if both drop-downs have been populated (length > 1 means data added to default "All" option)
-    if (this.state.trafficSignsOptions.length > 1 && this.state.objectsOptions.length > 1) {
-      // 1. Mark logic as ready (Triggers CSS fade-out via opacity)
+    const fade = () => {
+      this._introDismissTimer = null;
+      if (this._startupDisposed || signal?.aborted || this.state.showIntro === false) return;
       this.setState({ filtersLoaded: true });
-
-      // 2. Wait for the fade-out animation to finish, then remove from DOM
-      if (this._introDismissTimer !== null) clearTimeout(this._introDismissTimer);
       this._introDismissTimer = setTimeout(() => {
         this._introDismissTimer = null;
-        if (this._startupDisposed || signal?.aborted) return;
-        this.setState({ showIntro: false });
-      }, 800); // 800ms delay (matches CSS transition)
+        if (!this._startupDisposed && !signal?.aborted) this.setState({ showIntro: false });
+      }, 800);
+    };
+    if (this._introCoverageDrawn?.()) {
+      if (this._introDismissTimer !== null) clearTimeout(this._introDismissTimer);
+      fade();
+    } else if (this._introDismissTimer === null) {
+      this._introDismissTimer = setTimeout(fade, 1000);
     }
   }
 
@@ -4827,6 +4827,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }
     if (current()) {
       this._sharedStateRestoreComplete = true;
+      if (this.state.showIntro) this.checkFiltersLoaded();
       this.syncMapLegendLayer();
       // If a requested map switch was unavailable, initialize the surviving view.
       // An existing coverage request already owns initialization for the target view.
@@ -5224,8 +5225,19 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     // Native tiles can keep drawing while the decoded coverage picker is already usable.
     await waitForCoverageReady(view, layer, controller.signal, 'attached', layerView => {
       if (!current()) return;
+      const introCoverageDrawn = () => current() && this._sharedStateRestoreComplete &&
+        view.stationary !== false && !layerView.updating && layer.visible;
+      if (this.state.showIntro) {
+        this._introCoverageDrawn = introCoverageDrawn;
+        this.checkFiltersLoaded();
+        controller.signal.addEventListener("abort", () => {
+          if (this._introCoverageDrawn === introCoverageDrawn) this._introCoverageDrawn = undefined;
+        }, { once: true });
+      }
       watchCoverageTileUpdates(layerView, controller.signal, coverageTilesUpdating => {
         if (!this._sharedNotesDisposed && (!coverageTilesUpdating || current())) this.setState({ coverageTilesUpdating });
+      }, () => {
+        if (this.state.showIntro && introCoverageDrawn()) this.checkFiltersLoaded();
       });
       const schedulePrefetch = (stationary: boolean) => {
         if (!stationary || !current() || !layer.visible || view.zoom < 6 || view.zoom >= 14) {
@@ -5244,6 +5256,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           this._turboHoverInfoAbort?.abort();
           this._sharedTileRequests.clearHandoffs();
         }
+        if (stationary && this.state.showIntro && introCoverageDrawn()) this.checkFiltersLoaded();
         schedulePrefetch(stationary);
       });
       const visibility = layer.watch("visible", () => schedulePrefetch(view.stationary));
@@ -8483,7 +8496,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     return this._arcGISModuleInitialization.ensure();
   }
 
-  private dismissIntro = () => this.setState({ showIntro: false });
+  private dismissIntro = () => {
+    if (this._introDismissTimer !== null) clearTimeout(this._introDismissTimer);
+    this._introDismissTimer = null;
+    this.setState({ showIntro: false });
+  };
 
   /**
    * Initialize SDK dependencies, preset coverage and deferred sprite catalogs for this widget instance.

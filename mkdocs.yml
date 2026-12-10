@@ -59,12 +59,12 @@ nav:
   - Get started:
       - Quick Start: docs/user-guide/quick-start.md
       - First capture: docs/getting-started.md
-      - Install and configure: docs/installation.md
       - Troubleshooting: docs/troubleshooting.md
   - Use the widget:
       - docs/user-guide/README.md
       - Image information: docs/user-guide/image-information.md
       - Time Travel: docs/user-guide/time-travel.md
+      - NeRF tours: docs/user-guide/nerf-tours.md
       - Street coverage and capture routes: docs/user-guide/street-coverage.md
       - Coverage and analysis: docs/user-guide/analysis-tools.md
       - Traffic signs and objects: docs/user-guide/detection-filters.md
@@ -74,6 +74,7 @@ nav:
           - Collaboration workspaces: docs/user-guide/workspaces.md
       - Places: docs/places/README.md
   - Configure and publish:
+      - Install and configure: docs/installation.md
       - Appearance and controls: docs/administration/builder-appearance.md
       - Road sources and routing: docs/administration/coverage-routing.md
       - Host the Overture road service: tools/overture_roads/README.md
@@ -93,9 +94,7 @@ nav:
       - Publisher guide: docs/publishing.md
       - Releases:
           - Upgrade from 4.6: docs/releases/5.0-migration.md
-          - 5.0 release notes draft: docs/releases/5.0-draft.md
-          - 5.0 change inventory: docs/releases/5.0-change-inventory.md
-          - 5.0 source comparison: docs/releases/5.0-source-comparison.md
+          - 5.0 release notes: docs/releases/5.0-notes.md
   - Develop and contribute:
       - Customize the widget: docs/widget-development.md
       - Architecture: docs/development/runtime-architecture.md

@@ -12,3 +12,21 @@ These workflows use the active map and selected capture. Availability depends on
 
 !!! tip "Choose the right view"
     If a map tool is unavailable, check the selected capture and the active map type. Some point-cloud analysis and scene-lighting controls depend on a 3D view.
+
+## Inspect an object in Point Cloud
+
+![Illustration of a photo lasso around a sign and a side view where reconstructed points near the sign sit closer to the camera than background points.](../../website/assets/quick-start/point-cloud.svg)
+
+1. **Load a reconstruction.** In an app with a 3D scene, open a capture that has a **Point Cloud** option. Choose a photo with a recognizable object such as a sign.
+2. **Draw around the object.** Open **Point Cloud → Tools**, turn on **Lasso**, and draw around the sign in the photo. The widget applies a depth range automatically when it finds a distinct group.
+3. **Refine and inspect.** If the selection includes background points, use **Pick Depth** and click near the sign. Open **Refine Range** to adjust **Near** and **Far** manually. Choose **Isolate Selection** to review the selected points in 3D.
+
+### Refine the depth range
+
+![Depth histogram with a close cluster highlighted between Near and Far and a separate background cluster farther from the camera.](../../website/assets/quick-start/depth-range.svg)
+
+- **Background still selected.** Use **Pick Depth** near the object, then narrow **Near** and **Far** around the group you want to inspect.
+- **The object disappears.** Reset the range and try a slightly wider lasso. A sparse reconstruction may contain only a few points on the object, even when it looks clear in the photo.
+- **You need more context.** Return to **Point Cloud** and expand along the sequence or explore nearby reconstructions when offered. Check the loaded reconstruction count before relying on the result.
+
+**You’ve finished when** you can isolate a group, see how it sits in the scene, and tell whether the reconstruction captured enough of the object for your task.

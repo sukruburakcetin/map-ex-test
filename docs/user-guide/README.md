@@ -9,12 +9,13 @@ Open the Experience Builder app and look for Mapillary Explorer. Your app builde
 
 ## Find a specific task
 
-- [Illustrated Quick Start for Street Coverage and Point Cloud](quick-start.md)
+- [Quick Start](quick-start.md)
 
 - [Analyze street coverage and plan a capture route](street-coverage.md)
 
 - [Read image information](image-information.md)
 - [Compare image dates](time-travel.md)
+- [Explore NeRF tours](nerf-tours.md)
 - [Filter traffic signs and objects](detection-filters.md)
 - [Use optional coverage, routing, and analysis tools](analysis-tools.md)
 - [Select notes](note-selection.md), [search notes](notes-search.md), or [use a collaboration workspace](workspaces.md)

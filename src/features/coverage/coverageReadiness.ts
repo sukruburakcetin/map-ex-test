@@ -39,7 +39,7 @@ export async function waitForCoverageReady<Layer>(
 
 /** Report longer viewport updates independently of whether coverage is usable. */
 export function watchCoverageTileUpdates(
-  layerView: CoverageLayerView, signal: AbortSignal, changed: (visible: boolean) => void,
+  layerView: CoverageLayerView, signal: AbortSignal, changed: (visible: boolean) => void, onIdle?: () => void,
 ): void {
   if (signal.aborted) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -49,6 +49,7 @@ export function watchCoverageTileUpdates(
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
       if (visible) { visible = false; changed(false); }
+      if (!signal.aborted) onIdle?.();
     } else if (!visible && timer === undefined) {
       timer = setTimeout(() => {
         timer = undefined;

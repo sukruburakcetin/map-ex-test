@@ -30,3 +30,19 @@ With Overture browser roads, a broad view can use regional tiles. If offered, se
 4. Review the route on the map, the useful new coverage estimate, and the extra travel time. Use **GPX** when available to export the route.
 
 A rate limit or failure from a routing provider can prevent route generation after street analysis has succeeded. Check the selected provider and try again with the same stops. Publisher setup and provider choices are in [Configure road sources and routing](../administration/coverage-routing.md).
+
+## Example: Find a street to recapture
+
+![Illustrative street map with classified road segments and a legend for Fresh, Aging, Stale, and None.](../../website/assets/quick-start/street-coverage.svg)
+
+1. **Choose an area.** Center the map on a few blocks and wait for Mapillary coverage to load. Check the imagery filters because they affect which captures count.
+2. **Run the analysis.** Open **Street Coverage** in the widget panel and choose **Analyze Coverage**. The current map extent sets the analysis area.
+3. **Read the result.** Look for **Stale** streets that may benefit from a fresh capture and **None** streets where the analysis found insufficient matching imagery. Inspect a candidate on the map before planning a new capture.
+
+**You’ve finished when** you can point to a street you’d inspect for a new capture and explain why. Use the legend to distinguish old imagery from a gap in the current results.
+
+### Read a partial result
+
+![Three classified map tiles and one unclassified tile marked as failed. The panel shows three of four tiles complete and offers Retry Failed Tiles.](../../website/assets/quick-start/regional-progress.svg)
+
+Use the completed areas while the other tiles finish. If a tile fails, its area is still unclassified. Use **Retry Failed Tiles** when offered, or **Analyze Smaller Area** to narrow the run. Wait for full-area totals before comparing one viewport’s coverage with another.

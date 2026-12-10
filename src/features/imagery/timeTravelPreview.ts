@@ -1,13 +1,14 @@
 /** On-demand thumbnail comparison; independent of viewer navigation and coverage. */
 import { GRAPH_API, BBOX, LIMITS, TIME_TRAVEL, SHARE_PARAMS } from '../../utils/constants';
 import { distanceMeters } from '../../utils/geoUtils';
-export interface TravelCapture { id: string; url: string; capturedAt: number; distance: number; pano: boolean; }
+export interface TravelCapture { id: string; url: string; capturedAt: number; distance: number; pano: boolean; creator?: string; }
 export interface TravelPreview { current: TravelCapture; alternatives: TravelCapture[]; }
-const fields = 'id,captured_at,computed_geometry,geometry,computed_compass_angle,compass_angle,is_pano,sequence,thumb_1024_url';
+const fields = 'id,captured_at,computed_geometry,geometry,computed_compass_angle,compass_angle,is_pano,sequence,thumb_1024_url,creator';
 const time = (value: any): number => new Date(value).getTime();
 const coordinates = (image: any): number[] | undefined => image.computed_geometry?.coordinates;
 const capture = (image: any, distance = 0): TravelCapture => ({ id: String(image.id), url: image.thumb_1024_url,
- capturedAt: time(image.captured_at), distance, pano: !!image.is_pano });
+ capturedAt: time(image.captured_at), distance, pano: !!image.is_pano,
+ creator: typeof image.creator?.username === 'string' ? image.creator.username.trim() || undefined : undefined });
 export function relatedCaptures(current: any, images: any[]): TravelCapture[] {
  const origin = coordinates(current), seen = new Set<string>();
  if (!origin?.every(Number.isFinite)) return [];

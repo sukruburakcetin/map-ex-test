@@ -3,7 +3,7 @@ import { React, jsx } from 'jimu-core';
 import { useWidgetLocale } from '../i18n/WidgetLocale';
 import ReactDOM from 'react-dom';
 import { Maximize, Minimize } from './Icons';
-import type { SharedComparison, TravelPreview } from '../features/imagery/timeTravelPreview';
+import type { SharedComparison, TravelCapture, TravelPreview } from '../features/imagery/timeTravelPreview';
 interface Props { imageId: string; load: (id: string, signal: AbortSignal, comparison?: SharedComparison) => Promise<TravelPreview>; onClose: () => void; onExternal?: () => void; noteLink?: {href?: string}; appearanceStyle?: React.CSSProperties; comparison?: SharedComparison; onShare?(comparison: SharedComparison): Promise<boolean>; onAddNote?(comparison: SharedComparison,title:string,description:string): boolean; }
 
 export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExternal,noteLink,appearanceStyle,comparison,onShare,onAddNote}) => {
@@ -19,6 +19,7 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
  const [copyStatus,setCopyStatus]=React.useState<'pending'|'copied'|'failed'|null>(null);
  // Expand the existing portal without triggering the host's native fullscreen lifecycle.
  const [expanded,setExpanded]=React.useState(false);
+ const [fill,setFill]=React.useState(true);
  const [portalHost]=React.useState(()=>document.fullscreenElement||document.body);
  const dialog=React.useRef<HTMLDivElement>(null),titleId=React.useId();
 
@@ -61,6 +62,7 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
   .sort((a,b)=>a.capturedAt-b.capturedAt || a.id.localeCompare(b.id));
  const timelineIndex=Math.max(0,datedCaptures.findIndex(capture=>capture.id===(timelineCaptureId??data?.current.id)));
  const timelineCapture=datedCaptures[timelineIndex];
+ const hasModes=datedCaptures.length>1;
  React.useEffect(()=>{
   if(timeline)activeDateMark.current?.scrollIntoView({block:'nearest',inline:'nearest'});
  },[timeline,timelineCapture?.id]);
@@ -70,46 +72,66 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
   ? noteLink.href&&<a className="mly-travel-external" href={noteLink.href} target="_blank" rel="noopener noreferrer">{owned('Open in new tab')} ↗</a>
   : onExternal&&<button className="mly-travel-external" type="button" onClick={onExternal}>{t('exploreMapillary')}</button>;
  const image=(url:string,label:string)=>failed.includes(url)?<div className="mly-travel-missing">{t('previewUnavailable')} </div>:<img src={url} alt={label} decoding="async" onError={()=>setFailed(old=>old.includes(url)?old:[...old,url])}/>;
+ const attribution=(capture:TravelCapture, side:'left'|'right', label:string)=><div
+  className={`mly-travel-attribution mly-travel-attribution-${side}`} dir={direction} aria-label={label}>
+  {capture.creator&&<bdi className="mly-travel-contributor" title={capture.creator}>{capture.creator}</bdi>}
+  <span>{date(capture.capturedAt)}</span>
+ </div>;
  return ReactDOM.createPortal(<div dir={direction} style={appearanceStyle} className={expanded?"mly-travel-backdrop mly-travel-expanded":"mly-travel-backdrop"} onClick={event=>{if(event.target===event.currentTarget)onClose()}}>
   <style>{`
 .mly-travel-backdrop{box-sizing:border-box;position:fixed;inset:0;z-index:2147483100;background:rgba(0,0,0,.48);display:flex;align-items:center;justify-content:center;padding:16px}
-.mly-travel-dialog{box-sizing:border-box;width:min(660px,100%);max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain;background:var(--mly-theme-panel,#182b22);color:var(--mly-theme-text,#edf7f0);border:1px solid var(--mly-theme-border,#648b73);border-radius:12px;box-shadow:0 16px 56px #0005;padding:clamp(10px,2.5vw,20px);font:14px/1.5 system-ui,sans-serif;color-scheme:var(--mly-theme-color-scheme,dark)}
+.mly-travel-dialog{box-sizing:border-box;width:min(660px,100%);max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain;background:var(--mly-theme-panel,#182b22);color:var(--mly-theme-text,#edf7f0);border:1px solid var(--mly-theme-border,#648b73);border-radius:14px;box-shadow:0 16px 56px #0005;padding:clamp(10px,2vw,14px);font:13px/1.35 system-ui,sans-serif;color-scheme:var(--mly-theme-color-scheme,dark)}
+.mly-travel-dialog--modes{height:min(620px,calc(100dvh - 32px));display:flex;flex-direction:column}
+.mly-travel-dialog--modes > :not(.mly-travel-frame){flex-shrink:0}
 .mly-travel-expanded{padding:0;background:var(--mly-theme-panel,#182b22)}
 .mly-travel-expanded .mly-travel-dialog{width:100%;height:100%;max-height:100%;border-radius:0;display:flex;flex-direction:column}
 .mly-travel-dialog header,.mly-travel-dialog footer,.mly-travel-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.mly-travel-dialog header{justify-content:space-between;margin-bottom:12px}
-.mly-travel-dialog h2{font-size:20px;margin:0}
-.mly-travel-dialog button,.mly-travel-dialog select,.mly-travel-dialog a.mly-travel-external{font:inherit;border:1px solid var(--mly-theme-border,#648b73);border-radius:6px;padding:6px 10px;background:var(--mly-theme-input,#14281f);color:inherit}
+.mly-travel-dialog header{justify-content:space-between;margin-bottom:6px}
+.mly-travel-dialog h2{font-size:16px;font-weight:650;margin:0}
+.mly-travel-dialog button,.mly-travel-dialog select,.mly-travel-dialog a.mly-travel-external{font:inherit;border:1px solid var(--mly-theme-border,#648b73);border-radius:7px;padding:4px 8px;background:var(--mly-theme-input,#14281f);color:inherit}
 .mly-travel-dialog button{cursor:pointer}
-.mly-travel-dialog .mly-travel-fullscreen{display:grid;place-items:center;width:36px;height:36px;padding:0}
+.mly-travel-dialog .mly-travel-fullscreen{display:grid;place-items:center;width:30px;height:30px;padding:0}
 .mly-travel-dialog a.mly-travel-external{text-decoration:none}
 .mly-travel-dialog :is(button,select,input,a):focus-visible{outline:2px solid var(--mly-theme-accent,#c5f6d6);outline-offset:2px}
 .mly-travel-dialog button:disabled{opacity:.55;cursor:default}
 .mly-travel-dialog .mly-travel-primary{background:var(--mly-theme-selected,#31543d)}
-.mly-travel-captures{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));align-items:start;gap:8px 12px;margin-block-end:12px}
-.mly-travel-dialog .mly-travel-field{display:grid;gap:4px;min-width:0;margin:0}
+.mly-travel-captures{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));align-items:start;gap:4px 8px;margin-block-end:6px}
+.mly-travel-captures--compare{grid-template-columns:minmax(95px,max-content) minmax(0,1fr)}
+@media(max-width:480px){.mly-travel-captures--compare{grid-template-columns:1fr}}
+.mly-travel-expanded .mly-travel-captures{inline-size:min(100%,660px);align-self:flex-start}
+.mly-travel-expanded .mly-travel-related > label{max-inline-size:280px}
+.mly-travel-dialog .mly-travel-field{display:grid;gap:3px;min-width:0;margin:0}
 .mly-travel-field > span{font-size:.9em;color:var(--mly-theme-muted,#b5ccbf)}
-.mly-travel-dialog .mly-travel-field select,.mly-travel-start-date{box-sizing:border-box;display:block;width:100%;min-width:0;min-height:36px;margin:0}
-.mly-travel-use-capture{justify-self:start;max-width:100%;overflow-wrap:anywhere;text-align:start}
-.mly-travel-start-date{padding:6px 10px;border:1px solid var(--mly-theme-border,#648b73);border-radius:6px}
-.mly-travel-dialog .mly-travel-slider-field{margin-block:8px 0}
+.mly-travel-dialog .mly-travel-field select,.mly-travel-start-date{box-sizing:border-box;display:block;width:100%;min-width:0;min-height:30px;margin:0}
+.mly-travel-dialog .mly-travel-related{display:flex;align-items:end;flex-wrap:wrap;gap:6px}
+.mly-travel-related > label{flex:1 1 150px}
+.mly-travel-use-capture{min-height:30px;max-width:100%;overflow-wrap:anywhere;text-align:start}
+.mly-travel-start-date{display:flex;align-items:center;padding:3px 8px 3px 0;font-weight:600}
+.mly-travel-dialog .mly-travel-slider-field{margin:4px 0 0}
+.mly-travel-slider-field input{min-height:24px}
 .mly-travel-dialog .mly-travel-slider-field input{box-sizing:border-box;width:100%;max-width:none;margin:0}
 .mly-travel-actions .mly-travel-external{margin-inline-start:auto}
 @media(max-width:480px){.mly-travel-actions .mly-travel-external{margin-inline-start:0}}
 .mly-travel-dialog option{background:var(--mly-theme-input,#14281f);color:var(--mly-theme-text,#edf7f0)}
 .mly-travel-frame{position:relative;aspect-ratio:16/9;background:#16201d;overflow:hidden;border-radius:7px}
-.mly-travel-expanded .mly-travel-frame{flex:1 0 min(32dvh,220px);aspect-ratio:auto}
+.mly-travel-dialog--modes .mly-travel-frame,.mly-travel-expanded .mly-travel-frame{flex:1 0 min(26dvh,180px);aspect-ratio:auto;min-height:0}
 .mly-travel-frame img{display:block;width:100%;height:100%;object-fit:contain}
+.mly-travel-dialog[data-image-fit="fill"] .mly-travel-frame img{object-fit:cover;object-position:center}
 .mly-travel-layer{position:absolute;inset:0;background:#16201d}
 .mly-travel-line{position:absolute;top:0;bottom:0;width:2px;background:white;box-shadow:0 0 0 1px #0009}
-.mly-travel-dates{display:flex;justify-content:space-between;gap:12px;margin:8px 0;flex-wrap:wrap}
-.mly-travel-dialog p{margin:10px 0;color:var(--mly-theme-muted,#b5ccbf)}
-.mly-travel-dialog footer{margin-top:14px}
+.mly-travel-attribution{position:absolute;bottom:6px;pointer-events:none;display:flex;flex-wrap:wrap;gap:0 6px;max-width:calc(50% - 9px);padding:3px 6px;box-sizing:border-box;border-radius:4px;color:#fff;background:#000d;font-size:clamp(10px,1.6vw,12px);line-height:1.35}
+.mly-travel-attribution-left{left:6px}
+.mly-travel-attribution-right{right:6px;justify-content:flex-end}
+.mly-travel-contributor{min-width:0;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:600}
+.mly-travel-dialog p{margin:6px 0;color:var(--mly-theme-muted,#b5ccbf)}
+.mly-travel-dialog footer{margin-top:8px}
 .mly-travel-slider{display:block;width:100%;accent-color:var(--mly-theme-accent,#8bdbb7)}
 .mly-travel-missing,.mly-travel-status{display:grid;place-items:center}
 .mly-travel-missing{height:100%;color:white}
 .mly-travel-status{min-height:100px}
-.mly-travel-modes{display:flex;gap:6px;flex-wrap:wrap;margin-block-end:12px}
+.mly-travel-modes{display:inline-flex;align-self:start;gap:2px;flex-wrap:wrap;padding:2px;border:1px solid var(--mly-theme-border,#648b73);border-radius:9px;background:var(--mly-theme-input,#14281f)}
+.mly-travel-modes button{border-color:transparent}
+@media(max-width:420px){.mly-travel-dialog header > .mly-travel-modes{order:3;flex-basis:100%}}
 .mly-travel-modes button[aria-pressed="true"]{background:var(--mly-theme-selected,#31543d);border-color:var(--mly-theme-accent,#c5f6d6)}
 .mly-travel-timeline{min-width:0;margin-block-start:10px}
 .mly-travel-timeline-date{font-weight:600;margin-block-end:4px}
@@ -119,23 +141,37 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
 .mly-travel-date-mark::before{content:"";display:block;margin:0 auto 4px;width:7px;height:7px;border:1px solid currentColor;border-radius:50%}
 .mly-travel-date-mark[aria-current="date"]::before{background:currentColor}
 `}</style>
-  <div lang={locale} ref={dialog} className="mly-travel-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-   <header><h2 id={titleId}>{t('timeTravel')}</h2><div className="mly-travel-actions">
+  <div lang={locale} ref={dialog} className={hasModes?"mly-travel-dialog mly-travel-dialog--modes":"mly-travel-dialog"} data-image-fit={fill?"fill":"fit"} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+   <header><h2 id={titleId}>{t('timeTravel')}</h2>
+    {hasModes&&<div className="mly-travel-modes" role="group" aria-label={t('travelViewMode')}>
+    <button type="button" aria-pressed={!timeline} onClick={()=>setTimeline(false)}>{t('travelComparisonMode')}</button>
+    <button type="button" aria-pressed={timeline} onClick={()=>setTimeline(true)}>{t('travelTimelineMode')}</button>
+   </div>}
+    <div className="mly-travel-actions">
+    {data&&<div className="mly-travel-modes" role="group" aria-label={owned('Image fit')}>
+     <button type="button" aria-pressed={!fill} onClick={()=>setFill(false)}>{owned('Fit')}</button>
+     <button type="button" aria-pressed={fill} onClick={()=>setFill(true)}>{owned('Fill')}</button>
+    </div>}
     {candidate&&<button type="button" className="mly-travel-fullscreen" aria-label={fullscreenLabel} title={fullscreenLabel} onClick={()=>setExpanded(value=>!value)}>
-     <FullscreenIcon size={20} color="currentColor" aria-hidden="true" focusable="false"/>
+     <FullscreenIcon size={16} color="currentColor" aria-hidden="true" focusable="false"/>
     </button>}
     {noteLink?<button type="button" onClick={onClose}>{owned('Back to note')}</button>:
      <button type="button" aria-label={t('closeTravel')} onClick={onClose}>✕</button>}
    </div></header>
    {!data&&!error&&<div role="status" className="mly-travel-status">{t('loadingCaptures')} </div>}
    {error&&<div role="alert"><p>{comparison?t('travelSharedError'):t('travelError')}</p><button className="mly-text-action" type="button" onClick={()=>setRetry(v=>v+1)}>{t('retry')} </button></div>}
-   {data&&!candidate&&<p>{t('noCaptures')} </p>}
-   {datedCaptures.length>1&&<div className="mly-travel-modes" role="group" aria-label={t('travelViewMode')}>
-    <button type="button" aria-pressed={!timeline} onClick={()=>setTimeline(false)}>{t('travelComparisonMode')}</button>
-    <button type="button" aria-pressed={timeline} onClick={()=>setTimeline(true)}>{t('travelTimelineMode')}</button>
-   </div>}
+   {data&&!candidate&&<React.Fragment>
+    <div dir="ltr" className="mly-travel-frame">
+     {image(data.current.url,t('travelStartingImage'))}
+     {attribution(data.current,'left',t('travelStartingImage'))}
+    </div>
+    <p>{t('noCaptures')}</p>
+   </React.Fragment>}
    {timeline&&timelineCapture&&<React.Fragment>
-    <div dir="ltr" className="mly-travel-frame">{image(timelineCapture.url,date(timelineCapture.capturedAt))}</div>
+    <div dir="ltr" className="mly-travel-frame">
+     {image(timelineCapture.url,date(timelineCapture.capturedAt))}
+     {attribution(timelineCapture,'left',date(timelineCapture.capturedAt))}
+    </div>
     <div className="mly-travel-timeline">
      <div className="mly-travel-timeline-date">{date(timelineCapture.capturedAt)}</div>
      <input className="mly-travel-slider" type="range" min="0" max={datedCaptures.length-1} value={timelineIndex}
@@ -149,11 +185,11 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
     </div>
    </React.Fragment>}
    {!timeline&&starting&&candidate&&<React.Fragment>
-    <div className="mly-travel-captures">
+    <div className={compare?"mly-travel-captures mly-travel-captures--compare":"mly-travel-captures"}>
      {compare&&<div className="mly-travel-field">
       <span>{t('travelStartingImage')}</span><div className="mly-travel-start-date">{date(starting.capturedAt)}</div>
      </div>}
-     <div className="mly-travel-field">
+     <div className="mly-travel-field mly-travel-related">
      <label className="mly-travel-field"><span>{compare?t('travelCompareTo'):t('relatedCapture')}</span>
      <select value={selected} onChange={event=>setSelected(Number(event.target.value))}>
       {captures.map((item,index)=>index!==start&&<option value={index} key={item.id}>
@@ -164,23 +200,25 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
      </select>
      </label>
      <button type="button" className="mly-travel-use-capture" disabled={failed.includes(candidate.url)}
+      aria-label={t('travelUseStartingImage',{date:date(candidate.capturedAt)})}
       onClick={()=>{setStart(selected);setSelected(start);setCompare(true);}}>
-      {t('travelUseStartingImage',{date:date(candidate.capturedAt)})}
+      {owned('Set as starting image')}
      </button>
      </div>
     </div>
     <div dir="ltr" className="mly-travel-frame">
      {compare?<React.Fragment>
       {image(starting.url,t('travelStartingImage'))}
-      <div className="mly-travel-layer" style={{clipPath:`inset(0 ${100-split}% 0 0)`}}>{image(candidate.url,t('travelComparisonImage'))}</div>
-      <div className="mly-travel-line" style={{left:`clamp(0px, ${split}%, calc(100% - 2px))`}}/>
-     </React.Fragment>:image(candidate.url,t('relatedCapture'))}
+      <div className="mly-travel-layer" style={{clipPath:`inset(0 0 0 ${100-split}%)`}}>{image(candidate.url,t('travelComparisonImage'))}</div>
+      <div className="mly-travel-line" style={{left:`clamp(0px, ${100-split}%, calc(100% - 2px))`}}/>
+      {split<100&&attribution(starting,'left',t('travelStartingImage'))}
+      {split>0&&attribution(candidate,'right',t('travelComparisonImage'))}
+     </React.Fragment>:<React.Fragment>
+      {image(starting.url,t('travelStartingImage'))}
+      {attribution(starting,'left',t('travelStartingImage'))}
+     </React.Fragment>}
     </div>
-    <div dir="ltr" className="mly-travel-dates">
-     <span dir={direction}>{t('relatedDate',{date:date(candidate.capturedAt)})}</span>
-     {compare&&<span dir={direction}>{t('travelStartingImageDate',{date:date(starting.capturedAt)})}</span>}
-    </div>
-    {compare&&<label className="mly-travel-field mly-travel-slider-field"><span>{t('slideCompare')}</span><input dir="ltr" className="mly-travel-slider" type="range" min="0" max="100" value={split} onChange={event=>setSplit(Number(event.target.value))} aria-label={t('revealRelated')}/></label>}
+    {compare&&<label className="mly-travel-field mly-travel-slider-field"><input dir="ltr" className="mly-travel-slider" type="range" min="0" max="100" value={100-split} onChange={event=>setSplit(100-Number(event.target.value))} aria-label={owned('Comparison divider')}/></label>}
     <p>{t('compareNote')} {(candidate.pano||starting.pano)?' '+t('panoramaNote'):''}</p>
     <div className="mly-travel-actions">
      <button type="button" className="mly-travel-primary" disabled={!compare&&(failed.includes(candidate.url)||failed.includes(starting.url))} onClick={()=>setCompare(value=>!value)}>{compare?t('previewOnly'):start===0?t('compareCurrent'):t('travelCompareImages')}</button>
