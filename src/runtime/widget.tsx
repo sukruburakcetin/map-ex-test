@@ -107,6 +107,7 @@ import { Place } from "../features/places/placesModel";
 import { createOvertureRoadReader, fetchOvertureRoads } from "../features/coverage/fetchOvertureRoads";
 import { CoverageAnalysisRun } from "../features/coverage/CoverageAnalysisRun";
 import { widgetSpriteUrls } from '../utils/widgetSpriteUrls';
+import { readBoundedResponse } from '../utils/readBoundedResponse';
 import { React, AllWidgetProps, jsx, getAppStore } from "jimu-core";
 import { JimuMapViewComponent, JimuMapView, loadArcGISJSAPIModules, MapViewManager } from "jimu-arcgis";
 import ReactDOM from "react-dom";
@@ -221,7 +222,7 @@ import { PointCloudViewerRenderer } from '../features/point-cloud/PointCloudView
 import type { PointCloudResult, PointCloudPoint } from "../utils/pointCloudUtils";
 import { decodeAndNormalizeGeometry, getDetectionColor } from "../utils/mapillaryDetections";
 import { YEAR_COLOR_PALETTE } from "../utils/mapillaryRenderers";
-import { loadImage, loadSpriteMetadata, cropSpriteImage, processInChunks } from "../utils/spriteUtils";
+import { loadSpriteMetadata, deferredSpriteThumbnails } from "../utils/spriteUtils";
 import { Viewer, OutlineTag, PolygonGeometry, geodeticToEnu, RenderPass, type ViewerImageEvent } from "mapillary-js";
 import { PanoramaDetectionLabels } from '../features/detections/PanoramaDetectionLabels';
 import { MapSpriteLoading } from '../features/detections/MapSpriteLoading';
@@ -856,6 +857,67 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this._focusedDetectionRequest = pending.request;
     } catch { /* Wait for the matching image/detection event; don't center a different image. */ }
   }
+
+  private loadAreaDetectionCategories = async (kind: "signs" | "objects", signal: AbortSignal): Promise<ReadonlySet<string> | null> => {
+    const view = this.state.jimuMapView?.view;
+    const extent = view?.extent;
+    const geographic = extent?.spatialReference?.isGeographic ? extent :
+      extent?.spatialReference?.isWebMercator ? webMercatorUtils.webMercatorToGeographic(extent) as __esri.Extent : null;
+    if (!geographic || geographic.xmax - geographic.xmin >= 180 ||
+        view!.zoom + 1e-4 < ZOOM.FEATURES_INTERACTIVE) return null;
+    const wrap = (lon: number) => ((lon + 180) % 360 + 360) % 360 - 180;
+    const boxes = turboFootprintBboxes([
+      { lon: wrap(geographic.xmin), lat: geographic.ymin },
+      { lon: wrap(geographic.xmax), lat: geographic.ymax },
+    ]);
+    const tiles = new Map<string, [number, number, number]>();
+    for (const box of boxes) for (const tile of turboTiles(box, ZOOM.TILE_FETCH)) {
+      const [x, y, z] = tile;
+      tiles.set(`${kind}:${z}/${x}/${y}`, tile);
+      if (tiles.size > 8) return null;
+    }
+    if (!tiles.size) return null;
+    const codes = new Set<string>();
+    const token = this.accessToken;
+    const signs = kind === "signs";
+    const timeout = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+    for (const [key, [x, y, z]] of tiles) {
+      timeout.throwIfAborted();
+      let bytes = this._mapFeatureTiles.get(key);
+      if (!bytes) {
+        const url = signs ? TILE_URLS.TRAFFIC_SIGNS : TILE_URLS.OBJECTS;
+        const tileUrl = url.replace("{z}", String(z)).replace("{x}", String(x)).replace("{y}", String(y));
+        const response = await fetch(`${tileUrl}?access_token=${token}`, { signal: timeout });
+        if (response.status === 404 || response.status === 204) bytes = new ArrayBuffer(0);
+        else {
+          if (!response.ok) throw new Error(`Detection tile request failed (${response.status})`);
+          bytes = await readBoundedResponse(response, 4 * 1024 * 1024, "Detection tile exceeds the area scan limit.");
+        }
+        timeout.throwIfAborted();
+        this._mapFeatureTiles.set(key, bytes);
+      }
+      if (!bytes.byteLength) continue;
+      const layer = new VectorTile(new Pbf(new Uint8Array(bytes))).layers[signs ? "traffic_sign" : "point"];
+      if (!layer) continue;
+      const n = 2 ** z;
+      for (let i = 0; i < layer.length; i++) {
+        if (i % 250 === 0) {
+          await new Promise(resolve => setTimeout(resolve, 0));
+          timeout.throwIfAborted();
+        }
+        const feature = layer.feature(i), code = feature.properties.value;
+        if (typeof code !== "string" || !code || codes.has(code) ||
+            (!signs && code.includes("object--traffic-sign"))) continue;
+        const point = feature.loadGeometry()?.[0]?.[0];
+        if (!point) continue;
+        const size = Number(feature.extent) || 4096;
+        const lon = (x + point.x / size) / n * 360 - 180;
+        const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + point.y / size) / n))) * 180 / Math.PI;
+        if (boxes.some(([west, south, east, north]) => lon >= west && lon <= east && lat >= south && lat <= north)) codes.add(code);
+      }
+    }
+    return codes;
+  };
 
   private _mapFeatureExportAbort: AbortController | null = null;
 
@@ -1743,10 +1805,6 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     show: message => this.setState({ toastMessage: typeof message === "string" ? <OwnedMessage source={message} /> : message }),
     hide: () => this.setState({ toastMessage: undefined }),
   });
-
-  // Backup arrays to reset filter dropdowns to their initial state
-  private _fullTrafficSignsOptions: Array<{ value: string; label: string; iconUrl: string | null }> = [];
-  private _fullObjectsOptions: Array<{ value: string; label: string; iconUrl: string | null }> = [];
 
   // Camera settings
   private coneSpreads = [60, 40, 30, 20];
@@ -4170,113 +4228,42 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     return widgetSpriteUrls(this.props.context?.folderUrl);
   }
 
-  /**
-   * Load the bundled traffic-sign sprite catalog and build filter choices in cancellable chunks.
-   * Startup disposal prevents late catalog or image work from publishing options.
-   */
-  private async preloadTrafficSignOptions() {
+  private _detectionThumbnails: Partial<Record<"signs" | "objects", ReturnType<typeof deferredSpriteThumbnails>>> = {};
+
+  private loadDetectionThumbnails = (kind: "signs" | "objects", codes: readonly string[], signal: AbortSignal) =>
+    this._detectionThumbnails[kind]?.(codes, signal) ?? Promise.resolve(new Map<string, string>());
+
+  private preloadTrafficSignOptions() { return this.preloadDetectionOptions("signs"); }
+  private preloadObjectOptions() { return this.preloadDetectionOptions("objects"); }
+
+  /** Keep category search and labels available independently of thumbnail artwork. */
+  private async preloadDetectionOptions(kind: "signs" | "objects") {
     if (this._startupDisposed) return;
     const signal = this._startupAbort?.signal;
+    const signs = kind === "signs";
     try {
-      const spriteBaseUrl = this.spriteUrls.TRAFFIC_SIGNS;
-
-      const [jsonResp, img] = await Promise.all([loadSpriteMetadata(`${spriteBaseUrl}.json`, signal), loadImage(`${spriteBaseUrl}.png`)]);
-
+      const base = signs ? this.spriteUrls.TRAFFIC_SIGNS : this.spriteUrls.OBJECTS;
+      const metadata = await loadSpriteMetadata(`${base}.json`, signal);
       if (this._startupDisposed || signal?.aborted) return;
-      const codes = Object.keys(jsonResp);
-      this._detectionSignCodes = new Set(codes);
-
-      processInChunks(
-        codes,
-        20,
-        (code) => {
-          const friendlyName = formatTrafficSignName(code);
-          const meta = jsonResp[code];
-
-          // 1. Define the variable
-          const iconUrl = cropSpriteImage(img, meta);
-
-          // 2. Check if it is valid
-          if (!iconUrl) return null;
-
-          return { value: friendlyName, label: friendlyName, iconUrl, code };
-        },
-        (results) => {
-          if (this._startupDisposed || signal?.aborted) return;
-          const allOption: FilterOption = { value: DEFAULT_FILTER_LABELS.TRAFFIC_SIGNS, label: DEFAULT_FILTER_LABELS.TRAFFIC_SIGNS, iconUrl: null };
-
-          // Store full list
-          const fullList = [allOption, ...results];
-          this._fullTrafficSignsOptions = fullList;
-
-          this.setState(
-            {
-              trafficSignsOptions: fullList,
-              trafficSignsFilterValue: allOption,
-            },
-            () => { this.checkFiltersLoaded(); if (this.state.signLabels && this.state.trafficSignsActive) this.filterTrafficSignsVTLayer(this._mapFeatureFilterCodes.get('signs')); },
-          );
-        },
-        signal,
-      );
-    } catch (err) {
-      if (this._startupDisposed || signal?.aborted) return;
-      console.warn("Failed to preload traffic sign options", err);
-    }
-  }
-
-  /**
-   * Load the bundled object sprite catalog and build filter choices in cancellable chunks.
-   * Startup disposal prevents late work from publishing options.
-   */
-  private async preloadObjectOptions() {
-    if (this._startupDisposed) return;
-    const signal = this._startupAbort?.signal;
-    try {
-      const spriteBaseUrl = this.spriteUrls.OBJECTS;
-
-      const [jsonResp, img] = await Promise.all([loadSpriteMetadata(`${spriteBaseUrl}.json`, signal), loadImage(`${spriteBaseUrl}.png`)]);
-
-      if (this._startupDisposed || signal?.aborted) return;
-      const codes = Object.keys(jsonResp);
-      this._detectionObjectCodes = new Set(codes);
-
-      processInChunks(
-        codes,
-        20,
-        (code) => {
-          const friendlyName = objectNameMap[code] || code;
-          const meta = jsonResp[code];
-
-          // 1. Define
-          const iconUrl = cropSpriteImage(img, meta);
-
-          // 2. Check
-          if (!iconUrl) return null;
-
-          return { value: friendlyName, label: friendlyName, iconUrl, code };
-        },
-        (results) => {
-          if (this._startupDisposed || signal?.aborted) return;
-          const allOption: FilterOption = { value: DEFAULT_FILTER_LABELS.OBJECTS, label: DEFAULT_FILTER_LABELS.OBJECTS, iconUrl: null };
-
-          // Store full list
-          const fullList = [allOption, ...results];
-          this._fullObjectsOptions = fullList;
-
-          this.setState(
-            {
-              objectsOptions: fullList,
-              objectsFilterValue: allOption,
-            },
-            () => { this.checkFiltersLoaded(); if (this.state.objectLabels && this.state.objectsActive) this.filterObjectsVTLayer(this._mapFeatureFilterCodes.get('objects')); },
-          );
-        },
-        signal,
-      );
-    } catch (err) {
-      if (this._startupDisposed || signal?.aborted) return;
-      console.warn("Failed to preload object options", err);
+      const codes = Object.keys(metadata);
+      this._detectionThumbnails[kind] = deferredSpriteThumbnails(`${base}.png`, metadata);
+      if (signs) this._detectionSignCodes = new Set(codes);
+      else this._detectionObjectCodes = new Set(codes);
+      const all = signs ? DEFAULT_FILTER_LABELS.TRAFFIC_SIGNS : DEFAULT_FILTER_LABELS.OBJECTS;
+      const allOption: FilterOption = { value: all, label: all, iconUrl: null };
+      const options = [allOption, ...codes.map(code => {
+        const label = signs ? formatTrafficSignName(code) : objectNameMap[code] || code;
+        return { value: label, label, code, iconUrl: null };
+      })];
+      const ready = () => {
+        this.checkFiltersLoaded();
+        if (signs && this.state.signLabels && this.state.trafficSignsActive) this.filterTrafficSignsVTLayer(this._mapFeatureFilterCodes.get(kind));
+        if (!signs && this.state.objectLabels && this.state.objectsActive) this.filterObjectsVTLayer(this._mapFeatureFilterCodes.get(kind));
+      };
+      if (signs) this.setState({ trafficSignsOptions: options, trafficSignsFilterValue: allOption }, ready);
+      else this.setState({ objectsOptions: options, objectsFilterValue: allOption }, ready);
+    } catch (error) {
+      if (!this._startupDisposed && !signal?.aborted) console.warn(`Failed to preload ${kind} options`, error);
     }
   }
 
@@ -10443,6 +10430,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           <FilterBar
             appearanceStyle={appearanceStyle}
             detectionLabelZoom={this.state.currentZoom}
+            detectionAreaView={this.state.jimuMapView?.view}
+            loadAreaDetectionCategories={this.loadAreaDetectionCategories}
+            loadDetectionThumbnails={this.loadDetectionThumbnails}
             signSpriteScale={this.state.signSpriteScale || 1}
             objectSpriteScale={this.state.objectSpriteScale || 1}
             signLabels={this.state.signLabels === true} objectLabels={this.state.objectLabels === true}

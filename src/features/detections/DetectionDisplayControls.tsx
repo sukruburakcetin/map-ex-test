@@ -31,7 +31,11 @@ export function DetectionDisplayControls({appearanceStyle,zoom,label,scale,opaci
   const percent=(v:number)=>new Intl.NumberFormat(formatLocale,{style:'percent',maximumFractionDigits:0}).format(v);
   const button:React.CSSProperties={minHeight:36,padding:'5px 7px',border:'1px solid var(--mly-theme-border, #648b7366)',borderRadius:5,color:'inherit',background:'var(--mly-theme-control, #244633)',font:'inherit',cursor:'pointer'};
   return <div onClick={event=>event.stopPropagation()} onPointerDown={event=>event.stopPropagation()} className="mly-detection-display" style={{flexShrink:0}}>
-    <button ref={anchor} type="button" className="mly-text-action mly-detection-display-trigger" aria-label={`${label}: ${displayLabel}`} title={displayLabel} aria-expanded={open} aria-haspopup="dialog" aria-controls={open?id:undefined} onClick={()=>setOpen(!open)} style={{...button,minHeight:24,padding:'2px 6px',fontSize:10}}><span className="mly-detection-display-label">{displayLabel}</span><span aria-hidden="true">▾</span></button>
+    <button ref={anchor} type="button" className="mly-detection-display-trigger" aria-label={`${label}: ${displayLabel}`} title={displayLabel} aria-expanded={open} aria-haspopup="dialog" aria-controls={open?id:undefined} onClick={()=>setOpen(!open)}>
+      <svg aria-hidden="true" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+        <path d="M2 4h12M2 8h12M2 12h12M5 2.5v3m4 1v3m-5 1v3"/>
+      </svg>
+    </button>
     {open&&ReactDOM.createPortal(<div id={id} ref={menu} role="dialog" aria-label={`${label}: ${displayLabel}`} dir={direction} className="mly-detection-display-menu" style={{...appearanceStyle,...position,zIndex:2147483647,boxSizing:'border-box',padding:10,border:'1px solid var(--mly-theme-border, #648b73)',borderRadius:8,background:'var(--mly-theme-panel, #162b22)',color:'var(--mly-theme-text, #e0eee5)',font:'13px/1.35 "Segoe UI",sans-serif',overflowY:'auto',boxShadow:'0 5px 22px #0008'}}>
       <style>{`.mly-detection-display-menu button{font:inherit!important;min-width:0;white-space:normal;overflow-wrap:anywhere}.mly-detection-display-menu .mly-detection-size-options button{white-space:nowrap;overflow-wrap:normal;padding-inline:3px!important}.mly-detection-display-menu input{box-sizing:border-box;max-width:100%}@media(pointer:coarse){.mly-detection-display-menu button{min-height:44px!important}}`}</style>
       <strong>{label} · {displayLabel}</strong>

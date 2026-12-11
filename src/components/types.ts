@@ -280,6 +280,9 @@ export interface InfoBoxProps {
 
 // FilterBar props
 export interface FilterBarProps {
+    loadDetectionThumbnails?: (kind: 'signs' | 'objects', codes: readonly string[], signal: AbortSignal) => Promise<ReadonlyMap<string, string>>;
+    detectionAreaView?: __esri.MapView | __esri.SceneView;
+    loadAreaDetectionCategories?: (kind: 'signs' | 'objects', signal: AbortSignal) => Promise<ReadonlySet<string> | null>;
     appearanceStyle?: CSSProperties;
     detectionLabelZoom?: number;
     signDisplayMode?: 'selected' | 'highlight';

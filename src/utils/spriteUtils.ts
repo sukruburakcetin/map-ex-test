@@ -68,6 +68,45 @@ export function cropSpriteImage(
   return canvas.toDataURL();
 }
 
+/** Share one atlas decode and retain only recently used thumbnails. Failed loads can be retried. */
+export function deferredSpriteThumbnails(url: string, metadata: Record<string, SpriteMeta>) {
+  let image: Promise<HTMLImageElement> | undefined;
+  const cache = new Map<string, string>();
+  return async (codes: readonly string[], signal: AbortSignal): Promise<ReadonlyMap<string, string>> => {
+    const icons = new Map<string, string>();
+    const missing: string[] = [];
+    for (const code of codes) {
+      const icon = cache.get(code);
+      if (icon) {
+        cache.delete(code);
+        cache.set(code, icon);
+        icons.set(code, icon);
+      } else if (Object.prototype.hasOwnProperty.call(metadata, code)) missing.push(code);
+    }
+    if (!missing.length || signal.aborted) return icons;
+    image ??= loadImage(url).catch(error => { image = undefined; throw error; });
+    const atlas = await image;
+    for (let i = 0; i < missing.length && !signal.aborted; i++) {
+      if (i && i % 8 === 0) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        if (signal.aborted) break;
+      }
+      const code = missing[i];
+      const rect = metadata[code];
+      if (![rect.x, rect.y, rect.width, rect.height].every(Number.isInteger) || rect.x < 0 || rect.y < 0 ||
+          rect.width <= 0 || rect.height <= 0 || rect.x + rect.width > atlas.naturalWidth ||
+          rect.y + rect.height > atlas.naturalHeight) continue;
+      try {
+        const icon = cache.get(code) ?? cropSpriteImage(atlas, rect);
+        cache.set(code, icon);
+        icons.set(code, icon);
+        if (cache.size > 160) cache.delete(cache.keys().next().value!);
+      } catch { /* Keep this category selectable when a thumbnail cannot be cropped. */ }
+    }
+    return icons;
+  };
+}
+
 /**
   * Fetches a single named icon from a Mapillary sprite sheet and returns
   * it as a base64 PNG data URL, ready to use in an ArcGIS picture-marker

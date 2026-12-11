@@ -29,7 +29,7 @@ The versioned asset directory prevents a later source-repository edit from chang
 
 ## Loading and performance
 
-The PNG/JSON assets are static files, not imports embedded in runtime JavaScript. Importing the URL helper does not fetch them. Existing deferred filter preloading, chunked icon cropping, filter callbacks, vector-tile style construction and sprite loading feedback retain their existing schedule and behavior. In particular, this update does not convert the existing startup filter preloading into on-demand loading.
+The PNG/JSON assets are static files, not imports embedded in runtime JavaScript. Importing the URL helper does not fetch them. Startup loads the category JSON for search and labels. The filter menu loads thumbnail artwork on demand, crops the current page in small batches, and retains a bounded cache for backtracking. A thumbnail loading failure leaves category search and selection available.
 
 Mapillary imagery and vector-tile APIs remain external. Bundling sprites alone does not make the widget offline. A cross-origin widget/CDN must serve its asset files with CORS access for the experience origin; same-origin hosting does not require a separate sprite endpoint or certificate.
 
