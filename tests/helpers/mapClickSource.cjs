@@ -18,7 +18,7 @@ exports.createMapClickHandler=(w,view,overrides={},legacy=false)=>{
   coverageClickHitTest:load(root+'/src/features/coverage/coverageClickDispatch.ts').coverageClickHitTest,
   nearestLoadedFrame:load(root+'/src/features/coverage/nearestLoadedFrame.ts').nearestLoadedFrame,
   distanceMeters:load(root+'/src/utils/geoUtils.ts').distanceMeters,
-  GRAPH_API:constants.GRAPH_API,LAYER_IDS:constants.LAYER_IDS,
+  ZOOM:constants.ZOOM,GRAPH_API:constants.GRAPH_API,LAYER_IDS:constants.LAYER_IDS,
   deferNoteObjectPopup:load(root+'/src/features/detections/NoteObjectChoice.ts').deferNoteObjectPopup,
   attachmentMetadata:load(root+'/src/features/detections/detectionImageAttachment.ts').attachmentMetadata,
   tilePlace:load(root+'/src/features/places/tilePlace.ts').tilePlace,

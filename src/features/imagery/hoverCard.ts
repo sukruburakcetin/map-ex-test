@@ -30,25 +30,46 @@ function rememberDecoded(host: HTMLElement, id: string, url: string, image: HTML
   let cache = decodedHoverImages.get(host);
   if (!cache) decodedHoverImages.set(host, cache = new Map());
   const key = decodedKey(id, url); cache.delete(key); cache.set(key, image);
-  while (cache.size > 4) {
+  // Keep the original worst-case pixel budget. Smaller images allow more revisits.
+  let pixels = 0;
+  for (const item of cache.values()) pixels += item.naturalWidth * item.naturalHeight;
+  while (cache.size > 12 || pixels > 4 * 256 * 512) {
     const oldest = cache.keys().next().value!;
     const retired = cache.get(oldest)!; cache.delete(oldest);
+    pixels -= retired.naturalWidth * retired.naturalHeight;
     retired.onload = null; retired.onerror = null;
   }
 }
-/** Release retained pixels/callbacks on widget cleanup. Target leave preserves bounded warm reuse. */
-export function clearImageryHoverCardCache(host: HTMLElement | null | undefined): void {
-  if (!host) return;
+// Pending images are detached until load. Drop their callbacks before replacing the card.
+function retireThumbnail(host: HTMLElement): void {
   const current = retainedHoverImages.get(host);
-  if (current) { current.image.onload = null; current.image.onerror = null; }
+  if (!current) return;
+  current.image.onload = null;
+  current.image.onerror = null;
+  retainedHoverImages.delete(host);
+}
+
+/** Release live bindings before detaching nodes, preserving the bounded decoded cache. */
+export function hideImageryHoverCard(host: HTMLElement, l10n: Presentation): void {
+  retireThumbnail(host);
+  if (host.firstChild || host.style.display !== 'none') l10n.release(host);
+  host.style.display = 'none';
+  host.textContent = '';
+}
+
+/** Release retained pixels/callbacks on widget cleanup. Target leave preserves bounded warm reuse. */
+export function clearImageryHoverCardCache(host: HTMLElement | null | undefined, l10n: Presentation = englishPresentation): void {
+  if (!host) return;
+  l10n.release(host);
+  retireThumbnail(host);
   for (const image of decodedHoverImages.get(host)?.values() || []) { image.onload = null; image.onerror = null; }
-  retainedHoverImages.delete(host); decodedHoverImages.delete(host);
+  decodedHoverImages.delete(host);
 }
 
 
 /** Build a non-interactive preview with textContent and stable dimensions.
  * Same-image enrichment keeps the existing loading/decoded image; target changes
- * never borrow another target's pixels. A four-entry host-owned decoded-image cache makes exact revisits immediate.
+ * never borrow another target's pixels. A pixel-budgeted host-owned decoded-image cache makes exact revisits immediate.
  */
 export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDate?: unknown, loading = false, l10n: Presentation = englishPresentation, onSettled?: () => void, notice?: string, onThumbnailShown?: () => void, thumbnailLabel?: string): void {
   const id = data?.id == null ? '' : String(data.id);
@@ -58,7 +79,7 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
     previous.preview.parentNode === host && host.style.display !== 'none' &&
     (!previous.image.complete || previous.image.naturalWidth > 0);
   const recalled = reuse ? undefined : recallDecoded(host, id, url);
-  retainedHoverImages.delete(host);
+  retireThumbnail(host);
   Object.assign(host.style, styles.shell); if (!host.style.width || host.style.width === 'max-content') host.style.width = '240px'; host.style.display = 'block'; host.setAttribute('role', 'tooltip');
   l10n.release(host); l10n.bind(host,'dir',()=>l10n.locale==='ar'?'rtl':'ltr'); host.textContent = ''; const doc = host.ownerDocument;
   const portal = doc.fullscreenElement || doc.body;
@@ -86,38 +107,49 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
   host.appendChild(user);
   const date = doc.createElement('div'); Object.assign(date.style, styles.date);
   const icon = cardIcon(doc, 'calendar'); icon.setAttribute('aria-hidden', 'true');
-  const label = doc.createElement('span'); const raw = data?.captured_at ?? fallbackDate;
+  const label = doc.createElement('span'); Object.assign(label.style, styles.name, { fontWeight: '400' });
+  const raw = data?.captured_at ?? fallbackDate;
   const captured = new Date(typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw as any);
   l10n.bind(label,"textContent",()=>raw && Number.isFinite(captured.getTime()) ? l10n.date(captured,{ year: 'numeric', month: 'short', day: 'numeric' }) : loading ? l10n.text("Preparing preview") : l10n.text("Capture date unavailable"));
   date.appendChild(icon); date.appendChild(label); host.appendChild(date);
   const preview = doc.createElement('div'); Object.assign(preview.style, styles.preview); l10n.bind(preview,"textContent",()=>loading || data?.thumb_256_url ? l10n.text("Loading preview…") : l10n.text("Preview unavailable")); host.appendChild(preview);
   if (data?.thumb_256_url) {
     const image = reuse ? previous!.image : recalled || doc.createElement('img');
-    Object.assign(image.style, styles.image); l10n.bind(image,"alt",()=>l10n.text("Street imagery preview")); image.decoding = 'async';
+    Object.assign(image.style, styles.image); image.decoding = 'async';
     const retained = { id, url, image, preview }; retainedHoverImages.set(host, retained);
     const current = () => retainedHoverImages.get(host) === retained && preview.parentNode === host;
     const show = () => {
       if (!current()) return;
       preview.textContent = '';
       preview.appendChild(image);
+      // Only attached nodes are reachable by presentation.release(host).
+      l10n.bind(image, "alt", () => l10n.text("Street imagery preview"));
       if (thumbnailLabel) {
         preview.style.position = 'relative';
         const badge = doc.createElement('span');
         badge.textContent = thumbnailLabel;
         Object.assign(badge.style, {
-          position: 'absolute', right: '6px', bottom: '6px', maxWidth: 'calc(100% - 12px)',
+          position: 'absolute', insetInlineEnd: '6px', bottom: '6px', maxWidth: 'calc(100% - 12px)',
           boxSizing: 'border-box', padding: '2px 6px', borderRadius: '4px', fontWeight: '600',
           background: 'var(--mly-theme-control, #27463b)', color: 'var(--mly-theme-text, #fff)',
           border: '1px solid var(--mly-theme-border, #5d8871)',
         });
         preview.appendChild(badge);
       }
+      // Retained images must not pin the completed request or its callbacks.
+      image.onload = null;
+      image.onerror = null;
       rememberDecoded(host, id, url, image);
       onThumbnailShown?.();
       onSettled?.();
     };
     image.onload = show;
-    image.onerror = () => { if (current()) { l10n.bind(preview,"textContent",()=>l10n.text("Preview unavailable")); onSettled?.(); } };
+    image.onerror = () => {
+      if (!current()) return;
+      retireThumbnail(host);
+      l10n.bind(preview, "textContent", () => l10n.text("Preview unavailable"));
+      onSettled?.();
+    };
     if (reuse || recalled) { if (image.complete && image.naturalWidth > 0) show(); }
     else image.src = data.thumb_256_url;
   } else if (!loading) onSettled?.();
@@ -135,6 +167,8 @@ export function positionImageryHoverCard(host: HTMLElement, bounds: { left: numb
   const left = Math.max(8, bounds.left), top = Math.max(8, bounds.top);
   const right = Math.max(left, Math.min(viewport.innerWidth - 8, bounds.right)), bottom = Math.max(top, Math.min(viewport.innerHeight - 8, bounds.bottom));
   const width = Math.min(240, Math.max(0, right - left)), height = Math.min(200, Math.max(0, bottom - top));
+  // Reserve space for both metadata rows without measuring during pointer moves.
+  host.style.setProperty?.('--mly-preview-height', Math.max(0, Math.min(120, height - 72)) + 'px');
   Object.assign(host.style, { width: `${width}px`, maxHeight: `${bottom - top}px`, left: `${Math.max(left, Math.min(x + 16 + width <= right ? x + 16 : x - width - 16, right - width))}px`, top: `${Math.max(top, Math.min(y + 16, bottom - height))}px` });
 }
 
@@ -153,9 +187,10 @@ export function renderMapFeatureHoverLabel(host: HTMLElement, text: string,
   const reuse = previous?.text === text && previous.maxWidth === maxWidth && previous.maxHeight === maxHeight && host.style.width === 'max-content';
   const portal = doc.fullscreenElement || doc.body;
   if (portal && host.parentNode !== portal) portal.appendChild(host);
-  if (!reuse) Object.assign(host.style, styles.shell, { width: 'max-content', maxWidth: `${maxWidth}px`,
+  if (!reuse) Object.assign(host.style, styles.shell, {
+    padding: '6px 9px', borderRadius: '6px', fontWeight: '600', width: 'max-content', maxWidth: `${maxWidth}px`,
     maxHeight: `${bottom - top}px`, height: 'auto', whiteSpace: 'normal', overflowWrap: 'anywhere' });
-  host.textContent = text;
+  if (!reuse || host.textContent !== text) host.textContent = text;
   host.style.display = 'block'; host.setAttribute('role', 'tooltip');
   const measured = reuse ? previous : host.getBoundingClientRect();
   const width = Math.min(measured.width, maxWidth), height = Math.min(measured.height, bottom - top);

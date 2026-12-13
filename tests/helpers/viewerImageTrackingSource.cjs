@@ -15,5 +15,5 @@ exports.createHandler=(w,profileEventViewer,redrawCone=()=>{},legacy=false,platf
  if(legacy)return new Function('profileEventViewer','redrawCone',...Object.keys(platform),compile('return ('+require('../fixtures/viewerImageTracking.baseline.json').callback+');')).call(w,profileEventViewer,redrawCone,...Object.values(platform));
  exports.install(w);
  const active={exports:{}};new Function('exports',...Object.keys(platform),compile(fs.readFileSync(root+'/src/features/imagery/viewerImageTracking.ts','utf8')))(active.exports,...Object.values(platform));
- return new Function('trackViewerImage','profileEventViewer','redrawCone','imageTrackingHost',compile('return ('+callback.getText(eventSf)+');')).call(w,active.exports.trackViewerImage,profileEventViewer,redrawCone,w.viewerImageTrackingHost());
+ return new Function('trackViewerImage','profileEventViewer','redrawCone','imageTrackingHost','host',compile('return ('+callback.getText(eventSf)+');')).call(w,active.exports.trackViewerImage,profileEventViewer,redrawCone,w.viewerImageTrackingHost(),{viewer:w.mapillaryViewer});
 };

@@ -185,3 +185,64 @@ test('a switch that leaves the original view active can fall back to shared imag
   assert.equal(w._sharedStateRestoreComplete, true);
   assert(events.includes('bearing'));
 });
+
+test('a saved 2D viewpoint and the photo start independently, then a pan owns the URL', async () => {
+  const {w,view,events,flight}=runtime(), photo=deferred(), moves=[];
+  view.type='2d';
+  let interact, removed=false, bookmark;
+  view.watch=(key,callback)=>{assert.equal(key,'interacting');interact=callback;return {remove(){removed=true;}}};
+  view.goTo=(target,options)=>{moves.push([target,options]);return flight.promise};
+  w._startupUrlParameters=new URLSearchParams('pKey=A&lat=41&lng=29&z=13.8&mr=18&b=90');
+  w.loadSequenceById=async()=>{events.push('opening');await photo.promise;w.state.imageId='A'};
+  w.updateUrlWithCurrentImage=(...args)=>{bookmark=args};
+  const pending=w.checkUrlForSharedState();
+  await tick();
+  assert(events.includes('opening'));
+  assert.equal(moves.length,1);
+  assert.equal(moves[0][0].rotation,18);
+  assert.equal(moves[0][0].zoom,13.8);
+  assert.equal(moves[0][1].animate,false);
+  flight.resolve();await tick();
+  interact(true);interact(false);
+  photo.resolve();await pending;
+  assert(events.includes('bearing'));
+  assert.equal(bookmark[3],undefined);
+  assert.equal(moves.length,1);
+  assert(removed);
+});
+test('a matching 2D bookmark skips goTo but differing rotation is restored',async()=>{
+  const {w,view}=runtime(),moves=[];
+  Object.assign(view,{type:'2d',rotation:0,goTo:async target=>moves.push(target)});
+  w._startupUrlParameters=new URLSearchParams('lat=0&lng=0&z=2&mr=0');
+  await w.checkUrlForSharedState();
+  assert.equal(moves.length,0);
+  w._startupUrlParameters.set('mr','20');
+  await w.checkUrlForSharedState();
+  assert.equal(moves[0].rotation,20);
+});
+test('a photo-only link cannot pull the user back after a pan during loading',async()=>{
+  const {w,view,events}=runtime(), photo=deferred();
+  let interact;
+  view.watch=(_,cb)=>{interact=cb;return {remove(){}}};
+  w.loadSequenceById=async()=>{await photo.promise;w.state.imageId='A'};
+  const pending=w.checkUrlForSharedState();await tick();
+  interact(true);interact(false);photo.resolve();await pending;
+  assert(!events.includes('flight'));
+  assert.equal(w._isFlyInActive,false);
+  assert.equal(w._sharedStateRestoreComplete,true);
+});
+test('saved 3D pose applies immediately and camera interruption does not cancel the photo',async()=>{
+  const {w,view,events}=runtime();
+  view.camera={clone:()=>({})};
+  w._startupUrlParameters=new URLSearchParams('mt=3d&pKey=A&lat=1&lng=2&mc=4326,2,1,200,30,45');
+  const moves=[];
+  view.goTo=async (target,options)=>{moves.push([target,options]);throw Object.assign(Error('stop'),{name:'AbortError'})};
+  await w.checkUrlForSharedState();
+  assert.equal(moves.length,1);
+  assert.equal(moves[0][0].position.z,200);
+  assert.equal(moves[0][0].heading,30);
+  assert.equal(moves[0][0].tilt,45);
+  assert.equal(moves[0][1].animate,false);
+  assert(events.includes('bearing'));
+  assert.equal(w._isFlyInActive,false);
+});

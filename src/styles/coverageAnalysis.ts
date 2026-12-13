@@ -3,11 +3,9 @@ import type { React } from 'jimu-core';
 export const coverageAnalysisTriggerRowStyle: React.CSSProperties = {
     width: "100%",
     minWidth: 0,
-    marginTop: "4px",
-    marginBottom: "6px",
-    borderTop: "1px solid var(--mly-theme-border, #5d8871)",
-    paddingTop: "4px",
-    paddingInline: "4px",
+    marginTop: "2px",
+    marginBottom: "4px",
+    paddingInline: "2px",
     boxSizing: "border-box",
     display: "flex",
     alignItems: "center",
@@ -45,7 +43,7 @@ export const coverageResultsTierLabelGroupStyle: React.CSSProperties = { display
 export const coverageResultsTierLabelStyle: React.CSSProperties = { color: "var(--mly-theme-text, #effaf4)", fontWeight: 500 };
 export const coverageResultsTierAgeStyle: React.CSSProperties = { color: "var(--mly-theme-muted, #b5d7c6)" };
 export const coverageResultsTierPercentStyle: React.CSSProperties = { fontWeight: 700, color: "var(--mly-theme-text, #effaf4)" };
-export const coverageResultsTierDistanceStyle: React.CSSProperties = { textAlign: "right", fontSize: "10px", color: "var(--mly-theme-muted, #b5d7c6)", marginTop: "1px" };
+export const coverageResultsTierDistanceStyle: React.CSSProperties = { display: "flex", flexWrap: "wrap", gap: "0 3px", overflowWrap: "anywhere", fontSize: "10px", color: "var(--mly-theme-muted, #b5d7c6)", marginTop: "1px" };
 export const coverageResultsBarStyle: React.CSSProperties = {
     height: "4px",
     borderRadius: "2px",
@@ -67,13 +65,13 @@ export const coverageActionCss = `
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: var(--mly-action-gap, 4px);
     width: 100%;
     box-sizing: border-box;
     min-height: 32px;
     padding: 4px 5px;
     border: 1px solid #0004;
-    border-radius: 6px;
+    border-radius: var(--mly-action-radius, 5px);
     background: var(--mly-theme-primary, #007747);
     box-shadow: inset 0 1px #fff3, 0 1px 2px #0004;
     color: #fff;
@@ -95,8 +93,8 @@ export const coverageActionCss = `
     box-shadow: none;
     cursor: default;
 }
-.mly-info-panel button.mly-coverage-action:focus-visible {
-    outline: 2px solid var(--mly-theme-accent, #53dc9b);
+.mly-info-panel button.mly-coverage-action:not(.mly-coverage-map-toggle):focus-visible {
+    outline: 2px solid #fff;
     outline-offset: -2px;
 }
 .mly-info-panel .mly-coverage-analysis-trigger:has(+ .mly-coverage-retry) { margin-bottom: 1px !important; }
@@ -108,15 +106,15 @@ export const coverageActionCss = `
     box-sizing: border-box;
     width: 100%;
 }
-.mly-coverage-retry p { margin: 0; font-size: 10px; line-height: 1.25; }
+.mly-coverage-retry p { margin: 0; font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
 .mly-info-panel .mly-coverage-retry button.mly-coverage-action { min-height: 26px; padding-block: 2px; }
 .mly-info-panel .mly-coverage-retry button > span { overflow-wrap: break-word !important; }
 .mly-info-panel .mly-coverage-attribution {
     display: block;
     margin-top: 2px;
     color: var(--mly-theme-muted, #b5d7c6);
-    font-size: 9px;
-    line-height: 1.2;
+    font-size: 10px;
+    line-height: 1.3;
 }
 .mly-coverage-results .mly-coverage-map-toggle { margin-top: 3px; }
 .mly-coverage-action.mly-route-generate { position: relative; overflow: hidden; }

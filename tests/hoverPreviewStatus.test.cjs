@@ -14,3 +14,39 @@ const source=fs.readFileSync(path.join(root,'src/runtime/widget.tsx'),'utf8'),sf
 const method=widget.members.find(n=>n.name?.getText(sf)==='getCoverageBarPresentation').getText(sf);
 const exportsObject={};new Function('exports',compile('class Runtime{'+method+'};exports.Runtime=Runtime;'))(exportsObject);
 test('actual coverage bar uses localized hover status but prioritizes foreground imagery and coverage work',()=>{const w=new exportsObject.Runtime();w._t=key=>key;w._owned=text=>text;w.getTurboOrganizationId=()=>undefined;w.state={turboModeActive:true,hoverPreviewLoading:true,jimuMapView:{view:{zoom:4}}};assert.deepEqual(w.getCoverageBarPresentation(),{text:'uiFindingPreview',busy:true});w.state.isLoading=true;assert.equal(w.getCoverageBarPresentation().text,'appOpeningImage');w.state.isLoading=false;w.state.coverageFrameResolving=true;assert.equal(w.getCoverageBarPresentation().text,'appFindingNearbyImage');w.state.coverageFrameResolving=false;w.state.turboLoading=true;assert.equal(w.getCoverageBarPresentation().text,'appLoadingCoverage')});
+
+test('coverage retry stays reachable before regional, organization and detection zoom advice',()=>{
+ const w=new exportsObject.Runtime();
+ w._t=w._owned=k=>k;
+ w.shouldShowCoverageNotice=()=>true;
+ w.getTurboOrganizationId=()=>42;
+ w.state={turboModeActive:true,zoomWarningMessage:'offline',turboWarningAction:'retry',trafficSignsActive:true};
+ for(const zoom of [4,9,13.8,17]){
+   w.state.jimuMapView={view:{zoom}};
+   assert.equal(w.getCoverageBarPresentation().action,'retry');
+ }
+ w.state.isLoading=true;
+ assert.equal(w.getCoverageBarPresentation().text,'appOpeningImage');
+ w.state.isLoading=false;w.state.trafficSignsActive=false;w.state.turboModeActive=false;
+ assert.equal(w.getCoverageBarPresentation().action,undefined);
+});
+test('translated tracking failures preserve the open image status',()=>{
+ const w=new exportsObject.Runtime();
+ w._t=w._owned=k=>k;w.getTurboOrganizationId=()=>undefined;
+ w.state={imageId:'1',selectionError:'Görüntü açık',selectionImageOpen:true};
+ assert.equal(w.getCoverageBarPresentation().text,'uiImageReadyNoSequence');
+ w.state.selectionImageOpen=false;
+ assert.equal(w.getCoverageBarPresentation().text,'uiImageCouldNotLoad');
+});
+test('first-use tips distinguish dots, lines, points and recovery',()=>{
+ const hint=widget.members.find(n=>n.name?.getText(sf)==='getCoverageBarHint').getText(sf);
+ const W=new Function(compile('class W{'+hint+'}')+';return W')();
+ const w=new W();w._t=w._owned=k=>k;w.getTurboOrganizationId=()=>undefined;
+ const view={zoom:5};w.state={jimuMapView:{view}};
+ for(const touch of [true,false]){
+   view.zoom=5;assert.equal(w.getCoverageBarHint(touch),'uiOpenOverviewPoint');
+   view.zoom=6;assert.match(w.getCoverageBarHint(touch),/coverage line/);
+   view.zoom=14;assert.match(w.getCoverageBarHint(touch),/point|Hover/);
+   assert.match(w.getCoverageBarHint(touch,{action:'retry'}),/CheckYourConnection/);
+ }
+});

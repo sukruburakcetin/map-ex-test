@@ -44,6 +44,21 @@ export class NearbyImageDiscovery {
   private metrics={requests:0,cacheHits:0,cancelledWork:0,responseBytes:0,sizedResponses:0,completedRequests:0,totalRequestMs:0,lastRequestMs:0};
   constructor(private readonly dependencies: NearbyDiscoveryDependencies) {}
   private now():number{return this.dependencies.now?.()??Date.now();}
+  /** Read existing nearby data without extending its TTL or scheduling discovery. */
+  preview(id: string): NearbyImage | undefined {
+    if (!id || !this.cache.size || this.cacheToken !== this.dependencies.getToken()) return;
+    const now = this.now();
+    let newest = -Infinity;
+    let match: NearbyImage | undefined;
+    for (const batch of this.cache.values()) {
+      if (batch.at < newest || now - batch.at >= 120000) continue;
+      const candidate = batch.images.find(image => String(image?.id) === id &&
+        typeof image.thumb_256_url === 'string' && image.thumb_256_url.startsWith('https://'));
+      if (candidate) { newest = batch.at; match = candidate; }
+    }
+    return match;
+  }
+
   get stats(){return {...this.metrics,cachedAreas:this.cache.size,inFlight:!!this.controller,waiting:!!this.timer,waitingForPointer:!!this.pendingApply};}
   resetStats():void{for(const key of Object.keys(this.metrics) as (keyof typeof this.metrics)[])this.metrics[key]=0;}
   flush():void{if(this.dependencies.isInteracting?.())return;const apply=this.pendingApply;this.pendingApply=null;apply?.();}

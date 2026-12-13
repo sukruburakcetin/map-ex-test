@@ -5,6 +5,68 @@
   "upstreamDirectory": "sprites",
   "files": [
     {
+      "path": "package_objects/package_objects.json",
+      "bytes": 6278,
+      "sha256": "ecdefaf3e02718867b909e45339e65346bcfe047929d411f54d8f1141ab2d467"
+    },
+    {
+      "path": "package_objects/package_objects.png",
+      "bytes": 50678,
+      "sha256": "a2759abd2806a48af6be64a5b1d92d26e92ecb64c77384e15af34484f0bbdbca"
+    },
+    {
+      "path": "package_objects/package_objects.webp",
+      "bytes": 32512,
+      "sha256": "b5e66ef86cd7e1d7ca494cc60ff52a2ed2e6ecb312756939e42b09c7f8f29406"
+    },
+    {
+      "path": "package_objects/package_objects@2x.json",
+      "bytes": 6298,
+      "sha256": "212aca8e9c4d7b6635ad57b308eded8fff03f787b1a5f42aceb107e5bce93715"
+    },
+    {
+      "path": "package_objects/package_objects@2x.png",
+      "bytes": 65718,
+      "sha256": "5f9b8094fd31c895e5a27bb43d7ef879e1d4de795cdbfa035bc13e0478acab55"
+    },
+    {
+      "path": "package_objects/package_objects@2x.webp",
+      "bytes": 30488,
+      "sha256": "ed30a528a9ad359a4518c7ff91679ad6afaaf551a7e174fe1debd7478472d702"
+    },
+    {
+      "path": "package_signs/package_signs.json",
+      "bytes": 160251,
+      "sha256": "0acb1600aaafe84e82e28e8aa39ef22e50f3fb860fa95a52d38bebfa269c0f5c"
+    },
+    {
+      "path": "package_signs/package_signs.png",
+      "bytes": 2656004,
+      "sha256": "4c9a7dce01bd163b74f25920c36dc84eb43bd497d48679131b3f6d574cc81389"
+    },
+    {
+      "path": "package_signs/package_signs.webp",
+      "bytes": 1973758,
+      "sha256": "b74a078aaf465ab6116ea8f9349a6246bd451e24d7b342f1bd6079014fec78d2"
+    },
+    {
+      "path": "package_signs/package_signs@2x.json",
+      "bytes": 161693,
+      "sha256": "b7f2ecdec90e399684e5a1ea37dec6c591baf687192592a489f5aaf3e7f7931b"
+    },
+    {
+      "path": "package_signs/package_signs@2x.png",
+      "bytes": 4768049,
+      "sha256": "1552558573fdae654e8ff55574f6bfb748307e57357f6bec8c6090298f868205"
+    },
+    {
+      "path": "package_signs/package_signs@2x.webp",
+      "bytes": 2517436,
+      "sha256": "8a13c23bcfd9f06324664e7f1ed1609d21156b51107dba38d1891ac7dfa21d5a"
+    }
+  ],
+  "baselineFiles": [
+    {
       "path": "package_signs/package_signs.json",
       "bytes": 167968,
       "sha256": "18622fb9fe8f34514d1f9418d49caad3ef8f30675128ad49c63aa933003dd421"

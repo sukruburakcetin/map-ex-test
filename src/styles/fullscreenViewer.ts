@@ -21,15 +21,10 @@ export const getMinimapContainerStyle = (showMinimap: boolean): CSSProperties =>
     width: '330px',
     height: '220px',
     background: "rgba(20, 20, 20, 0.4)",
-    backdropFilter: "blur(12px)",
-    WebkitBackdropFilter: "blur(12px)",
-    border: "1px solid rgba(255, 255, 255, 0.15)",
-    borderRadius: "5px",
+    border: "1px solid var(--mly-theme-border, #638974)",
+    borderRadius: "8px",
     overflow: "hidden",
-    boxShadow: `
-        0 8px 32px 0 rgba(0, 0, 0, 0.6),
-        inset 0 0 0 1px rgba(255, 255, 255, 0.05)
-    `,
+    boxShadow: "0 4px 16px rgba(0,0,0,.24)",
     zIndex: 10001,
     visibility: showMinimap ? 'visible' : 'hidden',
     opacity: showMinimap ? 1 : 0,

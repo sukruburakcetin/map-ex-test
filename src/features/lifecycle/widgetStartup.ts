@@ -44,7 +44,7 @@ export interface WidgetStartupHost extends StartupResources {
   installCoverageAlignmentDiagnostic(): void;
   initializePlacesLifecycle(): void;
   ensureArcGISModules(): Promise<unknown>;
-  getUserIdFromUsername(username: string): Promise<number | undefined>;
+  getUserIdFromUsername(username: string): Promise<number | null | undefined>;
   log(message: string): void;
   initMapillaryLayer(id: number | undefined, start: string | undefined, end: string | undefined, pano: boolean | undefined, quality: false): void;
   initMapillaryTrafficSignsLayer(): void;
@@ -61,7 +61,7 @@ export interface WidgetStartupHost extends StartupResources {
   syncMapLegendLayer(): void;
 }
 
-/** Initialize one mount in the original order, checking its revision after asynchronous startup work.
+/** Initialize one mount with concurrent SDK and preset lookup, checking its revision after asynchronous startup work.
  * Presets precede layer creation; deferred sprite work and injected DOM retain instance-owned cleanup slots.
  * Errors during module/preset setup are reported before the existing remaining startup steps continue.
  */
@@ -75,7 +75,13 @@ export async function mountWidget(host: WidgetStartupHost): Promise<void> {
     host.installCoverageAlignmentDiagnostic();
     host.initializePlacesLifecycle();
     try {
-      await host.ensureArcGISModules();
+      // The Graph query needs no SDK. Both must settle before applying the preset.
+      const modules = host.ensureArcGISModules();
+      const initialCreator = host.config.turboCreator?.trim();
+      // Observe rejection immediately even if the SDK fails or this mount is retired.
+      const initialLookup = initialCreator ? host.getUserIdFromUsername(initialCreator)
+        .then(id => ({ id }), error => ({ error })) : undefined;
+      await modules;
       if (!currentStartup()) return;
 
       // Apply creator/date presets before any coverage layer is created.
@@ -85,14 +91,24 @@ export async function mountWidget(host: WidgetStartupHost): Promise<void> {
       const presetOnFoot = host.config.turboDefaultOnFoot;
       const presetColorByDate = host.config.turboDefaultColorByDate ?? false;
 
-      let defaultFilterId: number | undefined = undefined;
-      if (host.config.turboCreator) {
-        defaultFilterId = await host.getUserIdFromUsername(host.config.turboCreator);
-        if (!currentStartup()) return;
-        if (defaultFilterId) host.log(`Initializing Always-On layer for user ID: ${defaultFilterId}`);
+      const username = host.config.turboCreator?.trim();
+      let defaultFilterId: number | null | undefined;
+      if (username) {
+        if (username === initialCreator && initialLookup) {
+          const result = await initialLookup;
+          if (!currentStartup()) return;
+          if ('error' in result) throw result.error;
+          defaultFilterId = result.id;
+        } else {
+          defaultFilterId = await host.getUserIdFromUsername(username);
+          if (!currentStartup()) return;
+        }
       }
+      if (defaultFilterId) host.log(`Initializing Always-On layer for user ID: ${defaultFilterId}`);
 
-      host.initMapillaryLayer(defaultFilterId, presetStartDate, presetEndDate, presetIsPano, false);
+      // Match the active view's fail-closed creator policy on the first native draw.
+      const presetId = username ? defaultFilterId || -1 : undefined;
+      host.initMapillaryLayer(presetId, presetStartDate, presetEndDate, presetIsPano, false);
       host.initMapillaryTrafficSignsLayer();
       host.initMapillaryObjectsLayer();
 

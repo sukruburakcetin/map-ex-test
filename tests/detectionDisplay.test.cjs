@@ -6,7 +6,7 @@ function fixture() {
   const context={};vm.createContext(context);
   vm.runInContext(ts.transpileModule(`class Probe {state={};calls=[];setState(value,done){Object.assign(this.state,value);done?.();}applyMapFeatureCategories(kind,value){this.calls.push(['categories',kind,value]);}${methods}};globalThis.probe=new Probe();`,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText,context);
   const p=context.probe;
-  p._detectionLayers={setOpacity:(kind,value)=>p.calls.push(['opacity',kind,value]),applyAppearance:async kind=>p.calls.push(['appearance',kind])};
+  p._detectionLayers={filter:kind=>p.calls.push(['filter',kind]),setOpacity:(kind,value)=>p.calls.push(['opacity',kind,value]),applyAppearance:async kind=>p.calls.push(['appearance',kind])};
   return p;
 }
 test('opacity validates input and forwards only the chosen type',()=>{
@@ -15,11 +15,11 @@ test('opacity validates input and forwards only the chosen type',()=>{
   for(const value of [NaN,Infinity,0,1.1])p.changeDetectionOpacity('signs',value);assert.equal(p.calls.length,1);
 });
 test('Reset restores one type and retains the other type settings',()=>{
-  const p=fixture();p.state={signOpacity:.3,objectOpacity:.6,signSpriteScale:2,objectSpriteScale:1.5,signDisplayMode:'highlight',objectDisplayMode:'highlight',signReduceOverlap:true,objectReduceOverlap:true,signLabels:true,objectLabels:true};
+  const p=fixture();p.state={trafficSignsActive:true,signOpacity:.3,objectOpacity:.6,signSpriteScale:2,objectSpriteScale:1.5,signDisplayMode:'highlight',objectDisplayMode:'highlight',signReduceOverlap:true,objectReduceOverlap:true,signLabels:true,objectLabels:true};
   p.resetDetectionDisplay('signs');
   assert.equal(p.state.signOpacity,1);assert.equal(p.state.signSpriteScale,1);assert.equal(p.state.signDisplayMode,'selected');assert.equal(p.state.signReduceOverlap,false);assert.equal(p.state.signLabels,false);
   assert.equal(p.state.objectOpacity,.6);assert.equal(p.state.objectSpriteScale,1.5);assert.equal(p.state.objectDisplayMode,'highlight');assert.equal(p.state.objectReduceOverlap,true);assert.equal(p.state.objectLabels,true);
-  assert.equal(JSON.stringify(p.calls),JSON.stringify([['categories','signs',null],['appearance','signs']]));
+  assert.equal(JSON.stringify(p.calls),JSON.stringify([['filter','signs']]));
 });
 test('overlap and size changes delegate appearance without resetting categories',async()=>{
   const p=fixture();p.changeDetectionOverlap('signs',true);p.changeMapFeatureSpriteScale('objects',1.5);await Promise.resolve();

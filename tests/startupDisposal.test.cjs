@@ -22,3 +22,23 @@ test('sprite cancellation between chunks leaves remaining crops and completion u
 test('normal chunk processing retains ordering and exactly one completion',async()=>{const utils=spriteUtils(),seen=[];utils.processInChunks([1,2,3],2,item=>item*2,items=>seen.push(items));await flush();while(utils.timers.length){await utils.timers.shift()();await flush();}assert.deepEqual(seen,[[2,4,6]]);});
 
 test('a development remount starts fresh and stale first-mount work cannot attach later',async()=>{const f=fixture(),first=deferred();let calls=0;f.w.ensureArcGISModules=()=>++calls===1?first.promise:Promise.resolve();const old=f.w.componentDidMount();await flush();const oldSignal=f.w._startupAbort.signal;f.w.disposeStartupResources();await f.w.componentDidMount();assert.notEqual(f.w._startupAbort.signal,oldSignal);assert(oldSignal.aborted);const before={events:f.events.length,nodes:f.nodes.length,listeners:f.listeners.length,timers:f.timers.size};first.resolve();await old;assert.equal(f.events.length,before.events);assert.equal(f.nodes.length,before.nodes);assert.equal(f.listeners.length,before.listeners);assert.equal(f.timers.size,before.timers);f.w.disposeStartupResources();});
+
+test('an attached layer releases the intro while both catalogs are empty', async () => {
+  const {w} = fixture();
+  w.state.showIntro = true;
+  w._introCoverageAttached = () => true;
+  await w.componentDidMount();
+  assert.equal(w.state.filtersLoaded, true);
+  w.disposeStartupResources();
+});
+test('missing layer fallback dismisses without reporting readiness', () => {
+  const {w,timers} = fixture();
+  w.state.showIntro = true;
+  w.tooltipDiv = {};
+  w._introCoverageAttached = () => false;
+  w.checkFiltersLoaded();
+  assert.equal(w.state.showIntro, true);
+  timers.get(w._introDismissTimer)();
+  assert.equal(w.state.showIntro, false);
+  assert(!w.state.filtersLoaded);
+});

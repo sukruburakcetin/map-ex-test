@@ -82,3 +82,14 @@ test('local metrics measure request/JSON time and reported bytes without storing
 
 test('completed results do not move thumbnails under a hovering pointer',async t=>{const x=setup(t);x.flags.interacting=true;global.fetch=async()=>({ok:true,json:async()=>({data:[{id:'new'}]})});x.owner.schedule(41,29,'A',true);await flush();assert.deepEqual(x.state.nearbyImages,[{id:'existing'}]);assert.equal(x.state.nearbyLoading,false);x.flags.interacting=false;x.owner.flush();assert.deepEqual(x.state.nearbyImages,[{id:'new'}])});
 test('cancelled deferred results cannot replace a new image list',async t=>{const x=setup(t);x.flags.interacting=true;global.fetch=async()=>({ok:true,json:async()=>({data:[{id:'old'}]})});x.owner.schedule(41,29,'A',true);await flush();x.owner.cancel();x.state.imageId='B';x.flags.interacting=false;x.owner.flush();assert.deepEqual(x.state.nearbyImages,[{id:'existing'}])});
+
+test('hover reads only fresh matching thumbnails for this token without requesting nearby data',async t=>{
+ const {owner,flags,idle}=setup(t);let calls=0;
+ global.fetch=async()=>{calls++;return {ok:true,json:async()=>({data:[{id:'B',thumb_256_url:'https://example.test/b'}]})}};
+ owner.schedule(41,29,'A');idle();await flush();
+ assert.equal(owner.preview('B')?.thumb_256_url,'https://example.test/b');
+ assert.equal(owner.preview('C'),undefined);
+ flags.token='other';assert.equal(owner.preview('B'),undefined);
+ flags.token='test';flags.now+=120000;assert.equal(owner.preview('B'),undefined);
+ assert.equal(calls,1);
+});

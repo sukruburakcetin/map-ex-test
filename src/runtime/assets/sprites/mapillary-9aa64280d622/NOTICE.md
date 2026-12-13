@@ -13,7 +13,7 @@ The icons were assembled into PNG sprite atlases and JSON metadata for Mapillary
 - Pinned packaging commit: `9aa64280d622e90e92cfcb29f0e68567a0ab1e54`.
 - Packaging repository license/copyright: [LICENSE](LICENSE), retained separately.
 
-The bundled PNG and JSON files are copied without modification from that packaging snapshot. Normal and `@2x` files retain its dimensions and metadata; this notice update does not change the artwork.
+The pinned commit identifies the original packaging baseline. Both catalogs use separate normal and retina artwork. Lossless WebP copies were encoded from the corresponding PNG files and share their metadata. SNAPSHOT.json records the shipped files under files and preserves the original checksums under baselineFiles.
 
 The packaging source README states: “Traffic sign sources and sprites are based on open data from [Mapillary.com](https://www.mapillary.com).” The original artwork license above is retained in addition to that attribution.
 

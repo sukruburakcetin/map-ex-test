@@ -4,13 +4,13 @@ const cacheSource=ts.createSourceFile('turboCoverageUtils.ts',fs.readFileSync(__
 const cacheClass=cacheSource.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.text==='TurboMetadataCache');
 const cacheModule={exports:{}};new Function('module','exports',compile(cacheClass.getText(cacheSource)))(cacheModule,cacheModule.exports);
 const {TurboMetadataCache}=cacheModule.exports;
-function setup(cached){
+function setup(cached,status=200){
  const timers=[],shows=[],cards=[],urls=[];let calls=0,time=1000,nextTimer=0,pulses=0,respond=async()=>({id:'A',computed_compass_angle:45,is_pano:false});
  const cache=new TurboMetadataCache(32,300000,()=>time);if(cached)cache.set('A',cached);
  const schedule=(fn,delay)=>{const id=++nextTimer;timers.push({id,fn,delay});return id;};
  const cancel=id=>{const timer=timers.find(t=>t.id===id);if(timer)timer.cancelled=true;};
- const Runtime=new Function('performance','clearTimeout','hoverBearingImageId','distanceMeters','needsHoverBearingMetadata','mergeHoverBearingMetadata','hoverPreviewBearing','HoverBearingSector','setTimeout','fetch','renderImageryHoverCard','positionImageryHoverCard','GRAPH_API','TURBO_LIMITS','ZOOM',compile('class Runtime{'+method+'}')+';return Runtime')({now:()=>time},cancel,targetModule.exports.hoverBearingImageId,()=>0,...Object.values(helpers.exports),class{show(...args){shows.push(args)}clear(){}},schedule,async url=>{urls.push(url);calls++;return{ok:true,json:()=>respond()}},(...args)=>cards.push(args),()=>{},{BASE:'https://example.com'},{hoverDetailsDelayMs:1},{TILE_FETCH:14});
- const w=new Runtime();w.state={turboModeActive:true,jimuMapView:{view:{container:{getBoundingClientRect:()=>({})}}}};w.accessToken='test';w._liveSequenceFrames={complete:null};w._hoverBearingHints=new targetModule.exports.HoverBearingHintCache();w.getTurboOrganizationId=()=>undefined;w.runSequenceBackground=(fn,signal)=>fn(signal);w.tooltipDiv={};w._turboMetadataCache=cache;w._turboHoverAnchor={};w._lastBearing=287;
+ const Runtime=new Function('performance','clearTimeout','hoverBearingImageId','distanceMeters','needsHoverBearingMetadata','mergeHoverBearingMetadata','hoverPreviewBearing','HoverBearingSector','setTimeout','fetch','renderImageryHoverCard','positionImageryHoverCard','GRAPH_API','TURBO_LIMITS','ZOOM',compile('class Runtime{'+method+'}')+';return Runtime')({now:()=>time},cancel,targetModule.exports.hoverBearingImageId,()=>0,...Object.values(helpers.exports),class{show(...args){shows.push(args)}clear(){}},schedule,async url=>{urls.push(url);calls++;return{ok:status===200,status,json:()=>respond()}},(...args)=>cards.push(args),()=>{},{BASE:'https://example.com'},{hoverDetailsDelayMs:1},{TILE_FETCH:14});
+ const w=new Runtime();w._owned=value=>value;w.state={turboModeActive:true,jimuMapView:{view:{container:{getBoundingClientRect:()=>({})}}}};w.accessToken='test';w._liveSequenceFrames={complete:null};w._hoverBearingHints=new targetModule.exports.HoverBearingHintCache();w.getTurboOrganizationId=()=>undefined;w.runSequenceBackground=(fn,signal)=>fn(signal);w.tooltipDiv={};w._turboMetadataCache=cache;w._turboHoverAnchor={};w._lastBearing=287;
  w.clearTurboHoverDetails=()=>{w._turboHoverInfoAbort?.abort();cancel(w._hoverTimeout);w._coverageFrameHoverTarget=null};w.showTurboHover=()=>pulses++;w.highlightSequenceOnVTL=()=>{};w.prepareCoverageFrameHover=()=>{};w._coverageSelectionTargets={hover(){}};w.coverageSelectionContext=()=>({});
  const graphic={attributes:{image_id:'A',turbo_representative:true},geometry:{}};
  return{w,graphic,shows,cards,cache,urls,timers,pulses:()=>pulses,calls:()=>calls,run:async()=>{await Promise.resolve();await Promise.resolve();let timer;while(timers.length){timer=timers.shift();if(!timer.cancelled)break;timer=undefined;}if(timer){time+=timer.delay;await timer.fn();}},response:fn=>respond=fn,advance:ms=>time+=ms};
@@ -135,4 +135,127 @@ test('regional bearing does not draw a panorama arrow at another frame’s ancho
  assert.equal(x.shows.length,0);
  assert.equal(x.cards.at(-1)[1].id,'B');
  assert.equal(x.calls(),0);
+});
+
+test('nearby pixels can start before complete metadata, while panorama and sequence still resolve',async()=>{
+ const x=setup();x.w.state.jimuMapView.view.zoom=16;x.graphic.attributes.turbo_representative=false;
+ x.w._nearbyDiscovery={preview:id=>({id,thumb_256_url:'https://example.test/a',compass_angle:100})};
+ let finish;x.response(()=>new Promise(r=>{finish=r}));
+ x.w.updateTurboHover(x.graphic,0,0);
+ assert.equal(x.cards.length,0);
+ const task=x.run();await new Promise(r=>setImmediate(r));
+ assert.equal(x.cards.at(-1)?.[1]?.thumb_256_url,'https://example.test/a');
+ assert.equal(x.shows.length,0);
+ finish({id:'A',is_pano:false,computed_compass_angle:45,sequence:'S'});await task;
+ assert.equal(x.calls(),1);assert.equal(x.cache.get('A').sequence,'S');
+ assert.equal(x.shows.length,1);
+});
+
+for(const order of ['pending','complete','cancelled'])test('regional fallback shares one exact-ID request when '+order,async()=>{
+ const x=setup();regional(x);x.graphic.attributes.image_id='123';
+ let frame,respond;
+ x.w.ensureCoverageFrameLookup=()=>({resolve:()=>new Promise(r=>{frame=r})});
+ x.response(()=>new Promise(r=>{respond=r}));
+ const flush=()=>new Promise(r=>setImmediate(r));
+ x.w.updateTurboHover(x.graphic,0,0);
+ const main=x.run();await flush();
+ assert.equal(x.timers[0].delay,750);
+ const fallback=x.run();await flush();
+ assert.equal(x.calls(),1);
+ const data={id:'123',thumb_256_url:'https://example.test/a',sequence:'sequence',computed_compass_angle:13};
+ if(order==='complete'){respond(data);await fallback;}
+ frame('123');await flush();
+ if(order==='cancelled')x.w.clearTurboHoverDetails();
+ respond(data);await Promise.all([main,fallback]);
+ assert.equal(x.calls(),1);
+ if(order==='cancelled'){assert.equal(x.cache.get('123'),undefined);assert.equal(x.shows.length,0);}
+ else {assert.equal(x.cache.get('123').sequence,'sequence');assert.equal(x.shows.length,1);}
+});
+
+for(const delay of [70,120,200])test('point hover applies '+delay+' ms only to uncached details',async()=>{
+ const x=setup();x.w.state.jimuMapView.view.zoom=16;x.graphic.attributes.turbo_representative=false;
+ x.w.updateTurboHover(x.graphic,1,1,delay);
+ assert.equal(x.timers.length,1);assert.equal(x.timers[0].delay,delay);
+ assert.equal(x.pulses(),1);assert.equal(x.calls(),0);
+ await x.run();assert.equal(x.calls(),1);
+ const warm=setup({id:'A',compass_angle:12,thumb_256_url:'a'});
+ warm.w.state.jimuMapView.view.zoom=16;warm.graphic.attributes.turbo_representative=false;
+ warm.w.updateTurboHover(warm.graphic,1,1,delay);
+ assert.equal(warm.timers.length,0);assert.equal(warm.calls(),0);assert.equal(warm.cards.length,1);
+ const cancelled=setup();cancelled.w.state.jimuMapView.view.zoom=16;cancelled.graphic.attributes.turbo_representative=false;
+ cancelled.w.updateTurboHover(cancelled.graphic,1,1,delay);
+ cancelled.w.clearTurboHoverDetails();await cancelled.run();assert.equal(cancelled.calls(),0);
+});
+
+test('a warmed regional identity releases a complete cached card before dwell without another request',async()=>{
+ const x=setup();const target=regional(x);target.lookup=Promise.resolve('B');
+ x.cache.set('B',{id:'B',thumb_256_url:'b',compass_angle:32});
+ x.w.updateTurboHover(x.graphic,0,0);await new Promise(r=>setImmediate(r));
+ assert.equal(x.cards.at(-1)?.[1]?.id,'B');assert.equal(x.calls(),0);
+ await x.run();assert.equal(x.shows.length,1);assert.equal(x.calls(),0);
+});
+for(const reason of ['cold','wrong','leave','changed','rejected','partial'])test('early frame guard '+reason,async()=>{
+ const x=setup();const target=regional(x);
+ target.lookup=reason==='rejected'?Promise.reject(Error('offline')):Promise.resolve('B');
+ if(reason!=='cold')x.cache.set('B',{id:reason==='wrong'?'C':'B',thumb_256_url:'b',compass_angle:reason==='partial'?undefined:15});
+ x.w.updateTurboHover(x.graphic,0,0);
+ if(reason==='leave')x.w.clearTurboHoverDetails();
+ if(reason==='changed')x.w._coverageFrameHoverTarget={};
+ await new Promise(r=>setImmediate(r));assert.equal(x.cards.length,0);assert.equal(x.calls(),0);
+ if(reason==='cold'){x.response(async()=>({id:'B',thumb_256_url:'b',compass_angle:32}));await x.run();assert.equal(x.calls(),1);}
+});
+
+for (const change of ['same','different','sequence','revision','token','unknown','leave']) {
+ test('regional request ownership on '+change, async()=>{
+  const x=setup();regional(x);
+  let hint='B', next=0, release;
+  x.w._turboRequestCount=1;
+  x.w._coverageFrameLookup={peek:()=>hint};
+  x.w.prepareCoverageFrameHover=()=>x.w._coverageFrameHoverTarget={
+    key:String(++next), sequenceId:x.graphic.attributes.sequence_id, location:{lon:next/100000,lat:1}
+  };
+  x.response(()=>new Promise(r=>{release=r}));
+  x.w.updateTurboHover(x.graphic,1,1);
+  const first=x.run();await new Promise(r=>setImmediate(r));
+  const owner=x.w._turboHoverInfoAbort;
+  if(change==='different')hint='C';
+  if(change==='sequence')x.graphic.attributes.sequence_id='other';
+  if(change==='revision')x.w._turboRequestCount++;
+  if(change==='token')x.w.accessToken='replacement';
+  if(change==='unknown')hint=undefined;
+  x.w.updateTurboHover(x.graphic,2,1);
+  if(change==='leave')x.w.clearTurboHoverDetails();
+  assert.equal(owner.signal.aborted,change!=='same');
+  release({id:'B',compass_angle:21,thumb_256_url:'b'});await first;
+  assert.equal(x.calls(),1);
+  assert.equal(x.shows.length,change==='same'?1:0);
+  assert.equal(x.w._regionalMetadata,undefined);
+  assert.equal(!!x.cache.get('B'),change==='same');
+ });
+}
+
+test('HTTP 400 retains numeric Graph codes only',async()=>{
+ const x=setup({id:'A',captured_at:100},400);
+ x.w.state.jimuMapView.view.zoom=16;x.graphic.attributes.turbo_representative=false;
+ x.response(async()=>({error:{code:100,error_subcode:33,message:'private'}}));
+ const warn=console.warn,logs=[];
+ try{
+  console.warn=msg=>logs.push(msg);
+  x.w.updateTurboHover(x.graphic,1,1,120);await x.run();
+ }finally{console.warn=warn}
+ assert.deepEqual(logs,['[Mapillary] Hover preview: image details HTTP 400 code=100 subcode=33']);
+ assert.equal(x.calls(),1);
+});
+
+test('cached regional fallback keeps its 450 ms deadline without fetching',async()=>{
+ const x=setup();regional(x);x.graphic.attributes.image_id='123';
+ x.cache.set('123',{id:'123',thumb_256_url:'cached'});
+ let frame;
+ x.w.ensureCoverageFrameLookup=()=>({resolve:()=>new Promise(r=>{frame=r})});
+ x.w.updateTurboHover(x.graphic,0,0);
+ const main=x.run();await new Promise(r=>setImmediate(r));
+ assert.equal(x.timers[0].delay,300);
+ await x.run();assert.equal(x.calls(),0);
+ assert.equal(x.cards.at(-1)[1].id,'123');
+ x.w.clearTurboHoverDetails();frame('B');await main;
 });

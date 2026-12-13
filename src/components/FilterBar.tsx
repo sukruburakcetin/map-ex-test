@@ -19,6 +19,14 @@ import { organizationFilterId } from "../utils/organizationFilter";
     *   - Objects filter (GlassSelect dropdown)
     * Each group is only rendered when its corresponding `show*FilterBox` flag is true.
 */
+// Calendar filters represent civil days. UTC conversion shifts the selected day
+// east of Greenwich, and parsing a bare ISO date shifts it west of Greenwich.
+function calendarValue(day: Date | null): string {
+    if (!day) return "";
+    return [String(day.getFullYear()).padStart(4, "0"), String(day.getMonth()+1).padStart(2, "0"),
+        String(day.getDate()).padStart(2, "0")].join("-");
+}
+
 export const FilterBar: React.FC<FilterBarProps> = ({
     appearanceStyle,
     signSpriteScale = 1, objectSpriteScale = 1, onSpriteScaleChange,
@@ -79,7 +87,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                     <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
                         <input
                             type="text"
-                            placeholder={t('username')}
+                            aria-label={t('username')} placeholder={t('username')}
                             disabled={!!turboCreator}
                             value={turboFilterUsername}
                             className="glass-input-placeholder"
@@ -103,14 +111,15 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                         />
                         {!turboCreator && turboFilterUsername && (
                             <button
+                                type="button" aria-label={t('uiClear') + ' · ' + t('username')}
                                 onClick={onTurboUsernameClear}
                                 style={{
                                     position: "absolute",
-                                    right: "10px",
+                                    insetInlineEnd: 0,
                                     background: "transparent",
                                     border: "none",
                                     color: "var(--mly-theme-muted, rgba(255,255,255,0.6))",
-                                    fontSize: "8px",
+                                    fontSize: "10px",
                                     cursor: "pointer",
                                     padding: 0,
                                     display: "flex"
@@ -130,25 +139,25 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                             className="glass-input-placeholder"
                             onChange={event => onTurboOrganizationChange(event.target.value)}
                             onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); onTurboOrganizationEnter(); } }}
-                            style={{ ...filterInputStyle, width: 112, minWidth: 90, height: 18, paddingRight: 18,
+                            style={{ ...filterInputStyle, width: 112, minWidth: 90, height: 18, paddingInlineEnd: 24,
                                 opacity: turboOrganization ? 0.6 : 1, cursor: turboOrganization ? "not-allowed" : "text",
                                 ...(organizationFilterId(turboFilterOrganization) === -1 ? { outline: "1px solid #ff8c8c" } : {}) }} />
                         {!turboOrganization && turboFilterOrganization && <button type="button" aria-label={t('clearOrganization')}
                             title={t('clearOrganization')} onClick={onTurboOrganizationClear}
-                            style={{ position: "absolute", right: 6, background: "transparent", border: "none", color: "var(--mly-theme-muted, rgba(255,255,255,0.6))", fontSize: 10, cursor: "pointer", padding: 0 }}>✕</button>}
+                            style={{ position: "absolute", insetInlineEnd: 0, background: "transparent", border: "none", color: "var(--mly-theme-muted, rgba(255,255,255,0.6))", fontSize: 10, cursor: "pointer", padding: 0 }}>✕</button>}
                     </div>
 
                     {/* Date range */}
                     <div className="mly-filter-dates">
-                        <GlassDatePicker floatingMenu
-                            selected={turboFilterStartDate ? new Date(turboFilterStartDate) : null}
-                            onChange={(date) => onTurboStartDateChange(date ? date.toISOString().split("T")[0] : "")}
+                        <GlassDatePicker floatingMenu appearanceStyle={appearanceStyle}
+                            selected={turboFilterStartDate ? new Date(turboFilterStartDate + "T00:00:00") : null}
+                            onChange={(date) => onTurboStartDateChange(calendarValue(date))}
                             isClearable
                             placeholderText={t('start')}
                         />
-                        <GlassDatePicker floatingMenu
-                            selected={turboFilterEndDate ? new Date(turboFilterEndDate) : null}
-                            onChange={(date) => onTurboEndDateChange(date ? date.toISOString().split("T")[0] : "")}
+                        <GlassDatePicker floatingMenu appearanceStyle={appearanceStyle}
+                            selected={turboFilterEndDate ? new Date(turboFilterEndDate + "T00:00:00") : null}
+                            onChange={(date) => onTurboEndDateChange(calendarValue(date))}
                             isClearable
                             placeholderText={t('end')}
                         />
@@ -169,11 +178,11 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                                 const isActive = turboFilterIsPano === opt.value;
                                 return (
                                     <button className="mly-text-action"
-                                        key={opt.label}
+                                        type="button" aria-pressed={isActive} key={opt.label}
                                         onClick={() => onTurboIsPanoChange(opt.value)}
                                         style={{
                                             padding: "1px 4px",
-                                            fontSize: "8px",
+                                            fontSize: "10px",
                                             fontWeight: isActive ? 700 : 400,
                                             background: isActive ? "var(--mly-theme-selected, #2b8054)" : "var(--mly-theme-control, #183f2c)",
                                             border: isActive ? "1px solid var(--mly-theme-accent, #74c397)" : "1px solid var(--mly-theme-border, #456b58)",
@@ -192,7 +201,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
                     <label className="mly-filter-travel" style={{ display: "flex", alignItems: "center", gap: 3, flexShrink: 0 }}>
                         <span style={filterLabelStyle}>{t('travel')} </span>
-                        <select aria-label={t('travelMethod')} title={t('travelHelp')} value={turboFilterOnFoot === undefined ? "any" : turboFilterOnFoot ? "foot" : "other"} onChange={event => onTurboTravelMethodChange?.(event.target.value === "foot" ? true : event.target.value === "other" ? false : undefined)} style={{ height: 22, maxWidth: 96, padding: "0 3px", fontSize: 10, borderRadius: 4, border: "1px solid var(--mly-theme-border, #ffffff35)", background: "var(--mly-theme-control, #214d36)", color: "var(--mly-theme-text, white)" }}>
+                        <select data-filtered={turboFilterOnFoot !== undefined} aria-label={t('travelMethod')} title={t('travelHelp')} value={turboFilterOnFoot === undefined ? "any" : turboFilterOnFoot ? "foot" : "other"} onChange={event => onTurboTravelMethodChange?.(event.target.value === "foot" ? true : event.target.value === "other" ? false : undefined)} style={{ height: 22, maxWidth: 96, padding: "0 3px", fontSize: 10, borderRadius: 4, border: "1px solid var(--mly-theme-border, #ffffff35)", background: "var(--mly-theme-control, #214d36)", color: "var(--mly-theme-text, white)" }}>
                             <option value="any">{t('any')} </option><option value="foot">{t('onFoot')}</option><option value="other">{t('otherTravel')}</option>
                         </select>
                     </label>
@@ -234,7 +243,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                         accentColor="#63c38e"
                         menuPlacement="top"
                     />}
-                    {onSpriteScaleChange && <DetectionDisplayControls appearanceStyle={appearanceStyle} zoom={detectionLabelZoom} label={t('sign')} scale={signSpriteScale} opacity={signOpacity} labels={signLabels} onLabels={enabled=>onDetectionLabelsChange?.('signs',enabled)} reduceOverlap={signReduceOverlap} onOverlap={reduce=>onDetectionOverlapChange?.('signs',reduce)} mode={signDisplayMode} onMode={mode=>changeDisplayMode('signs',mode)} onScale={value=>onSpriteScaleChange('signs',value)} onOpacity={value=>onDetectionOpacityChange?.('signs',value)} onReset={()=>onDetectionDisplayReset?.('signs')} />}
+                    {onSpriteScaleChange && <DetectionDisplayControls mapView={detectionAreaView} appearanceStyle={appearanceStyle} zoom={detectionLabelZoom} label={t('sign')} scale={signSpriteScale} opacity={signOpacity} labels={signLabels} onLabels={enabled=>onDetectionLabelsChange?.('signs',enabled)} reduceOverlap={signReduceOverlap} onOverlap={reduce=>onDetectionOverlapChange?.('signs',reduce)} mode={signDisplayMode} onMode={mode=>changeDisplayMode('signs',mode)} onScale={value=>onSpriteScaleChange('signs',value)} onOpacity={value=>onDetectionOpacityChange?.('signs',value)} onReset={()=>onDetectionDisplayReset?.('signs')} />}
                 </div>
             )}
 
@@ -248,7 +257,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                         accentColor="#63c38e"
                         menuPlacement="top"
                     />}
-                    {onSpriteScaleChange && <DetectionDisplayControls appearanceStyle={appearanceStyle} zoom={detectionLabelZoom} label={t('object')} scale={objectSpriteScale} opacity={objectOpacity} labels={objectLabels} onLabels={enabled=>onDetectionLabelsChange?.('objects',enabled)} reduceOverlap={objectReduceOverlap} onOverlap={reduce=>onDetectionOverlapChange?.('objects',reduce)} mode={objectDisplayMode} onMode={mode=>changeDisplayMode('objects',mode)} onScale={value=>onSpriteScaleChange('objects',value)} onOpacity={value=>onDetectionOpacityChange?.('objects',value)} onReset={()=>onDetectionDisplayReset?.('objects')} />}
+                    {onSpriteScaleChange && <DetectionDisplayControls mapView={detectionAreaView} appearanceStyle={appearanceStyle} zoom={detectionLabelZoom} label={t('object')} scale={objectSpriteScale} opacity={objectOpacity} labels={objectLabels} onLabels={enabled=>onDetectionLabelsChange?.('objects',enabled)} reduceOverlap={objectReduceOverlap} onOverlap={reduce=>onDetectionOverlapChange?.('objects',reduce)} mode={objectDisplayMode} onMode={mode=>changeDisplayMode('objects',mode)} onScale={value=>onSpriteScaleChange('objects',value)} onOpacity={value=>onDetectionOpacityChange?.('objects',value)} onReset={()=>onDetectionDisplayReset?.('objects')} />}
                 </div>
             )}
         </FilterScrollRegion>

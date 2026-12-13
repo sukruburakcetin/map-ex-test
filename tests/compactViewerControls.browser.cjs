@@ -41,7 +41,7 @@ async function main() {
           </div>
           <div class="glass-control-panel mly-control-rail">${railButtons}</div>
           <div class="glass-image-utility-panel mly-utility-dock" data-mobile="true">
-            <button class="utility-button">Center</button><button class="utility-button mly-dock-collapse" aria-label="Hide tools">−</button>
+            <button class="utility-button">Center</button><button class="utility-button mly-dock-collapse" aria-label="Hide tools" aria-expanded="true">−</button>
           </div>
         </div>
       </main>`);
@@ -60,7 +60,7 @@ async function main() {
     for (const [width, height] of [[240, 260], [393, 160], [216, 160]]) {
       await resize(width, height);
       assert.equal((await rail.boundingBox()).height, 24);
-      assert.equal((await toggle.boundingBox()).width, 20);
+      assert.equal((await toggle.boundingBox()).width, 24);
       const pane = await page.locator('.mly-viewer-workspace').boundingBox();
       const tools = await dock.boundingBox();
       assert(tools.x >= pane.x && tools.x + tools.width <= pane.x + pane.width);
@@ -84,7 +84,10 @@ async function main() {
           assert(expanded.width >= 92 && expanded.width <= 104);
           assert(expanded.y + expanded.height < tools.y);
           await panel.evaluate(el => el.classList.add('is-wide'));
-          assert.equal((await panel.boundingBox()).width, 168);
+          const wide = await panel.boundingBox();
+          assert.equal(wide.width, Math.min(168, width - 120));
+          const stepper = await page.locator('.mapillary-sequence-stepper').boundingBox();
+          assert(stepper.x + stepper.width <= wide.x || stepper.y + stepper.height <= wide.y);
           await panel.evaluate(el => el.classList.remove('is-wide'));
         }
         const scroll = panel.locator('.mly-info-scroll');

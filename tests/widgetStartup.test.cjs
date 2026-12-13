@@ -5,7 +5,18 @@ const names=f=>f.events.map(e=>e[0]);
 test('mount retains complete resource, layer, listener and state trace',async()=>{const f=await compare(async f=>{await f.w.componentDidMount()});assert.equal(f.nodes.length,2);assert.equal(f.observers.length,1);assert.equal(f.timers.size,1);assert.deepEqual([...f.timers.values()].map(t=>t.delay),[500]);assert(names(f).indexOf('initMapillaryLayer')<names(f).indexOf('state'));});
 test('creator/date/panorama presets precede coverage and remain false when configured false',async()=>{const f=await compare(async f=>{await f.w.componentDidMount()},{turboCreator:'creator',turboDefaultStartDate:'2024-01-01',turboDefaultEndDate:'2025-01-01',turboDefaultIsPano:false,turboDefaultColorByDate:false});assert.deepEqual(f.events.find(e=>e[0]==='initMapillaryLayer'),['initMapillaryLayer',42,'2024-01-01','2025-01-01',false,false]);assert(names(f).indexOf('creator')<names(f).indexOf('initMapillaryLayer'));assert.equal(f.w.state.turboFilterUsername,'creator');});
 test('enabled color/panorama presets remain enabled',async()=>{const f=await compare(async f=>{await f.w.componentDidMount()},{turboDefaultIsPano:true,turboDefaultColorByDate:true});assert.equal(f.w.state.turboFilterIsPano,true);assert.equal(f.w.state.turboColorByDate,true);});
-for(const id of [0,undefined])test('creator resolution '+id+' preserves layer argument and log policy',async()=>{const f=await compare(async f=>{f.w.getUserIdFromUsername=async()=>id;await f.w.componentDidMount()},{turboCreator:'creator'});assert.equal(f.events.find(e=>e[0]==='initMapillaryLayer')[1],id);assert(!names(f).includes('log'));});
+for (const id of [0, undefined, null]) test('unresolved creator ' + id + ' cannot display unrelated coverage', async () => {
+  const before = fixture(true, {turboCreator:'creator'});
+  const after = fixture(false, {turboCreator:'creator'});
+  for (const f of [before,after]) {
+    f.w.getUserIdFromUsername = async () => id;
+    await f.w.componentDidMount();
+  }
+  const expected = before.result();
+  expected.events.find(e => e[0] === 'initMapillaryLayer')[1] = -1;
+  assert.deepEqual(after.result(),expected);
+  assert(!names(after).includes('log'));
+});
 for(const boundary of ['modules','creator'])test('failure during '+boundary+' reports then continues the existing remaining startup steps',async()=>{const f=await compare(async f=>{f.w[boundary==='modules'?'ensureArcGISModules':'getUserIdFromUsername']=async()=>{throw Error(boundary)};await f.w.componentDidMount()},boundary==='creator'?{turboCreator:'creator'}:{});assert(names(f).includes('error'));assert(names(f).includes('restoreSequenceCache'));assert(!names(f).includes('initMapillaryLayer'));});
 for(const boundary of ['modules','creator'])test('dispose while '+boundary+' is pending prevents late attachments',async()=>{const f=await compare(async f=>{const gate=deferred();f.w[boundary==='modules'?'ensureArcGISModules':'getUserIdFromUsername']=()=>gate.promise;const mounting=f.w.componentDidMount();await flush();f.w.disposeStartupResources();gate.resolve(42);await mounting},boundary==='creator'?{turboCreator:'creator'}:{});assert.equal(f.nodes.length,0);assert.equal(f.observers.length,0);assert(!names(f).includes('restoreSequenceCache'));assert(f.w._startupAbort.signal.aborted);});
 test('a stale rejection after disposal remains silent',async()=>{const f=await compare(async f=>{const gate=deferred();f.w.ensureArcGISModules=()=>gate.promise;const task=f.w.componentDidMount();f.w.disposeStartupResources();gate.reject(Error('late'));await task});assert(!names(f).includes('error'));assert.equal(f.nodes.length,0);});
@@ -28,4 +39,34 @@ test('startup applies either classified travel preset and leaves legacy Any unfi
   await f.w.componentDidMount();
   assert.equal(f.w.state.turboFilterOnFoot, preset ?? undefined);
  }
+});
+
+test('creator lookup overlaps the SDK but cannot create layers ahead of it', async () => {
+  const f = fixture(false, { turboCreator: 'demo' });
+  const sdk = deferred();
+  f.w.ensureArcGISModules = () => sdk.promise;
+  let requested = false;
+  f.w.getUserIdFromUsername = async () => { requested = true; return 42; };
+  const task = f.w.componentDidMount();
+  await flush();
+  assert.equal(requested, true);
+  assert(!names(f).includes('initMapillaryLayer'));
+  sdk.resolve();
+  await task;
+  assert(names(f).includes('initMapillaryLayer'));
+});
+test('a changed creator during SDK startup uses the replacement preset', async () => {
+  const f = fixture(false, {turboCreator:'old'});
+  const sdk = deferred(), old = deferred();
+  f.w.ensureArcGISModules = () => sdk.promise;
+  f.w.getUserIdFromUsername = async name => name === 'old' ? old.promise : 24;
+  let applied;
+  f.w.initMapillaryLayer = id => { applied = id; };
+  const task = f.w.componentDidMount();
+  f.w.props.config = {turboCreator:'new'};
+  sdk.resolve();
+  await task;
+  old.resolve(42);
+  await flush();
+  assert.equal(applied,24);
 });

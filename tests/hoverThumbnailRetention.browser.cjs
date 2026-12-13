@@ -40,6 +40,35 @@ const svg='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect 
    const {page}=await fixture();await page.evaluate(()=>render());await page.waitForFunction(()=>host.querySelector('img')?.naturalWidth>0);
    assert.equal(await page.evaluate(()=>{host.textContent='';host.style.display='none';render();return images.length===1&&host.querySelector('img')===images[0];}),true);checks++;await page.close();
   }
+  {
+   const {page}=await fixture();
+   const result=await page.evaluate(async()=>{
+    for(let i=0;i<8;i++){
+      render(String(i),'/thumb.svg?'+i);
+      await images.at(-1).decode();
+      while(!host.querySelector('img'))await new Promise(r=>setTimeout(r,1));
+    }
+    render('0','/thumb.svg?0');
+    return {assignments:images.length,instant:!!host.querySelector('img')};
+   });
+   assert.deepEqual(result,{assignments:8,instant:true});checks++;await page.close();
+  }
+  for(const [width,height,limit] of [[256,512,4],[256,256,8],[96,64,12]]){
+   const {page}=await fixture();
+   await page.route('https://preview.test/sized/**',route=>route.fulfill({contentType:'image/svg+xml',body:svg.replace('width="16" height="16"','width="'+width+'" height="'+height+'"')}));
+   const writes=await page.evaluate(async limit=>{
+    for(let i=0;i<=limit;i++){
+      render(String(i),'/sized/'+i);
+      await images.at(-1).decode();
+      await new Promise(resolve=>setTimeout(resolve,0));
+    }
+    render('1','/sized/1');
+    const retained=images.length;
+    render('0','/sized/0');
+    return [retained,images.length];
+   },limit);
+   assert.deepEqual(writes,[limit+1,limit+2]);checks++;await page.close();
+  }
   assert.deepEqual(errors,[]);console.log(checks+' Chromium checks passed: decoded/pending retention, stale target exclusion, URL changes, live locale, failure retry and exact decoded revisit.');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

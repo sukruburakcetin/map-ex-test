@@ -56,6 +56,10 @@ export const coverageBarCss = `
         font:inherit; cursor:pointer; touch-action:manipulation;
     }
     .mly-image-selection-actions button:hover { background:var(--mly-theme-hover, #203531); }
+    .mly-image-selection-actions button.mly-retry-image {
+        background:var(--mly-theme-primary,#007747); color:white; font-weight:600;
+    }
+    .mly-image-selection-actions button.mly-retry-image:hover { text-decoration:underline; }
     .mly-image-selection-actions button:focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
     @container (max-width:300px) {
         .mly-image-selection-alert {
@@ -90,6 +94,19 @@ export const coverageBarCss = `
         padding:8px 9px; border:1px solid var(--mly-theme-border, #52736b);
         border-radius:6px; background:var(--mly-theme-control, #203531);
     }
+    .mly-coverage-next p { font-size:12px; line-height:1.4; }
+    .mly-coverage-next .mly-guide-next-action {
+        display:block; box-sizing:border-box; max-inline-size:100%; margin-block-start:6px;
+        min-block-size:32px; padding:4px 10px; border:1px solid transparent; border-radius:5px;
+        color:white; background:var(--mly-theme-primary,#007747); cursor:pointer;
+        font:inherit; font-size:12px; font-weight:600; white-space:normal; overflow-wrap:anywhere;
+    }
+    .mly-coverage-help .mly-guide-next-action:focus-visible { outline:2px solid white; outline-offset:-4px; }
+    @media (hover:hover) {
+        .mly-coverage-next .mly-guide-next-action:hover { background:color-mix(in srgb,var(--mly-theme-primary,#007747) 88%,black); }
+    }
+    @media (any-pointer:coarse) { .mly-coverage-next .mly-guide-next-action { min-block-size:44px; } }
+    @media (forced-colors:active) { .mly-coverage-help .mly-guide-next-action:focus-visible { outline-color:Highlight; } }
     .mly-coverage-next > h3 { color:var(--mly-theme-accent, #91d9b5); margin-block-end:3px; }
     .mly-coverage-bar-explained { margin-block:10px 6px; }
     .mly-coverage-bar-explained dl { margin:4px 0 0; }
@@ -113,6 +130,9 @@ export const coverageBarCss = `
     .mly-coverage-help-section > summary { cursor:pointer; padding-block:5px; font-weight:600; }
     .mly-coverage-help-section > summary:focus-visible { outline:2px solid var(--mly-theme-accent, #91d9b5); outline-offset:-2px; }
     .mly-coverage-help-section > p, .mly-coverage-help-section > h3 { margin-block:4px; color:var(--mly-theme-muted, #9cb6ad); }
+    @media (prefers-reduced-motion:reduce) {
+        .mly-coverage-notice .mly-coverage-busy { display:none !important; }
+    }
     .mly-coverage-touch-hint { display:none; }
     @media (pointer:coarse) { .mly-coverage-mouse-hint { display:none; } .mly-coverage-touch-hint { display:inline; } }
     @container (max-width:900px) { .mly-coverage-context-hint { display:none; } }

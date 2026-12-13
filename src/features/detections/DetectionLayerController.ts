@@ -1,3 +1,4 @@
+import { loadScaleSprites } from '../../utils/spriteUtils';
 import { DEFAULT_FILTER_LABELS, LAYER_IDS, STYLE_LAYER_IDS, STYLE_SOURCE_IDS } from '../../utils/constants';
 import { categoryDisplayStyle, type CategoryDisplayMode, type MapCategoryFilter } from './categorySelection';
 import { detectionLabelStyle } from './detectionLabels';
@@ -16,11 +17,16 @@ export interface DetectionTileLayer {
   visible: boolean;
   opacity: number;
   load(): Promise<unknown>;
+  readonly loaded?: boolean;
+  getStyleLayer?(id: string): any;
+  setStyleLayer?(style: any, index?: number): void;
+  setSpriteSource?(source: __esri.SpriteSourceImageInfo): Promise<__esri.SpriteSource | null | undefined>;
   getLayoutProperties(id: string): any;
   setLayoutProperties(id: string, properties: any): void;
   destroy(): void;
 }
 export interface DetectionLayerView<L> {
+  readonly type?: string;
   destroyed?: boolean;
   map: {
     layers: { includes(layer: L): boolean };
@@ -32,6 +38,7 @@ export interface DetectionLayerView<L> {
 export interface DetectionLayerHost<L extends DetectionTileLayer, V extends DetectionLayerView<L>> {
   view(): V | null;
   disposed(): boolean;
+  updating?(layer: L): boolean;
   appearance(kind: DetectionKind): DetectionAppearance;
   selection(kind: DetectionKind): MapCategoryFilter;
   codes(kind: DetectionKind): Iterable<string>;
@@ -52,24 +59,58 @@ const definitions = {
     title: 'Mapillary Objects Coverage', all: DEFAULT_FILTER_LABELS.OBJECTS },
 } as const;
 
+// Both atlas densities represent a 32 CSS pixel icon. Let the renderer
+// interpolate at fractional zoom levels without rebuilding the layer.
+const iconPixels = [16, 18, 20, 24, 28, 32, 36];
+function iconSize(scale: number) {
+  return { base: 1, stops: iconPixels.map(
+    (pixels, index) => [14 + index, pixels * scale / 32]
+  ) };
+}
+
 /** Owns only detection tiles. UI state, picking and exports remain host-owned. */
 export class DetectionLayerController<L extends DetectionTileLayer, V extends DetectionLayerView<L>> {
   private records = new Map<DetectionKind, { layer: L; view: V | null; map: V['map'] | null }>();
   private owned = new WeakSet<L>();
+  private resolutions = new WeakMap<L, {
+    ratio: 1 | 2;
+    pending?: Promise<void>;
+    applying?: boolean;
+  }>();
+  private pngOnly = new Set<DetectionKind>();
+
+  usePng(kind: DetectionKind, layer: L): void {
+    const record = this.records.get(kind);
+    if (this.pngOnly.has(kind) || !record || record.layer !== layer || !this.owned.has(layer) ||
+        layer.destroyed || this.host.disposed()) return;
+    this.pngOnly.add(kind);
+    if (!record.view) { this.reset(kind); return; }
+    if (record.view === this.host.view() && record.map?.layers.includes(layer)) this.filter(kind);
+  }
   constructor(private readonly host: DetectionLayerHost<L, V>) {}
 
   layer(kind: DetectionKind): L | null { return this.records.get(kind)?.layer ?? null; }
 
+  /** Click-only tolerance in CSS pixels, following the map's linear size stops. */
+  pickRadius(kind: DetectionKind, zoom: number): number {
+    const position = Math.max(0, Math.min(iconPixels.length - 1, zoom - 14));
+    const lower = Math.floor(position), fraction = position - lower;
+    const size = iconPixels[lower] * (1 - fraction) + iconPixels[Math.ceil(position)] * fraction;
+    return Math.max(12, Math.min(36, size * this.host.appearance(kind).scale / 2));
+  }
+
   private configuredStyle(kind: DetectionKind, style: any): any {
     const definition = definitions[kind], appearance = this.host.appearance(kind);
     const next = JSON.parse(JSON.stringify(style));
+    if (this.pngOnly.has(kind)) delete next['sprite-format'];
+    else next['sprite-format'] = 'webp';
     const icons = next.layers.find((layer: any) => layer.id === definition.style);
     if (icons) {
       const display = categoryDisplayStyle(this.host.selection(kind), definition.all, appearance.mode);
       if (display.filter) icons.filter = display.filter;
       else delete icons.filter;
       icons.paint = { ...icons.paint, 'icon-opacity': display.opacity };
-      icons.layout = { ...icons.layout, 'icon-size': .5 * appearance.scale,
+      icons.layout = { ...icons.layout, 'icon-size': iconSize(appearance.scale),
         'icon-allow-overlap': !appearance.reduceOverlap, 'icon-ignore-placement': !appearance.reduceOverlap };
     }
     return detectionLabelStyle(next, definition.style, kind, this.host.codes(kind),
@@ -78,6 +119,13 @@ export class DetectionLayerController<L extends DetectionTileLayer, V extends De
 
   private create(kind: DetectionKind, style: any): L {
     const definition = definitions[kind];
+    // A fresh layer starts on ArcGIS's display-density source, even if
+    // the user retained a large scale across a label or filter rebuild.
+    if (this.host.view()?.type && this.host.appearance(kind).scale >= 1.5 &&
+        (typeof window === 'undefined' || (window.devicePixelRatio || 1) <= 1.15)) {
+      const icons = style.layers.find((rule: any) => rule.id === definition.style);
+      if (icons) icons.layout['icon-size'] = iconSize(1);
+    }
     const layer = this.host.create({ id: definition.id, title: definition.title, style });
     this.owned.add(layer);
     this.host.own(layer);
@@ -103,7 +151,36 @@ export class DetectionLayerController<L extends DetectionTileLayer, V extends De
     if (!record || !view || view.destroyed || this.host.disposed()) return null;
     let replacement: L | null = null;
     try {
-      replacement = this.create(kind, this.configuredStyle(kind, record.layer.style));
+      const layer = record.layer;
+      const style = this.configuredStyle(kind, layer.style);
+      // A loaded 2D layer owns its sprite source. Changing its single icon
+      // rule preserves that source and the current manual density override.
+      // Label layers and format transitions still require full replacement.
+      if (view.type === '2d' && record.view === view && record.map === view.map &&
+          this.owned.has(layer) && layer.loaded && !layer.destroyed &&
+          view.map.layers.includes(layer) && layer.getStyleLayer && layer.setStyleLayer &&
+          layer.style.layers.length === 1 && style.layers.length === 1 &&
+          style.layers[0].id === definitions[kind].style &&
+          style['sprite-format'] === layer.style['sprite-format']) {
+        const next = style.layers[0];
+        try {
+          const current = layer.getStyleLayer(next.id);
+          if (current?.type === 'symbol' && current.source === next.source &&
+              current['source-layer'] === next['source-layer']) {
+            // A filter can change while the larger sheet is downloading.
+            // Keep the displayed size until applyAppearance releases it.
+            if (this.resolutions.get(layer)?.pending && current.layout?.['icon-size']) {
+              next.layout['icon-size'] = current.layout['icon-size'];
+            }
+            if (JSON.stringify(current) !== JSON.stringify(next)) layer.setStyleLayer(next, 0);
+            void this.applyAppearance(kind);
+            return layer;
+          }
+        } catch {
+          // Older SDK implementations may reject a style edit. Rebuild below.
+        }
+      }
+      replacement = this.create(kind, style);
       // Keep native layer replacement order; retire the old renderer only after add succeeds.
       if (record.map?.layers.includes(record.layer)) record.map.remove(record.layer);
       view.map.add(replacement);
@@ -161,6 +238,73 @@ export class DetectionLayerController<L extends DetectionTileLayer, V extends De
     if (layer && !layer.destroyed) layer.opacity = opacity;
   }
 
+  // Manual scale changes only. Map zoom continues to use native style stops.
+  private async syncResolution(kind: DetectionKind, layer: L): Promise<void> {
+    if (!this.owned.has(layer) || !layer.setSpriteSource) return;
+    const active = () => {
+      const record = this.records.get(kind);
+      return record?.layer === layer && !!record.view && !record.view.destroyed &&
+        record.view === this.host.view() && record.map === record.view.map &&
+        record.map?.layers.includes(layer) && !this.host.disposed() && !layer.destroyed;
+    };
+    if (!active()) return;
+    const density = () => typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
+    const desired = () => density() > 1.15 || this.host.appearance(kind).scale >= 1.5 ? 2 : 1;
+    let state = this.resolutions.get(layer);
+    if (!state) {
+      state = { ratio: density() > 1.15 ? 2 : 1 };
+      this.resolutions.set(layer, state);
+    }
+    const target = desired();
+    if (target === state.ratio && !state.applying) return;
+    if (state.pending) return state.pending;
+
+    // Share one deadline across rapid scale changes. After two seconds allow
+    // the requested size on the current artwork, keeping the upgrade alive.
+    const transition = state;
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    transition.pending = ready;
+    const timer = setTimeout(release, 2000);
+    const wanted = () => active() && desired() === target;
+    const commit = async () => {
+      const pair = await loadScaleSprites(this.host.source(kind).sprite, target, this.pngOnly.has(kind));
+      if (!wanted()) return;
+      // Give an earlier style/tile pass time to finish before sending the
+      // sprite event. Never block indefinitely on an updating layer view.
+      for (let i = 0; i < 10 && this.host.updating?.(layer); i++) {
+        await new Promise<void>(resolve => setTimeout(resolve, 40));
+        if (!wanted()) return;
+      }
+      transition.applying = true;
+      const result = await layer.setSpriteSource!({ type: 'image', spriteUrl: this.host.source(kind).sprite,
+        pixelRatio: density(), spriteSource1x: pair, spriteSource2x: pair });
+      // Verify the SDK's accepted cell dimensions when available. The
+      // public API does not expose the GPU's final presented frame.
+      const sample = pair.json && Object.keys(pair.json)[0];
+      const info = sample && result?.getSpriteInfo?.(sample);
+      if (!result || result.loadStatus === 'failed' ||
+          (sample && (!info || info.width !== 32 * target || info.pixelRatio !== target))) {
+        throw new Error('ArcGIS could not load the sprite source.');
+      }
+      transition.ratio = target;
+    };
+    void commit().catch(error => {
+      if (wanted()) console.warn('Keeping the current sprite artwork.', error);
+    }).finally(() => {
+      clearTimeout(timer);
+      transition.pending = undefined;
+      transition.applying = false;
+      release();
+      // An SDK call already in progress cannot be cancelled. Correct it if
+      // the user crossed the density threshold again during that call.
+      if (active() && desired() !== target && desired() !== transition.ratio) {
+        void this.applyAppearance(kind);
+      }
+    });
+    return ready;
+  }
+
   async applyAppearance(kind: DetectionKind): Promise<void> {
     const record = this.records.get(kind), layer = record?.layer, view = this.host.view(), map = view?.map;
     if (!layer || layer.destroyed || this.host.disposed()) return;
@@ -170,9 +314,21 @@ export class DetectionLayerController<L extends DetectionTileLayer, V extends De
     try {
       await layer.load();
       if (!current()) return;
+      await this.syncResolution(kind, layer);
+      if (!current()) return;
       const appearance = this.host.appearance(kind), id = definitions[kind].style;
-      layer.setLayoutProperties(id, { ...layer.getLayoutProperties(id), 'icon-size': .5 * appearance.scale,
-        'icon-allow-overlap': !appearance.reduceOverlap, 'icon-ignore-placement': !appearance.reduceOverlap });
+      // ArcGIS emits layout-change even for identical writes. Compare the live
+      // style so a reset or an externally modified layer can still be repaired.
+      const layout = layer.getLayoutProperties(id);
+      const size = iconSize(appearance.scale), currentSize = layout?.['icon-size'];
+      const overlap = !appearance.reduceOverlap;
+      const sameSize = currentSize?.base === size.base && Array.isArray(currentSize.stops) &&
+        currentSize.stops.length === size.stops.length && size.stops.every(([zoom, value], i) =>
+          currentSize.stops[i]?.[0] === zoom && currentSize.stops[i]?.[1] === value);
+      if (!sameSize || layout['icon-allow-overlap'] !== overlap || layout['icon-ignore-placement'] !== overlap) {
+        layer.setLayoutProperties(id, { ...layout, 'icon-size': size,
+          'icon-allow-overlap': overlap, 'icon-ignore-placement': overlap });
+      }
     } catch (error) { if (current()) this.host.error(kind, 'appearance', error); }
   }
 

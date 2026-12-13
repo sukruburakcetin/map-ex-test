@@ -1,17 +1,31 @@
 /** @jsx jsx */
 import { React, jsx } from 'jimu-core';
 import ReactDOM from 'react-dom';
+import { DetectionPanelHeader } from './DetectionPanelHeader';
+import { isMapInteraction } from './mapPanelEvents';
 import { useWidgetLocale } from '../../i18n/WidgetLocale';
+import type { SpriteThumbnail } from '../../utils/spriteUtils';
 import type { FilterOption } from '../../components/types';
 import { categorySearchIndex, rankCategoryMatches } from './categorySearch';
 import { sameCategorySelection, type CategorySelection } from './categorySelection';
+function thumbnail(icon: SpriteThumbnail | string | undefined, size: number) {
+  if (!icon) return null;
+  if (typeof icon === 'string') return <img src={icon} alt="" width={size} height={size}/>;
+  return <span aria-hidden="true" style={{
+    display:'inline-block', flexShrink:0, width:size, height:size,
+    backgroundImage:'url(' + JSON.stringify(icon.url) + ')', backgroundRepeat:'no-repeat',
+    backgroundSize: icon.columns * size + 'px ' + icon.rows * size + 'px',
+    backgroundPosition: -icon.column * size + 'px ' + -icon.row * size + 'px',
+  }}/>;
+}
+
 const PAGE_SIZE = 40;
 const CATEGORY_POPUP_WIDTH = 280;
 const SELECTED_COLUMNS = 4;
 const SELECTED_ROW_HEIGHT = 28;
 const SELECTED_VIEWPORT_ROWS = 3;
 interface Props { appearanceStyle?: React.CSSProperties; label: string; allLabel: string; kind: 'signs' | 'objects'; options: readonly FilterOption[]; selected: CategorySelection; onChange(value: CategorySelection): void;
-  loadThumbnails?: (kind: 'signs' | 'objects', codes: readonly string[], signal: AbortSignal) => Promise<ReadonlyMap<string, string>>;
+  loadThumbnails?: (kind: 'signs' | 'objects', codes: readonly string[], signal: AbortSignal) => Promise<ReadonlyMap<string, SpriteThumbnail>>;
   areaView?: __esri.MapView | __esri.SceneView;
   loadAreaCategories?: (kind: 'signs' | 'objects', signal: AbortSignal) => Promise<ReadonlySet<string> | null>;
 }
@@ -29,8 +43,8 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
   const [areaRetry, setAreaRetry] = React.useState(0);
   const [thumbnailRetry, setThumbnailRetry] = React.useState(0);
   const [thumbnailError, setThumbnailError] = React.useState(false);
-  const [thumbnails, setThumbnails] = React.useState<ReadonlyMap<string, string>>(new Map());
-  const [selectedExpanded, setSelectedExpanded] = React.useState(true);
+  const [thumbnails, setThumbnails] = React.useState<ReadonlyMap<string, SpriteThumbnail>>(new Map());
+  const [selectedExpanded, setSelectedExpanded] = React.useState(false);
   const [selectedScrollRow, setSelectedScrollRow] = React.useState(0);
   const [inArea, setInArea] = React.useState(false);
   const pendingAreaDraft = React.useRef(false);
@@ -69,7 +83,35 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
     if (areaRows.length) setDraft(previous => previous ?? new Set(areaRows.map(row => row.code)));
   }, [open, areaEnabled, areaResult, areaRows, rows.length]);
   const allAreaSelected = areaEnabled && draft !== null && areaRows.every(row => draft.has(row.code));
-  const matches = React.useMemo(() => rankCategoryMatches(areaRows,query,formatLocale), [areaRows,query,formatLocale]);
+  const [group, setGroup] = React.useState('');
+  const groups = React.useMemo(() => {
+    const buckets = new Map<string, typeof areaRows>();
+    if (open) for (const row of areaRows) {
+      const key = row.code.split('--', 1)[0];
+      const bucket = buckets.get(key);
+      if (bucket) bucket.push(row);
+      else buckets.set(key, [row]);
+    }
+    return buckets;
+  }, [open, areaRows]);
+  const groupNames: Record<string,string> = {
+    regulatory:t('featureGroupRegulatory'), warning:t('featureGroupWarning'),
+    information:t('featureGroupInformation'), complementary:t('featureGroupComplementary'),
+    object:t('featureGroupObject'), marking:t('featureGroupMarking'), construction:t('featureGroupConstruction')
+  };
+  const scopedRows = group ? groups.get(group) : areaRows;
+  const matches = React.useMemo(() => rankCategoryMatches(scopedRows ?? [],query,formatLocale), [scopedRows,query,formatLocale]);
+  const scoped = Boolean(group || query.trim());
+  const narrow = draft === null || (allAreaSelected && draft.size === areaRows.length);
+  const selectMatches = () => {
+    const next = new Set<string>(narrow ? [] : draft);
+    matches.forEach(row => next.add(row.code));
+    setDraft(next);
+  };
+  React.useEffect(() => {
+    const list = menu.current?.querySelector('.mly-category-options');
+    if (list) list.scrollTop = 0;
+  }, [group, query, areaEnabled]);
   const areaMessage = !areaEnabled ? undefined : areaResult === 'loading' ? owned('Checking this map area…') :
     areaResult === 'closer' ? owned('Zoom closer to find categories in this map area.') :
     areaResult === 'error' ? owned('Could not check this map area.') :
@@ -81,9 +123,10 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
   const selectedRowCount = Math.ceil(selectedRows.length / SELECTED_COLUMNS);
   const firstSelectedRow = Math.max(0, Math.min(selectedScrollRow, selectedRowCount - SELECTED_VIEWPORT_ROWS) - 1);
   const lastSelectedRow = Math.min(selectedRowCount, firstSelectedRow + SELECTED_VIEWPORT_ROWS + 2);
+  const previewCount = selectedRows.length > SELECTED_COLUMNS ? SELECTED_COLUMNS - 1 : SELECTED_COLUMNS;
   const selectedIcons = React.useMemo(() => selectedExpanded
     ? selectedRows.slice(firstSelectedRow * SELECTED_COLUMNS, lastSelectedRow * SELECTED_COLUMNS)
-    : [], [selectedExpanded, selectedRows, firstSelectedRow, lastSelectedRow]);
+    : selectedRows.slice(0, previewCount), [previewCount, selectedExpanded, selectedRows, firstSelectedRow, lastSelectedRow]);
   const thumbnailCodes = React.useMemo(() => [...new Set([...visibleRows, ...selectedIcons]
     .filter(row => !row.option.iconUrl).map(row => row.code))], [visibleRows, selectedIcons]);
   React.useEffect(() => {
@@ -124,14 +167,14 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
     const popupLeft = Math.max(leftBound + 8, Math.min(anchorEdge, leftBound + width - popupWidth - 8));
     setPosition({position:'fixed',left:popupLeft,...vertical,width:popupWidth,maxHeight:Math.max(80,Math.min(420,available>=220?available:height-16))});
   }, [direction]);
-  const show = () => { pendingAreaDraft.current = inArea && selected === null; setDraft(selected === null ? null : new Set(selected)); setQuery(''); setPage(0); setAreaResult('loading'); setSelectedScrollRow(0); setThumbnailError(false); place(); setOpen(true); };
+  const show = () => { pendingAreaDraft.current = inArea && selected === null; setDraft(selected === null ? null : new Set(selected)); setSelectedExpanded(false); setQuery(''); setGroup(''); setPage(0); setAreaResult('loading'); setSelectedScrollRow(0); setThumbnailError(false); place(); setOpen(true); };
   React.useEffect(() => {
     if (!open) return;
     const doc = trigger.current?.ownerDocument || document, win = doc.defaultView || window;
     const contains = (target: EventTarget | null) => target instanceof Node && (menu.current?.contains(target) || trigger.current?.contains(target));
-    const outside = (event: Event) => { if (!contains(event.target)) close(); };
+    const outside = (event: Event) => { if (!contains(event.target) && !isMapInteraction(event, areaView)) close(); };
     const scrolled = (event: Event) => {
-      if (event.target instanceof Node && menu.current?.contains(event.target)) return;
+      if (isMapInteraction(event, areaView) || (event.target instanceof Node && menu.current?.contains(event.target))) return;
       // Native focus/RTL scrolling can move the trigger strip while opening.
       // Keep the portal anchored instead of dismissing the new dialog.
       if (event.target instanceof Node && trigger.current && event.target.contains(trigger.current)) place();
@@ -141,7 +184,7 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
     doc.addEventListener('pointerdown',outside,true); doc.addEventListener('focusin',outside); doc.addEventListener('scroll',scrolled,true); doc.addEventListener('keydown',key,true);
     win.addEventListener('resize',place); win.visualViewport?.addEventListener('resize',place); win.visualViewport?.addEventListener('scroll',place); if(win.innerWidth>600) search.current?.focus();
     return () => { doc.removeEventListener('pointerdown',outside,true);doc.removeEventListener('focusin',outside);doc.removeEventListener('scroll',scrolled,true);doc.removeEventListener('keydown',key,true);win.removeEventListener('resize',place);win.visualViewport?.removeEventListener('resize',place);win.visualViewport?.removeEventListener('scroll',place); };
-  }, [open,close,place]);
+  }, [open,close,place,areaView]);
   const toggle = (code: string) => setDraft(previous => {
     // The first edit to All starts from the area catalog, independent of search and paging.
     const next = new Set(previous ?? areaRows.map(row => row.code));
@@ -161,17 +204,33 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
         <path d="m3 4.5 3 3 3-3"/>
       </svg>
     </button>
-    {open && ReactDOM.createPortal(<div ref={menu} id={id} dir={direction} lang={formatLocale} role="dialog" aria-label={label} className={`mly-category-menu${Number(position.height)<260?' mly-category-menu--short':''}`} style={{...appearanceStyle,...position,zIndex:2147483647,boxSizing:'border-box',background:'var(--mly-theme-panel, #162b22)',color:'var(--mly-theme-text, #e0eee5)',border:'1px solid var(--mly-theme-border, #648b73)',borderRadius:7,boxShadow:'0 5px 22px #0008',padding:8,display:'flex',flexDirection:'column',gap:6,overflowY:'auto',font:'11px/1.35 "Segoe UI",sans-serif'}} onClick={event=>event.stopPropagation()} onPointerDown={event=>event.stopPropagation()} onKeyDown={event=>event.stopPropagation()}>
+    {open && ReactDOM.createPortal(<div ref={menu} id={id} dir={direction} lang={formatLocale} role="dialog" aria-label={label} className={`mly-category-menu${Number(position.height)<260?' mly-category-menu--short':''}`} style={{...appearanceStyle,...position,zIndex:2147483647,boxSizing:'border-box',background:'var(--mly-theme-panel, #162b22)',color:'var(--mly-theme-text, #e0eee5)',border:'1px solid var(--mly-theme-border, #648b73)',borderRadius:8,boxShadow:'0 4px 16px #0003',padding:8,display:'flex',flexDirection:'column',gap:6,overflowY:'auto',font:'12px/1.35 "Segoe UI",sans-serif'}} onClick={event=>event.stopPropagation()} onPointerDown={event=>event.stopPropagation()} onKeyDown={event=>event.stopPropagation()}>
       <style>{`
 .mly-category-menu *{box-sizing:border-box}
+.mly-category-menu .mly-category-menu-title{font-size:12px;flex-wrap:wrap}
+.mly-category-menu .mly-category-menu-title [role=status]{font-size:11px;opacity:.85}
+.mly-category-menu .mly-category-scope{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:none;padding:3px;gap:3px;background:var(--mly-theme-input,#10241c);border-radius:7px}
+.mly-category-menu .mly-category-scope button,.mly-category-menu .mly-category-selection-bar button,.mly-category-menu .mly-category-actions button:first-child,.mly-category-menu .mly-category-menu-title button{background:transparent!important;border-color:transparent!important}
+.mly-category-menu .mly-category-scope button[aria-pressed=true],.mly-category-menu button:enabled:hover,.mly-category-menu .mly-category-option:hover,.mly-category-menu .mly-category-option:focus-within{background:var(--mly-theme-selected,#286744)!important}
+.mly-category-menu .mly-category-scope button[aria-pressed=true]{box-shadow:inset 0 0 0 1px currentColor;font-weight:600!important}
+.mly-category-menu .mly-category-actions button:last-child:enabled{background:var(--mly-theme-check,#63c38e)!important;color:var(--mly-theme-input,#10241c)!important;font-weight:700!important}
+.mly-category-menu .mly-category-option:not(:has(input:focus-visible)) .mly-category-code{display:none!important}
+.mly-category-menu .mly-category-option .mly-category-code{overflow-wrap:anywhere}
+.mly-category-menu .mly-category-options .mly-category-option{border-bottom-color:color-mix(in srgb,var(--mly-theme-border,#648b73) 32%,transparent);border-radius:4px}
+.mly-category-menu .mly-category-selection-bar button:enabled:not(.mly-selected-disclosure){text-decoration:underline;text-underline-offset:3px}
+
 .mly-category-menu label{color:var(--mly-theme-text, #e0eee5)!important;font:inherit!important}
 .mly-category-menu input[type=checkbox]{appearance:none!important;-webkit-appearance:none!important;display:inline-grid!important;place-items:center;position:static!important;opacity:1!important;margin:0!important;width:15px!important;height:15px!important;border:1px solid var(--mly-theme-border, #87b89a88)!important;border-radius:3px!important;background:var(--mly-theme-input, #10241c)!important;flex-shrink:0;justify-self:center;cursor:pointer}
 .mly-category-menu input[type=checkbox]::after{content:'';width:8px;height:5px;border-left:2px solid var(--mly-theme-input, #10271b);border-bottom:2px solid var(--mly-theme-input, #10271b);transform:translateY(-1px) rotate(-45deg);opacity:0}
 .mly-category-menu input[type=checkbox]:checked{background:var(--mly-theme-check, #63c38e)!important;border-color:var(--mly-theme-check, #63c38e)!important}
 .mly-category-menu input[type=checkbox]:checked::after{opacity:1}
 .mly-category-menu button{font:inherit}
-.mly-category-menu button:disabled{opacity:.45;cursor:default}
-.mly-category-menu button:focus-visible,.mly-category-menu input:focus-visible{outline:2px solid var(--mly-theme-accent, #b4f3ca);outline-offset:1px}
+.mly-category-menu button:disabled{opacity:.62;cursor:default}
+.mly-category-menu input[type=search]::placeholder{color:var(--mly-theme-muted,#b5d7c6);opacity:1}
+.mly-category-menu .mly-category-pagination small{font-size:11px;color:var(--mly-theme-muted,#b5d7c6)}
+.mly-category-menu .mly-category-option small{font-size:10px!important;color:var(--mly-theme-muted,#b5d7c6);opacity:1!important}
+.mly-category-menu input[type=checkbox]:focus-visible{outline-offset:1px}
+.mly-category-menu .mly-category-option:focus-within{outline:2px solid var(--mly-dialog-focus);outline-offset:-2px}
 .mly-category-menu img{flex-shrink:0}
 .mly-category-menu .mly-category-option{display:grid;grid-template-columns:16px 24px minmax(0,1fr);align-items:center;gap:8px;margin:0;padding:5px 0;min-height:32px;border-bottom:1px solid var(--mly-theme-border, #ffffff12);cursor:pointer;overflow-wrap:anywhere}
 .mly-category-menu .mly-category-icon{display:flex;align-items:center;justify-content:center;width:24px;height:20px}
@@ -222,25 +281,40 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
   :is(.mly-category-menu,.mly-category-options,.mly-selected-stack)::-webkit-scrollbar-thumb{background:ButtonText}
 }
 `}</style>
-      <div className="mly-category-menu-title" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,flexShrink:0}}>
-        <strong>{label}</strong>
-        {selected!==null&&<button type="button" className="mly-text-action" style={action}
-          disabled={draft===null} onClick={()=>setDraft(null)}>{t('featureClearFilters')}</button>}
+      <DetectionPanelHeader inset={8} onClose={()=>close(true)}>
+        <div className="mly-category-menu-title" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,flexShrink:0}}>
+          <strong>{label}</strong>
+          {areaEnabled && !areaMessage && <span role="status">{t('featureAreaCount',{count:numbers.format(areaRows.length)})}</span>}
+          {selected!==null&&<button type="button" className="mly-text-action" style={action}
+            disabled={draft===null} onClick={()=>setDraft(null)}>{t('featureClearFilters')}</button>}
+        </div>
+      </DetectionPanelHeader>
+      {areaView && loadAreaCategories && <div className="mly-category-scope" role="group" aria-label={label}>
+        {[false,true].map(local=><button key={String(local)} type="button" style={action}
+          aria-pressed={inArea===local} onClick={()=>{
+            if (local === inArea) return;
+            pendingAreaDraft.current = local && draft === null;
+            setAreaResult('loading');
+            setInArea(local);
+            setPage(0);
+          }}>{local ? owned('This map area') : t('featureAllCategories')}</button>)}
+      </div>}
+      <div style={{display:'flex',gap:6,flexShrink:0}}>
+        <input ref={search} type="search" maxLength={256} aria-label={t('featureSearchCategories')} placeholder={t('featureSearchCategories')} value={query} onChange={event=>{setQuery(event.target.value);setPage(0);}} style={{flexShrink:0,minWidth:0,flex:1,padding:6,border:'1px solid var(--mly-theme-border, #648b73)',borderRadius:4,background:'var(--mly-theme-input, #0e2118)',color:'inherit',font:'inherit'}}/>
+        {(group || Array.from(groups.keys()).some(key => Object.prototype.hasOwnProperty.call(groupNames,key))) &&
+          <select aria-label={t('featureAllGroups')} value={group} onChange={event=>{setGroup(event.target.value);setPage(0);}}
+            style={{width:'44%',minWidth:0,padding:4,border:'1px solid var(--mly-theme-border, #648b73)',borderRadius:4,background:'var(--mly-theme-input, #0e2118)',color:'var(--mly-theme-text, #e0eee5)',font:'inherit'}}>
+            <option value="">{t('featureAllGroups')}</option>
+            {Array.from(new Set([...groups.keys(), ...(group?[group]:[])])).map(key=>
+              <option key={key} value={key}>{groupNames[key] ?? key} ({numbers.format(groups.get(key)?.length ?? 0)})</option>)}
+          </select>}
       </div>
-      <input ref={search} type="search" maxLength={256} aria-label={t('featureSearchCategories')} placeholder={t('featureSearchCategories')} value={query} onChange={event=>{setQuery(event.target.value);setPage(0);}} style={{flexShrink:0,minWidth:0,width:'100%',padding:6,border:'1px solid var(--mly-theme-border, #648b73)',borderRadius:4,background:'var(--mly-theme-input, #0e2118)',color:'inherit',font:'inherit'}}/>
-      {areaView && loadAreaCategories && <label style={{display:'flex',alignItems:'center',gap:6,flexShrink:0}}>
-        <input type="checkbox" checked={inArea} onChange={event => {
-          pendingAreaDraft.current = event.target.checked && draft === null;
-          setAreaResult('loading'); setInArea(event.target.checked); setPage(0);
-        }}/>
-        {owned('This map area')}
-      </label>}
       <div className="mly-category-selection-bar" style={{display:'grid',gridTemplateColumns:'repeat(3,minmax(0,1fr))',alignItems:'stretch',gap:6,flexShrink:0}}>
-        <button type="button" className="mly-text-action" style={action} disabled={!areaRows.length || allAreaSelected} title={areaEnabled ? undefined : t('featureSelectAllHint')}
-          onClick={()=>setDraft(areaEnabled ? new Set(areaRows.map(row => row.code)) : null)}>
-          {areaEnabled ? owned('Select all in area') : t('featureSelectAll')}</button>
-        <button type="button" className="mly-text-action" style={action} disabled={!rows.length} onClick={()=>setDraft(new Set())}>{t('featureClearSelection')}</button>
-        {selectedRows.length > 0 && draft !== null
+        <button type="button" className="mly-text-action" style={action} disabled={scoped ? !matches.length || (!narrow && matches.every(row=>draft?.has(row.code))) : !areaRows.length || allAreaSelected} title={scoped || areaEnabled ? undefined : t('featureSelectAllHint')}
+          onClick={scoped || areaEnabled ? selectMatches : ()=>setDraft(null)}>
+          {scoped ? t('featureSelectMatches',{count:numbers.format(matches.length)}) : areaEnabled ? owned('Select all in area') : t('featureSelectAll')}</button>
+        <button type="button" className="mly-text-action" style={action} disabled={!rows.length || draft?.size===0} onClick={()=>setDraft(new Set())}>{t('featureClearSelection')}</button>
+        {selectedRows.length > SELECTED_COLUMNS && draft !== null
           ? <button type="button" className="mly-selected-disclosure"
             title={selectedExpanded ? owned('Collapse selected thumbnails') : owned('Expand selected thumbnails')}
             aria-expanded={selectedExpanded} aria-controls={selectedStackId} onClick={()=>{
@@ -252,12 +326,12 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
           </button>
           : <span role="status" style={{display:'flex',alignItems:'center',justifyContent:'flex-end',textAlign:'end',minWidth:0,overflowWrap:'anywhere'}}>{draft===null?allLabel:t('featureSelectedCount',{count:numbers.format(draft.size)})}</span>}
       </div>
-      {selectedRows.length > 0 && <div id={selectedStackId} hidden={!selectedExpanded} className="mly-selected-stack"
+      {selectedRows.length > 0 && <div id={selectedStackId} key={String(selectedExpanded)} className="mly-selected-stack"
         style={{maxHeight:SELECTED_ROW_HEIGHT * SELECTED_VIEWPORT_ROWS}}
         onScroll={event=>setSelectedScrollRow(Math.floor(event.currentTarget.scrollTop / SELECTED_ROW_HEIGHT))}>
         <ul className="mly-selected-icons" aria-label={owned('Selected categories')} style={{
-          paddingBlockStart:firstSelectedRow * SELECTED_ROW_HEIGHT,
-          paddingBlockEnd:(selectedRowCount - lastSelectedRow) * SELECTED_ROW_HEIGHT,
+          paddingBlockStart:selectedExpanded ? firstSelectedRow * SELECTED_ROW_HEIGHT : 0,
+          paddingBlockEnd:selectedExpanded ? (selectedRowCount - lastSelectedRow) * SELECTED_ROW_HEIGHT : 0,
         }}>
           {selectedIcons.map((row,index)=>{
             const name = row.duplicate ? `${row.option.label} (${row.code})` : row.option.label;
@@ -272,12 +346,21 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
                   focus?.focus();
                   toggle(row.code);
                 }}>
-                {icon ? <img src={icon} alt=""/> :
+                {icon ? thumbnail(icon, 18) :
                   <span className="mly-selected-placeholder" aria-hidden="true">{row.code.slice(row.code.lastIndexOf('--') + 2)}</span>}
                 <span className="mly-selected-chip-close" aria-hidden="true">×</span>
               </button>
             </li>;
           })}
+          {!selectedExpanded && selectedRows.length > previewCount && <li>
+            <button type="button" className="mly-selected-chip" style={{justifyContent:'center'}}
+              aria-label={owned('Expand selected thumbnails')} onClick={()=>{
+                menu.current?.querySelector<HTMLButtonElement>('.mly-selected-disclosure')?.focus();
+                setSelectedExpanded(true);
+              }}>
+              +{numbers.format(selectedRows.length - previewCount)}
+            </button>
+          </li>}
         </ul>
       </div>}
       {thumbnailError && thumbnailCodes.length > 0 && <button type="button" className="mly-text-action" style={action}
@@ -289,17 +372,17 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
             onClick={()=>setAreaRetry(value=>value+1)}>{owned('Retry scan')}</button>}
         </div> : !matches.length ? <span role="status">{t('featureNoCategoryMatches')}</span> : visibleRows.map(row=><label className="mly-category-option" key={row.code} title={row.code}>
           <input type="checkbox" aria-label={row.duplicate?`${row.option.label} (${row.code})`:row.option.label} checked={draft===null || draft.has(row.code)} onChange={()=>toggle(row.code)}/>
-          <span className="mly-category-icon" aria-hidden="true">{(row.option.iconUrl || thumbnails.get(row.code)) && <img src={row.option.iconUrl || thumbnails.get(row.code)} alt="" width="20" height="20"/>}</span><span className="mly-category-option-text" style={{minWidth:0}}>{row.option.label}{row.duplicate && <small style={{display:'block',fontSize:9,opacity:.7}}>{row.code}</small>}</span>
+          <span className="mly-category-icon" aria-hidden="true">{thumbnail(row.option.iconUrl || thumbnails.get(row.code), 20)}</span><span className="mly-category-option-text" style={{minWidth:0}}>{group && row.option.label.startsWith(groupNames[group]+': ') ? row.option.label.slice(groupNames[group].length+2) : row.option.label}<small className={row.duplicate?'':'mly-category-code'} style={{display:'block',fontSize:9,opacity:.7}}>{row.code}</small></span>
         </label>)}
       </div>
-      <div className="mly-category-pagination" style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) auto minmax(0,1fr)',alignItems:'stretch',gap:6,flexShrink:0}}>
+      {matches.length > PAGE_SIZE && <div className="mly-category-pagination" style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) auto minmax(0,1fr)',alignItems:'stretch',gap:6,flexShrink:0}}>
         <button type="button" className="mly-text-action" style={action} disabled={currentPage===0} onClick={()=>{setPage(currentPage-1);if(menu.current)menu.current.querySelector('.mly-category-options')!.scrollTop=0;}}>{t('featurePreviousPage')}</button>
         <small style={{display:'flex',alignItems:'center',justifyContent:'center',textAlign:'center'}}>{t('featureCategoryPage',{start:numbers.format(matches.length?offset+1:0),end:numbers.format(Math.min(offset+PAGE_SIZE,matches.length)),total:numbers.format(matches.length)})}</small>
         <button type="button" className="mly-text-action" style={action} disabled={offset+PAGE_SIZE>=matches.length} onClick={()=>{setPage(currentPage+1);if(menu.current)menu.current.querySelector('.mly-category-options')!.scrollTop=0;}}>{t('featureNextPage')}</button>
-      </div>
+      </div>}
       <div className="mly-category-actions" style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:6,paddingTop:6,borderTop:'1px solid var(--mly-theme-border, #ffffff18)',flexShrink:0}}>
         <button type="button" className="mly-text-action" style={action} onClick={()=>close(true)}>{t('uiCancel')}</button>
-        <button type="button" className="mly-text-action" style={{...action,background:'var(--mly-theme-selected, #286744)',opacity:dirty?1:.55}} disabled={!dirty} onClick={()=>onChange(selection===null?null:Object.freeze([...selection]))}>{t('featureApplySelection')}</button>
+        <button type="button" className="mly-text-action" style={{...action,background:'var(--mly-theme-selected, #286744)',opacity:dirty?1:.65}} aria-label={t('featureApplySelection')} disabled={!dirty} onClick={()=>onChange(selection===null?null:Object.freeze([...selection]))}>{t('featureApplySelection')}{draft && ' ('+numbers.format(draft.size)+')'}</button>
       </div>
     </div>,trigger.current?.ownerDocument.fullscreenElement || trigger.current?.ownerDocument.body || document.body)}
   </div>;

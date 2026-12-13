@@ -253,6 +253,16 @@ export class TurboSpatialIndex {
 }
 
 export class TurboIndexCache {
+  // Keep at most two small parsed readers per cache. Feature properties are
+  // still read on demand. Indexed coordinates, projections and filters stay live.
+  private readers = new Map<TurboSpatialIndex, { length:number; feature(i:number):any }>();
+  reader(index: TurboSpatialIndex) { return this.readers.get(index); }
+  remember(key: string, index: TurboSpatialIndex, layer: { length:number; feature(i:number):any }): void {
+    if (this.entries.get(key) !== index || index.buffer.byteLength > 128 * 1024 || layer.length > 6000) return;
+    this.readers.delete(index);
+    if (this.readers.size >= 2) this.readers.delete(this.readers.keys().next().value!);
+    this.readers.set(index,layer);
+  }
   private entries = new Map<string, TurboSpatialIndex>();
   private bytes = 0;
   readonly limit: number;
@@ -267,16 +277,17 @@ export class TurboIndexCache {
     if (bytes > this.limit) return false;
     while (this.entries.size && (this.bytes + bytes > this.limit || this.entries.size >= 8)) {
       const key = this.entries.keys().next().value!;
+      this.readers.delete(this.entries.get(key)!);
       this.bytes -= this.entries.get(key)!.byteLength; this.entries.delete(key);
     }
     return true;
   }
   set(key: string, value: TurboSpatialIndex): void {
     const old = this.entries.get(key);
-    if (old) { this.bytes -= old.byteLength; this.entries.delete(key); }
+    if (old) { this.readers.delete(old); this.bytes -= old.byteLength; this.entries.delete(key); }
     if (this.reserve(value.byteLength)) { this.entries.set(key, value); this.bytes += value.byteLength; }
   }
-  clear(): void { this.entries.clear(); this.bytes = 0; }
+  clear(): void { this.readers.clear(); this.entries.clear(); this.bytes = 0; }
 }
 
 

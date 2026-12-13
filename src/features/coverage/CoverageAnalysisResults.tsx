@@ -76,11 +76,13 @@ export const CoverageAnalysisResults: React.FC<CoverageAnalysisResultsProps> = p
                         <div className="mly-coverage-tier-label" style={coverageResultsTierLabelGroupStyle}>
                           <div style={getCoverageResultsTierDotStyle(color)} />
                           <span style={coverageResultsTierLabelStyle}>{label}</span>
-                          <span style={coverageResultsTierAgeStyle}>{age}</span>
                         </div>
                         <span className="mly-coverage-tier-percent" style={coverageResultsTierPercentStyle}>{pct}%</span>
                       </div>
-                      <div style={coverageResultsTierDistanceStyle}>{km}  {t('uiKm')} </div>
+                      <div style={coverageResultsTierDistanceStyle}>
+                        {age && <span style={coverageResultsTierAgeStyle}>{age}</span>}
+                        <span style={{ marginInlineStart: "auto" }}>{km} {t('uiKm')}</span>
+                      </div>
                     </div>
                   );
 

@@ -7,3 +7,40 @@ test('changed filters cancel the old task and retain the newer pending owner',as
 test('resolving the creator ID does not change the input identity of a pending task',async()=>{const w=fixture();w.state.turboFilterUsername='user';const a=w.enableTurboCoverageLayer();await tick();w.filters={creatorId:42};const b=w.enableTurboCoverageLayer('user');assert.equal(w._turboRequestCount,1);w.calls[0].resolve();await Promise.all([a,b]);});
 for(const kind of ['username','color','token','view','map','aborted'])test(`${kind} change starts a distinct task`,async()=>{const w=fixture(),a=w.enableTurboCoverageLayer();await tick();if(kind==='username')w.state.turboFilterUsername='other';if(kind==='color')w.state.turboColorByDate=true;if(kind==='token')w.accessToken='replacement';if(kind==='view')w.state.jimuMapView={view:{...w.state.jimuMapView.view}};if(kind==='map')w.state.jimuMapView.view.map={findLayerById:()=>w.turboCoverageLayer};if(kind==='aborted')w._turboAbortController.abort();const b=w.enableTurboCoverageLayer();assert.equal(w._turboRequestCount,2);w.calls[0].resolve();await a;await tick();assert.equal(w.calls.length,2);w.calls[1].resolve();await b;});
 test('settled loads can be retried rather than remaining permanently memoized',async()=>{const w=fixture(),a=w.enableTurboCoverageLayer();await tick();w.calls[0].resolve();await a;const b=w.enableTurboCoverageLayer();await tick();assert.equal(w.calls.length,2);w.calls[1].resolve();await b;});
+
+function creatorResolver(fetch) {
+  const code = fs.readFileSync(path.join(__dirname, '../src/features/coverage/creatorLookup.ts'), 'utf8');
+  const mod = {};
+  new Function('exports','require','fetch',ts.transpileModule(code, {
+    compilerOptions: {target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}
+  }).outputText)(mod, () => ({GRAPH_API:{BASE:'test'}}), fetch);
+  return mod.resolveCreatorId;
+}
+test('creator lookup joins within a widget and stale token completions cannot overwrite cache', async () => {
+  const requests = [], cache = new Map();
+  const resolve = creatorResolver(() => {
+    const task = deferred();
+    requests.push(task);
+    return task.promise;
+  });
+  const response = id => ({ok:true,json:async()=>({data:[{creator:{id}}]})});
+  const old = resolve('demo','old',cache), joined = resolve('demo','old',cache);
+  const next = resolve('demo','new',cache);
+  assert.equal(requests.length,2);
+  requests[1].resolve(response(2));
+  assert.equal(await next,2);
+  requests[0].resolve(response(1));
+  assert.deepEqual(await Promise.all([old,joined]),[1,1]);
+  assert.equal(await resolve('demo','new',cache),2);
+  assert.equal(requests.length,2);
+});
+test('failed creator transport releases the pending slot and negative responses stay cached', async () => {
+  let count = 0;
+  const cache = new Map();
+  const resolve = creatorResolver(async () => {
+    if (++count === 1) throw Error('offline');
+    return {ok:false};
+  });
+  for (let i=0;i<3;i++) assert.equal(await resolve('demo','token',cache),null);
+  assert.equal(count,2);
+});

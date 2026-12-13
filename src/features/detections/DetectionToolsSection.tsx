@@ -25,7 +25,7 @@ export const DetectionToolsSection: React.FC<DetectionToolsSectionProps> = ({ tr
               aria-busy={mapFeatureExportLoading}
               style={detectionExportButtonStyle}
             >
-              <Icons.Download size={12} color="#ffffff" />
+              <Icons.Download size={12} color="currentColor" />
               <span style={detectionExportLabelStyle}>{mapFeatureExportLoading ? t('uiExporting') : t('uiExportArea')}</span>
             </button>
           )}

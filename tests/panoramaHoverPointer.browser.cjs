@@ -28,6 +28,8 @@ async function main() {
     const result = await page.evaluate(({ coneCode, hoverCode }) => {
       const cone = {};
       new Function('exports', 'require', coneCode)(cone, name => {
+        if (name === '../../utils/constants') return {ZOOM:{TILE_FETCH:14}};
+        if (name === '../coverage/nativeCoverageAlignment') return {nativeCoverageOffsetMeters:z=>2*Math.PI*6378137/(2**z*4096)*.25};
         if (name === './SelectionPulse') return { renderedGroundPoint: () => { throw Error('Unexpected ground lookup'); } };
         throw Error('Unexpected dependency: ' + name);
       });

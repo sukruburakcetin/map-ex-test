@@ -19,7 +19,11 @@ export class PointCloudKeyboard {
   }
 
   keyDown(event: KeyboardEvent): void {
-    if (!this.accepts(event)) return;
+    if (!this.accepts(event) || event.defaultPrevented || event.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.isContentEditable || target?.closest?.('select, [role="textbox"], [role="combobox"], [role="searchbox"]')) return;
+    if (event.repeat && /^[cx]$/i.test(event.key)) return;
 
     const handled = this.host.calibration.keyDown(event.key, event.shiftKey);
     switch (event.key.toLowerCase()) {

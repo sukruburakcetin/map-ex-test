@@ -68,40 +68,79 @@ export function cropSpriteImage(
   return canvas.toDataURL();
 }
 
-/** Share one atlas decode and retain only recently used thumbnails. Failed loads can be retried. */
-export function deferredSpriteThumbnails(url: string, metadata: Record<string, SpriteMeta>) {
-  let image: Promise<HTMLImageElement> | undefined;
-  const cache = new Map<string, string>();
-  return async (codes: readonly string[], signal: AbortSignal): Promise<ReadonlyMap<string, string>> => {
-    const icons = new Map<string, string>();
-    const missing: string[] = [];
-    for (const code of codes) {
-      const icon = cache.get(code);
-      if (icon) {
-        cache.delete(code);
-        cache.set(code, icon);
-        icons.set(code, icon);
-      } else if (Object.prototype.hasOwnProperty.call(metadata, code)) missing.push(code);
+// Only retain pending work. Browser caching handles subsequent visits without
+// pinning another decoded 2x atlas in the widget.
+type SpritePair = { image: HTMLImageElement; json: Record<string, SpriteMeta> };
+const pendingPairs = new Map<string, Promise<SpritePair>>();
+
+export function loadScaleSprites(base: string, ratio: 1 | 2, pngOnly: boolean): Promise<SpritePair> {
+  const path = base + (ratio === 2 ? '@2x' : '');
+  const key = path + (pngOnly ? '.png' : '.webp');
+  const pending = pendingPairs.get(key);
+  if (pending) return pending;
+  const task = Promise.all([
+    loadSpriteMetadata(path + '.json'),
+    pngOnly ? loadImage(key) : loadImage(key).catch(() => loadImage(path + '.png'))
+  ]).then(([json, image]) => {
+    const size = 32 * ratio;
+    const cells = Object.values(json);
+    if (!cells.length || cells.some(cell => !cell || cell.pixelRatio !== ratio ||
+        cell.width !== size || cell.height !== size || !Number.isInteger(cell.x) ||
+        !Number.isInteger(cell.y) || cell.x < 0 || cell.y < 0 ||
+        cell.x + size > image.naturalWidth || cell.y + size > image.naturalHeight)) {
+      throw new Error('Sprite metadata does not match the requested resolution.');
     }
-    if (!missing.length || signal.aborted) return icons;
-    image ??= loadImage(url).catch(error => { image = undefined; throw error; });
-    const atlas = await image;
-    for (let i = 0; i < missing.length && !signal.aborted; i++) {
-      if (i && i % 8 === 0) {
-        await new Promise(resolve => setTimeout(resolve, 0));
-        if (signal.aborted) break;
-      }
-      const code = missing[i];
+    return {image, json};
+  }).finally(() => pendingPairs.delete(key));
+  pendingPairs.set(key, task);
+  return task;
+}
+
+/** CSS coordinates are in atlas cells, independent of the list or chip size. */
+export interface SpriteThumbnail {
+  url: string;
+  column: number;
+  row: number;
+  columns: number;
+  rows: number;
+}
+
+interface SpriteSheet { url: string; width: number; height: number }
+// Store dimensions, never image elements. Failed loads are retryable.
+const sheets = new Map<string, Promise<SpriteSheet>>();
+
+export function resolveSpriteSheet(url: string): Promise<SpriteSheet> {
+  const existing = sheets.get(url);
+  if (existing) return existing;
+  const pending = new Promise<SpriteSheet>((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve({url, width: img.naturalWidth, height: img.naturalHeight});
+    img.onerror = reject;
+    img.src = url;
+  }).catch(error => {
+    if (url.endsWith('.webp')) return resolveSpriteSheet(url.slice(0, -5) + '.png');
+    throw error;
+  }).catch(error => { sheets.delete(url); throw error; });
+  sheets.set(url, pending);
+  return pending;
+}
+
+export function deferredSpriteThumbnails(url: string, metadata: Record<string, SpriteMeta>) {
+  return async (codes: readonly string[], signal: AbortSignal): Promise<ReadonlyMap<string, SpriteThumbnail>> => {
+    const icons = new Map<string, SpriteThumbnail>();
+    const known = codes.filter(code => Object.prototype.hasOwnProperty.call(metadata, code));
+    if (signal.aborted || !known.length) return icons;
+    const atlas = await resolveSpriteSheet(url);
+    if (signal.aborted) return icons;
+    for (const code of known) {
       const rect = metadata[code];
-      if (![rect.x, rect.y, rect.width, rect.height].every(Number.isInteger) || rect.x < 0 || rect.y < 0 ||
-          rect.width <= 0 || rect.height <= 0 || rect.x + rect.width > atlas.naturalWidth ||
-          rect.y + rect.height > atlas.naturalHeight) continue;
-      try {
-        const icon = cache.get(code) ?? cropSpriteImage(atlas, rect);
-        cache.set(code, icon);
-        icons.set(code, icon);
-        if (cache.size > 160) cache.delete(cache.keys().next().value!);
-      } catch { /* Keep this category selectable when a thumbnail cannot be cropped. */ }
+      if (!rect) continue;
+      const {x,y,width,height} = rect;
+      if (![x,y,width,height].every(Number.isInteger) || x < 0 || y < 0 ||
+          width <= 0 || height <= 0 || x + width > atlas.width || y + height > atlas.height) continue;
+      icons.set(code, {url: atlas.url, column: x / width, row: y / height,
+        columns: atlas.width / width, rows: atlas.height / height});
     }
     return icons;
   };
@@ -237,4 +276,27 @@ export async function loadSpriteOptions(
   }
 
   return options;
+}
+
+/** A local catalog thumbnail. No canvas crops or data URLs. */
+export function paintDetectionIcon(node: HTMLElement, sprite: SpriteThumbnail, size: number): void {
+  node.style.cssText = `display:inline-block;flex:none;width:${size}px;height:${size}px;background-repeat:no-repeat`;
+  node.style.backgroundImage = `url(${JSON.stringify(sprite.url)})`;
+  node.style.backgroundPosition = `${-sprite.column * size}px ${-sprite.row * size}px`;
+  node.style.backgroundSize = `${sprite.columns * size}px ${sprite.rows * size}px`;
+}
+
+// Keep metadata only. A standard-density preview requests the larger atlas
+// only when explicitly enlarged or when the map already uses large icons.
+const previewIndexes = new Map<string, Promise<Record<string, SpriteMeta>>>();
+export async function detailedDetectionIcon(base: string, code: string, signal: AbortSignal) {
+  const path = base + '@2x';
+  let index = previewIndexes.get(path);
+  if (!index) {
+    index = loadSpriteMetadata(path + '.json').catch(error => { previewIndexes.delete(path); throw error; });
+    previewIndexes.set(path, index);
+  }
+  const metadata = await index;
+  if (signal.aborted) return;
+  return (await deferredSpriteThumbnails(path + '.webp', metadata)([code], signal)).get(code);
 }

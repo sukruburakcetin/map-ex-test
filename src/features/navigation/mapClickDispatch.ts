@@ -35,6 +35,7 @@ export interface PreparedMapClick {
 /** Click-only capabilities. Live getters preserve post-await owner/filter checks without exposing widget state. */
 export interface MapClickHost {
   readonly view: ClickView;
+  beginPick?(start: number): ((stage: string) => void) | undefined;
   prepare(event: __esri.ViewClickEvent): PreparedMapClick | undefined;
   readonly currentView: ClickView | undefined;
   readonly routePickMode: 'start' | 'end' | null;
@@ -132,18 +133,45 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
   host.setState({ clickLon: point.longitude, clickLat: point.latitude });
 
   try {
-    const responsePromise = coverageClickHitTest(!!pointPreviewAtClick, {
+    const mark = host.beginPick?.(clickStartedAt);
+    const displayedPreview = !!coveragePreviewAtClick?.attributes?.turbo_displayed_preview;
+    // A visible, owner-checked regional thumbnail already wins over the active
+    // route below. A representative ID alone still needs ordinary SDK picking.
+    const resolved = !!pointPreviewAtClick || (displayedPreview && !!coveragePreviewAtClick?.attributes?.image_id &&
+      view.stationary === true && !view.interacting && coverageClickCurrent());
+    const priority = {
       sharedNotes: !!host.sharedNotesLayer || host.fieldNotes.hasPickTargets,
       pointCloud: !!host.pointCloudMapLayer?.layer,
       places: !!host.placesActive,
       detectionFeatures: !!host.objectLayer || !!host.signLayer || !!host.nerfLayer,
-    }, hitTest);
+    };
+    let sdkStage = 'sdkSkipped';
+    const pickCompetitors = () => {
+      sdkStage = 'sdkFull';
+      // Notes and Places can own multiple layers or individual graphics.
+      if (!resolved || priority.sharedNotes || priority.places) return hitTest();
+      const include = [host.pointCloudMapLayer?.layer, host.objectLayer, host.signLayer, host.nerfLayer]
+        .filter(Boolean) as __esri.Layer[];
+      if (!include.length) return hitTest();
+      sdkStage = 'sdkScoped';
+      // Keep SDK ordering among competing layers. Fall back for older SDKs.
+      try {
+        return view.hitTest(evt, { include }).catch(error => {
+          if (!clickCurrent() || !coverageClickCurrent()) throw error;
+          sdkStage = 'sdkFallback';
+          return hitTest();
+        });
+      } catch { sdkStage = 'sdkFallback'; return hitTest(); }
+    };
+    mark?.('prepare');
+    const responsePromise = coverageClickHitTest(resolved, priority, pickCompetitors);
     if (typeof (evt as any).defer === 'function' && (host.trafficSignsActive || host.objectsActive) && (host.sharedNotesLayer || host.fieldNotes.hasPickTargets)) {
       deferNoteObjectPopup(evt as any, responsePromise, hit => hit.results.some((result: any) =>
         (!!host.sharedNotesLayer && (result.layer || result.graphic?.layer) === host.sharedNotesLayer) ||
         (result.graphic && !!host.fieldNotes.noteForGraphic(result.graphic))), clickCurrent);
     }
     const response = await responsePromise;
+    mark?.(sdkStage);
     if (!clickCurrent()) return;
     const enterpriseNoteHit = response.results.find((result: any) => (result.layer || result.graphic?.layer) === host.sharedNotesLayer);
     if (enterpriseNoteHit && (enterpriseNoteHit as any).graphic) {
@@ -208,7 +236,6 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
 
     // A valid individual image preview owns this click. Otherwise blue route
     // navigation keeps its existing exact-point/nearest-loaded-frame behavior.
-    const displayedPreview = !!coveragePreviewAtClick?.attributes?.turbo_displayed_preview;
     if ((pointPreviewAtClick || displayedPreview) && !coverageClickCurrent()) return;
     const sequenceHits = response.results.filter((r: any) => r.graphic &&
       ((r.graphic as any).__isSequenceOverlay || (r.graphic as any).__isActiveSequencePoint) &&
@@ -235,6 +262,7 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
       }
       if (imageId) {
         if (!clickCurrent()) return;
+        mark?.('route');
         await host.loadSequenceById(seqId, imageId, { lon: point.longitude, lat: point.latitude }, false, false, clickStartedAt);
         return;
       }
@@ -249,8 +277,10 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
     host.featureAbort?.abort();
     const featureController = new AbortController(); host.featureAbort = featureController;
     // Native detection tiles need a local pick only while a detection mode is active.
+    mark?.('priorityChecks');
     const selectedFeature = featureHit || (host.objectsActive || host.trafficSignsActive
       ? await host.pickMapFeature({ x: evt.x, y: evt.y }, view, featureController.signal) : null);
+    mark?.('detections');
     if (!clickCurrent() || featureController.signal.aborted) return;
     if (selectedFeature && (selectedFeature as any).graphic) {
       host.openPickedMapDetection(selectedFeature);
@@ -272,7 +302,13 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
       host.coverageAbort?.abort();
       const pickController = new AbortController();
       host.coverageAbort = pickController;
-      const picked = coveragePreviewAtClick || await host.pickTurboGraphic({ x: evt.x, y: evt.y }, view, pickController.signal) || await host.pickTurboRepresentative({ x: evt.x, y: evt.y }, view, pickController.signal);
+      let picked = coveragePreviewAtClick || await host.pickTurboGraphic({ x: evt.x, y: evt.y }, view, pickController.signal);
+      mark?.(coveragePreviewAtClick ? 'previewReuse' : 'coveragePoint');
+      if (!picked) {
+        if (!coverageClickCurrent() || pickController.signal.aborted) return;
+        picked = await host.pickTurboRepresentative({ x: evt.x, y: evt.y }, view, pickController.signal);
+        mark?.('representative');
+      }
       if (!coverageClickCurrent() || pickController.signal.aborted) return;
       turboHits = picked ? [{ graphic: picked, layer: host.coverageLayer } as any] : [];
       if (turboHits.length > 0) {
@@ -313,6 +349,7 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
 
             if (!seqId || seqId === "" || seqId === "undefined") {
               try {
+                mark?.('beforeSequence');
                 const resp = await fetch(`${GRAPH_API.BASE}/${imageId}?fields=sequence`, {
                   headers: { Authorization: `OAuth ${host.accessToken}` },
                   signal: pickController.signal,
@@ -322,6 +359,7 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
                   if (!coverageClickCurrent() || pickController.signal.aborted) return;
                   seqId = data.sequence;
                   safeGraphic.attributes.sequence_id = seqId;
+                  mark?.('sequenceMetadata');
                 }
               } catch (err) {
                 return;
@@ -353,6 +391,7 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
                 host.updateTurboPickWarning();
                 host.setState({ coverageFrameResolving: true });
                 try {
+                  mark?.('beforeFrame');
                   const nearby = await host.ensureCoverageFrameLookup().resolve(view, String(seqId), location, pickController.signal);
                   if (!coverageClickCurrent() || pickController.signal.aborted || host.coverageAbort !== pickController) return;
                   if (!nearby) {
@@ -360,6 +399,7 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
                     return;
                   }
                   imageId = nearby;
+                  mark?.('frameLookup');
                 } catch (error) {
                   if (!coverageClickCurrent() || pickController.signal.aborted || host.coverageAbort !== pickController) return;
                   host.updateTurboPickWarning((error as any)?.name === "TimeoutError"
@@ -378,6 +418,7 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
               }
               const anchor = host.getCoverageDisplayPosition(String(imageId), point.longitude, point.latitude);
               host.drawClickRipple(anchor.lon, anchor.lat);
+              mark?.('finalize');
               await host.loadSequenceById(seqId, imageId, { lon: anchor.lon, lat: anchor.lat }, !!attrs.turbo_representative && !regionalLine && !displayedPreview, false, clickStartedAt,
                 pointPreviewAtClick && String(imageId) === String(pointPreviewAtClick.attributes.image_id) ? prepared.panoramaBearing : undefined);
               return;

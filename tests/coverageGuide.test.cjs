@@ -60,7 +60,8 @@ test('coverage guide retains live status, input hints, focus bindings and action
   assert.ok(nodes(status).some(node => node.type === 'animateTransform'));
   assert.deepEqual(find('className', 'mly-coverage-mouse-hint').children, ['Click']);
   assert.deepEqual(find('className', 'mly-coverage-touch-hint').children, ['Tap']);
-  assert.equal(find('className', 'mly-coverage-filter-hint').props.title, 'Creator · Panoramas');
+  assert.equal(find('className', 'mly-coverage-filter-count').type, 'summary');
+  assert.deepEqual(nodes(find('className', 'mly-coverage-filters')).filter(n => n.type === 'bdi').flatMap(n => n.children), ['Creator', 'Panoramas']);
 
   const help = find('className', 'mly-coverage-help-button');
   const dialog = find('role', 'dialog');
@@ -95,4 +96,11 @@ test('image error can render independently of the guide, with retry gated by ava
   assert.equal(closed.find('role', 'dialog'), undefined);
   assert.equal(closed.find('role', 'alert'), undefined);
   assert.equal(closed.find('className', 'mly-coverage-help-button').props['aria-expanded'], false);
+});
+
+test('overview help is specific to unfiltered overview guidance', () => {
+  for (const overviewHint of [true,false]) {
+    const {tree}=render({stage:'overview',selectionError:undefined,status:{text:'Map',action:'show',label:'Find imagery',overviewHint}});
+    assert.equal(tree.some(n=>n.type==='p' && n.children.includes('uiOpenOverviewPoint')),overviewHint);
+  }
 });

@@ -14,6 +14,7 @@ export interface CoverageGuideStatus {
   label?: string;
   busy?: boolean;
   shortLabel?: string;
+  overviewHint?: boolean;
 }
 
 interface CoverageGuideProps {
@@ -24,6 +25,7 @@ interface CoverageGuideProps {
   version?: string;
   status: CoverageGuideStatus;
   stage?: CoverageGuideStage;
+  exploringFeatures?: boolean;
   settings: string[];
   mouseHint: string;
   touchHint: string;
@@ -75,7 +77,7 @@ function nextCoverageStep(status: CoverageGuideStatus, stage: CoverageGuideStage
 
 /** Embedded coverage status, explorer help, and imagery-selection feedback. */
 export function CoverageGuide({
-  t, visible, version, status, stage = "points", settings, mouseHint, touchHint, helpOpen, helpId, helpButtonRef, helpPanelRef,
+  t, visible, version, status, stage = "points", exploringFeatures, settings, mouseHint, touchHint, helpOpen, helpId, helpButtonRef, helpPanelRef,
   usesOverture, usesOpenStreetMap, travelMethodFiltered, turboActive, noticesHidden, warningVisible, warningMessage, selectionError, canRetry,
   onAction, onToggleHelp, onCloseHelp, onHideNotices, onRetryImage, onDismissImageError,
 }: CoverageGuideProps) {
@@ -83,6 +85,10 @@ export function CoverageGuide({
   const filtersLabel = settings.length ? t('appCoverageFilterCount', { count: settings.length }) : undefined;
   const helpLabel = t('appCoverageHelp');
   const action = status.action;
+  // Keep the guide useful when the compact bar hides pointer instructions.
+  const showInputHint = helpOpen && !status.busy && !selectionError && mouseHint && touchHint &&
+    (action === "data" || ((!action || action === "zoom" || action === "show") &&
+      (exploringFeatures || (turboActive && (stage === "points" || stage === "sequences")))));
   const shortLabel = action === "show" ? status.shortLabel ?? t("appZoomCloser") : undefined;
   return (
     <React.Fragment>
@@ -91,7 +97,7 @@ export function CoverageGuide({
         <div className="mly-coverage-notice" style={coverageNoticeStyles.container}>
           <img className="mly-coverage-logo" src={MAPILLARY_IMAGE} alt="" aria-hidden="true" style={coverageNoticeStyles.statusIcon} />
           <div role="status" aria-live="polite" aria-atomic="true" style={coverageNoticeStyles.status}>
-            {status.busy && <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style={guideStyles.busyIcon}>
+            {status.busy && <svg className="mly-coverage-busy" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style={guideStyles.busyIcon}>
               <circle cx="8" cy="8" r="6" fill="none" stroke="#436052" strokeWidth="2" />
               <path d="M8 2 A6 6 0 0 1 14 8" fill="none" stroke="#91d9b5" strokeWidth="2" strokeLinecap="round">
                 <animateTransform attributeName="transform" type="rotate" from="0 8 8" to="360 8 8" dur="0.9s" repeatCount="indefinite" />
@@ -141,20 +147,33 @@ export function CoverageGuide({
         <div className="mly-image-selection-alert" role="alert">
           <div className="mly-image-selection-message"><OwnedMessage source={selectionError} /></div>
           <div className="mly-image-selection-actions">
-            {canRetry && <button className="mly-text-action" type="button" onClick={onRetryImage}> {t('appRetryImage')} </button>}
+            {canRetry && <button className="mly-text-action mly-retry-image" type="button" onClick={onRetryImage}> {t('appRetryImage')} </button>}
             <button className="mly-text-action" type="button" aria-label={t('appDismissImageError')} onClick={onDismissImageError}> {t('appDismiss')} </button>
           </div>
         </div>
       )}
       {visible && helpOpen && (
-        <div id={helpId} className="mly-coverage-help" role="dialog" aria-label={t('appCoverageHelp')} aria-modal="false" tabIndex={-1} ref={helpPanelRef} onKeyDown={event => { if (event.key === "Escape") onCloseHelp(); }} style={coverageNoticeStyles.helpPanel}>
+        <div id={helpId} className="mly-coverage-help" role="dialog" aria-label={t('appCoverageHelp')} aria-modal="false" tabIndex={-1} ref={helpPanelRef} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation?.(); onCloseHelp(); } }} style={coverageNoticeStyles.helpPanel}>
           <div style={guideStyles.helpHeader}>
             <h2 className="mly-coverage-help-title"><OwnedMessage source="Map and imagery guide" /></h2>
             <button type="button" aria-label={t('appCloseCoverageHelp')} onClick={onCloseHelp} style={coverageNoticeStyles.close}>×</button>
           </div>
           <section className="mly-coverage-next">
             <h3><OwnedMessage source="What to do now" /></h3>
-            <p><OwnedMessage source={nextCoverageStep(status, stage, turboActive)} /></p>
+            {stage === "overview" && status.overviewHint && !status.busy && <p>{t("uiOpenOverviewPoint")}</p>}
+            <p>{selectionError && !status.busy && !action
+              ? t('appSelectAnotherPointToExplore')
+              : showInputHint ? <>
+                  <span className="mly-coverage-mouse-hint">{mouseHint}</span>
+                  <span className="mly-coverage-touch-hint">{touchHint}</span>
+                </>
+              : <OwnedMessage source={nextCoverageStep(status, stage, turboActive)} />}</p>
+            {action && status.label && !status.busy && (
+              <button type="button" className="mly-guide-next-action" onClick={() => {
+                onCloseHelp();
+                onAction(action);
+              }}>{status.label}</button>
+            )}
           </section>
           <section className="mly-coverage-bar-explained">
             <h3><OwnedMessage source="Reading the bottom bar" /></h3>

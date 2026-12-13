@@ -23,8 +23,8 @@ export interface LassoView { destroyed?: boolean; map?: unknown; }
 export interface LassoLayer { destroyed?: boolean; }
 export interface PointCloudLassoDependencies<L, V> {
   startPolygon(point: LassoVertex): void;
-  appendPoint(point: LassoVertex): void;
-  complete(): void;
+  previewPolygon(points: LassoVertex[]): void;
+  complete(points: LassoVertex[]): void;
   readTarget(): { layer: L; view: V } | null;
   readObjectIds(): number[];
   whenLayerView(view: V, layer: L): PromiseLike<LassoLayerView>;
@@ -35,7 +35,8 @@ export interface PointCloudLassoDependencies<L, V> {
  * the runtime adapters; numerical projection has its own pure feature entry point.
  */
 export class PointCloudLasso<L extends LassoLayer, V extends LassoView> {
-  private gesture: { target: LassoPointerTarget; pointerId: number } | null = null;
+  private frame: number | null = null;
+  private gesture: { points: LassoVertex[]; target: LassoPointerTarget; pointerId: number } | null = null;
   private handle: LassoHighlightHandle | null = null;
   private revision = 0;
   private highlightWatch: LassoHighlightHandle | null = null;
@@ -46,29 +47,48 @@ export class PointCloudLasso<L extends LassoLayer, V extends LassoView> {
   start(event: LassoPointerEvent): void {
     event.preventDefault();
     this.cancelGesture();
-    this.gesture = { target: event.currentTarget, pointerId: event.pointerId };
     const rect = event.currentTarget.getBoundingClientRect();
-    this.dependencies.startPolygon([event.clientX - rect.left, event.clientY - rect.top]);
+    const point: LassoVertex = [event.clientX - rect.left, event.clientY - rect.top];
+    this.gesture = { target: event.currentTarget, pointerId: event.pointerId, points: [point] };
+    this.dependencies.startPolygon(point);
     try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch (_) {}
   }
 
-  /** Append only events belonging to the active pointer; React performs the functional append. */
+  /** Keep all CSS-pixel samples but publish at most one immutable preview per frame. */
   move(event: LassoPointerEvent): void {
     if (!this.gesture || this.gesture.pointerId !== event.pointerId || this.gesture.target !== event.currentTarget) return;
     event.preventDefault();
     const rect = event.currentTarget.getBoundingClientRect();
-    this.dependencies.appendPoint([event.clientX - rect.left, event.clientY - rect.top]);
+    const gesture = this.gesture;
+    gesture.points.push([event.clientX - rect.left, event.clientY - rect.top]);
+    if (this.frame !== null) return;
+    if (typeof requestAnimationFrame !== "function") {
+      this.dependencies.previewPolygon(gesture.points.slice());
+      return;
+    }
+    this.frame = requestAnimationFrame(() => {
+      if (this.gesture !== gesture) return;
+      this.frame = null;
+      this.dependencies.previewPolygon(gesture.points.slice());
+    });
   }
 
   /** Release capture before computing selection. Duplicate/up-leave events cannot complete twice. */
   end(event: LassoPointerEvent): void {
     if (!this.gesture || this.gesture.pointerId !== event.pointerId || this.gesture.target !== event.currentTarget) return;
-    this.cancelGesture(); this.dependencies.complete();
+    // Publish the full gesture at pointer-up priority, even if a preview is still queued.
+    const points = this.gesture.points;
+    this.cancelGesture();
+    this.dependencies.complete(points);
   }
 
   /** Cancel on clear/viewer replacement/teardown without committing an unfinished polygon. */
   cancelGesture(): void {
     const gesture = this.gesture; this.gesture = null;
+    if (this.frame !== null) {
+      cancelAnimationFrame(this.frame);
+      this.frame = null;
+    }
     if (!gesture) return;
     try {
       if (gesture.target.hasPointerCapture?.(gesture.pointerId)) gesture.target.releasePointerCapture?.(gesture.pointerId);

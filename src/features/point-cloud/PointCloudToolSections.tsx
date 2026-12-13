@@ -59,12 +59,17 @@ export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ 
             </div>
 ); };
 
-export type PointCloudLassoToolsProps = Pick<InfoBoxProps, 'isLassoMode' | 'onToggleLassoMode' | 'onClearLasso'>;
+export type PointCloudLassoToolsProps = Pick<InfoBoxProps, 'isLassoMode' | 'hasLassoDrawing' | 'lassoSelectionCount' | 'onToggleLassoMode' | 'onClearLasso'>;
 
 /** Show lasso instructions and forward toggle/clear actions; drawing and selection stay runtime-owned.
  * InfoBox retains the point-cloud visibility guard. No tool state or event subscriptions are owned here.
  */
-export const PointCloudLassoTools: React.FC<PointCloudLassoToolsProps> = ({ isLassoMode, onToggleLassoMode, onClearLasso }) => { const { t, locale } = useWidgetLocale(); return (
+export const PointCloudLassoTools: React.FC<PointCloudLassoToolsProps> = ({
+  isLassoMode, hasLassoDrawing, lassoSelectionCount, onToggleLassoMode, onClearLasso,
+}) => {
+  const { t } = useWidgetLocale();
+  const completed = lassoSelectionCount != null;
+  return (
 <div
               className="mly-cloud-tool-card"
               style={cloudLassoPanelStyle(isLassoMode)}
@@ -95,12 +100,19 @@ export const PointCloudLassoTools: React.FC<PointCloudLassoToolsProps> = ({ isLa
 
               {isLassoMode && (
                 <div style={cloudToolHelpStyle}>
-                   {t('uiDrawOnImageToSelect')} <button className="mly-text-action"
-                    onClick={onClearLasso}
-                    data-cloud-clear=""
-                    style={cloudToolClearStyle}
-                  >
-                     {t('uiClear')} </button>
+                  {!completed && <span>{t('uiDrawOnImageToSelect')}</span>}
+                  {(hasLassoDrawing || completed) && (
+                    <button type="button" className="mly-text-action" data-cloud-clear=""
+                      onClick={event => {
+                        if (event.detail === 0) {
+                          event.currentTarget.closest('.mly-cloud-tool-card')
+                            ?.querySelector<HTMLButtonElement>('[data-cloud-tool-toggle]')?.focus({ preventScroll: true });
+                        }
+                        onClearLasso?.();
+                      }}
+                      style={cloudToolClearStyle}
+                    >{t('uiClear')}</button>
+                  )}
                 </div>
               )}
             </div>

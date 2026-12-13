@@ -14,15 +14,15 @@ export const infoStatusTitleStyle: React.CSSProperties = { fontWeight: 600, font
 export const infoStatusSearchStyle: React.CSSProperties = { marginRight: "2px", marginLeft: "2px" };
 export const infoStatusZoomStyle: React.CSSProperties = { fontSize: "10px" };
 export const infoStatusAddressStyle: React.CSSProperties = { marginBottom: "3px", color: "var(--mly-theme-accent, #37d582)", fontWeight: 500 };
-export const infoStatusGlobeStyle: React.CSSProperties = { marginRight: "4px" };
+export const infoStatusGlobeStyle: React.CSSProperties = { marginInlineEnd: "4px" };
 export const infoStatusCoordinatesStyle: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "2px", width: "100%", opacity: 0.9, padding: "2px 0", background: "transparent", border: "none", borderRadius: 3, color: "inherit", font: "inherit", textAlign: "left", cursor: "copy", userSelect: "text" };
 export const infoStatusCoordinateRowStyle: React.CSSProperties = { display: "flex", alignItems: "center" };
 export const infoStatusCoordinateLabelStyle: React.CSSProperties = { width: "25px", fontSize: "10px", color: "var(--mly-theme-muted, #aaa)" };
 /** Discovery footer styles; compact-container overrides remain in the InfoBox shell. */
 export function infoFooterPanelStyle(isOverflowing: boolean, canScrollDown: boolean): React.CSSProperties { return { pointerEvents: "auto", width: 96, boxSizing: "border-box", marginTop: 3, marginRight: isOverflowing ? 4 : 0, alignSelf: "flex-end", flexShrink: 0, borderRadius: 5, border: "1px solid var(--mly-theme-border, rgba(167,213,190,0.25))", background: "var(--mly-theme-chrome, rgba(18,31,27,0.94))", boxShadow: canScrollDown ? "0 -5px 8px var(--mly-theme-chrome, rgba(18,31,27,0.35))" : "none" }; }
 export const infoFooterRowStyle: React.CSSProperties = { display: "grid", gap: 2, minWidth: 0 };
-export function infoFooterUpStyle(canScrollDown: boolean): React.CSSProperties { return { flex: canScrollDown ? "0 0 22px" : "1 1 auto", minWidth: 0, boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "center", minHeight: 26, padding: "3px 2px", border: "none", background: "transparent", borderRadius: 4, color: "var(--mly-theme-text, #d6ebdf)", fontSize: 8, cursor: "pointer" }; }
-export const infoFooterDownStyle: React.CSSProperties = { minWidth: 0, boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "center", gap: 2, textAlign: "center", flex: "1 1 auto", minHeight: 26, padding: "3px 2px", border: "none", background: "transparent", borderRadius: 4, color: "var(--mly-theme-text, #d6ebdf)", fontSize: 8, cursor: "pointer", whiteSpace: "normal" };
+export function infoFooterUpStyle(canScrollDown: boolean): React.CSSProperties { return { flex: canScrollDown ? "0 0 22px" : "1 1 auto", minWidth: 0, boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "center", minHeight: 26, padding: "3px 2px", border: "none", background: "transparent", borderRadius: 4, color: "var(--mly-theme-text, #d6ebdf)", fontSize: 10, cursor: "pointer" }; }
+export const infoFooterDownStyle: React.CSSProperties = { minWidth: 0, boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "center", gap: 2, textAlign: "center", flex: "1 1 auto", minHeight: 26, padding: "3px 2px", border: "none", background: "transparent", borderRadius: 4, color: "var(--mly-theme-text, #d6ebdf)", fontSize: 10, cursor: "pointer", whiteSpace: "normal" };
 export const infoFooterHintCss = `
             @keyframes mly-info-more-hint { 50% { transform: translateY(2px); } }
             .mly-info-more-hint { display: inline-block; animation: mly-info-more-hint 800ms ease-out 2; }
@@ -60,15 +60,15 @@ export function infoControlsViewportStyle(isOverflowing: boolean): React.CSSProp
 }
 export const infoStatusCardStyle: React.CSSProperties = { boxSizing: "border-box",
     fontSize: "11px",
-    color: "white",
-    background: "rgba(0, 0, 0, 0.35)",
-    backdropFilter: "blur(5px)",
+    color: "var(--mly-theme-text, #e8f2ed)",
+    background: "var(--mly-theme-panel, #10251e)",
+    overflowWrap: "anywhere",
     borderRadius: "6px",
     width: "96px",
-    textAlign: "left",
+    textAlign: "start",
     padding: "5px",
     boxShadow: "0 4px 15px rgba(0, 0, 0, 0.3)",
-    border: "1px solid rgba(255,255,255,0.1)",
+    border: "1px solid var(--mly-theme-border, #517562)",
     pointerEvents: "auto",
 };
 export const infoPanelResponsiveCss = `
@@ -128,12 +128,14 @@ export const infoDetailsCss = `
 .mly-info-panel .mly-info-more > summary { padding: 5px 4px; font-size: 11px; font-weight: 600; }
 @media (hover:hover) { .mly-info-panel .mly-info-quick button:hover { background: var(--mly-theme-hover, #ffffff20); } }
 
-.mly-info-panel .mly-coordinate-card { width: 100%; box-sizing: border-box; text-align: left; cursor: copy; font: inherit; margin: 0 0 4px; padding: 5px 4px; border: 1px solid var(--mly-theme-border, #8ab89b2e); border-radius: 5px; background: linear-gradient(145deg,var(--mly-theme-control, rgba(120,175,143,.09)),var(--mly-theme-input, rgba(10,23,17,.22))); }
+.mly-info-panel .mly-coordinate-card { width: 100%; box-sizing: border-box; text-align: start; cursor: copy; font: inherit; margin: 0 0 4px; padding: 5px 4px; border: 1px solid var(--mly-theme-border, #8ab89b2e); border-radius: 5px; background: linear-gradient(145deg,var(--mly-theme-control, rgba(120,175,143,.09)),var(--mly-theme-input, rgba(10,23,17,.22))); }
 .mly-info-panel .mly-coordinate-value { display: flex; align-items: baseline; justify-content: space-between; gap: 2px; color: var(--mly-theme-text, #e0eee5); font-size: 11px; line-height: 1.5; font-variant-numeric: tabular-nums; flex-wrap: wrap; }
 .mly-info-panel .mly-coordinate-value small { font-size: 10px; color: var(--mly-theme-muted, #a9c8b6); padding-left: 1px; }
 .mly-info-panel .mly-coordinate-direction { color: var(--mly-theme-accent, #8ed4ac); font-size: 10px; font-weight: 600; }
+.mly-info-panel .mly-coordinate-card:focus-visible { outline: 2px solid var(--mly-theme-accent, #8ed4ac); outline-offset: 1px; }
+.mly-info-panel .mly-coordinate-value > span:first-child { direction: ltr; unicode-bidi: isolate; }
 .mly-info-panel .mly-coordinate-card:disabled { opacity: .45; cursor: default; }
-@media (hover:hover) { .mly-info-panel .mly-coordinate-card:enabled:hover { border-color: #8ed4ac88; } }
+@media (hover:hover) { .mly-info-panel .mly-coordinate-card:enabled:hover { border-color: var(--mly-theme-accent, #8ed4ac); background: var(--mly-theme-hover, #24533d); } }
 
 
 .mly-info-header { display: flex; flex-shrink: 0; background: var(--mly-theme-chrome, rgba(18,31,27,.7)); }
@@ -207,7 +209,8 @@ export const infoDetailsCss = `
 .mly-info-panel :is(.mly-coverage-results,.mly-route-controls,.mly-route-points) :is(div,span,label,button,select) { min-width: 0; box-sizing: border-box; }
 .mly-info-panel :is(.mly-coverage-results,.mly-route-controls,.mly-route-points) button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .mly-info-panel .mly-coverage-tier-line { display: grid !important; grid-template-columns: minmax(0,1fr) auto; gap: 3px; }
-.mly-info-panel .mly-coverage-tier-label { flex-wrap: wrap; column-gap: 3px; row-gap: 0; }
+.mly-info-panel .mly-coverage-tier-label { overflow-wrap: anywhere; }
+.mly-info-panel .mly-coverage-tier-label > div { flex-shrink: 0; }
 .mly-info-panel .mly-coverage-tier-percent { white-space: nowrap; }
 .mly-info-panel .mly-route-controls .mly-route-pick-buttons > button { overflow-wrap: normal; word-break: normal; }
 .mly-info-panel .mly-route-choice select { width: 100%; max-width: 100%; }
@@ -249,9 +252,9 @@ export const infoDetailsCss = `
   margin-block: 4px;
   padding: 2px;
 }
-.mly-info-panel .mly-cloud-tools > * { width: 100% !important; margin-block: 0 !important; padding-inline: 3px !important; }
+.mly-info-panel .mly-cloud-tools > * { backdrop-filter: none !important; width: 100% !important; margin-block: 0 !important; padding-inline: 3px !important; }
 .mly-info-panel .mly-cloud-tools .mly-tool-heading { gap: 3px; }
-.mly-info-panel .mly-cloud-tools .mly-tool-text { font-size: 9px; overflow-wrap: normal; }
+.mly-info-panel .mly-cloud-tools .mly-tool-text { font-size: 11px; line-height: 1.3; overflow-wrap: anywhere; }
 @container mly-info (max-width: 125px) {
   .mly-info-panel .mly-cloud-tools .mly-tool-heading > svg { display: none; }
   .mly-info-panel .mly-cloud-tools .mly-tool-text { overflow-wrap: anywhere; }
@@ -265,14 +268,16 @@ export const infoDetailsCss = `
 .mly-info-panel .mly-cloud-calibration { box-shadow: none !important; }
 .mly-info-panel .mly-cloud-calibration .mly-calibration-toggle { padding-inline: 2px !important; }
 .mly-info-panel .mly-calibration-toggle .mly-tool-heading { gap: 3px; }
-.mly-info-panel .mly-calibration-toggle .mly-tool-text { font-size: 9px; }
+.mly-info-panel .mly-calibration-toggle .mly-tool-text { font-size: 10px; }
 @container mly-info (max-width: 125px) {
   .mly-info-panel .mly-calibration-toggle .mly-tool-heading > svg { display: none; }
 }
 .mly-info-panel .mly-cloud-calibration .mly-calibration-reset {
-  font-size: 8px !important;
-  white-space: nowrap;
-  overflow-wrap: normal;
+  font-size: 10px !important;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+  min-height: 26px;
   width: 100%;
   padding: 0 1px;
 }
@@ -307,17 +312,36 @@ export const imageInformationCss = `
 .mly-image-information { margin: 0 !important; padding: 0 !important; min-width: 0; color: var(--mly-theme-text, #d9e5de); font: 11px/1.4 "Segoe UI", system-ui, sans-serif; text-align: start; }
 .mly-image-information-content { margin: 2px 4px 4px; padding: 4px; border: 1px solid var(--mly-theme-border, #8ab89b2e); border-radius: 5px; background: var(--mly-theme-input, #0a171136); min-width: 0; overflow-wrap: anywhere; }
 .mly-image-information .mly-image-information-content dl { display: block; margin: 0 !important; padding: 0 !important; font: inherit !important; color: var(--mly-theme-text, #e0eee5) !important; }
-.mly-image-information-row { margin: 0; padding: 2px 0; border-bottom: 1px solid #ffffff12; }
+.mly-image-information-row {
+  margin: 0; padding: 4px 0;
+  border-bottom: 1px solid var(--mly-theme-border, #5d8871);
+  border-color: color-mix(in srgb, var(--mly-theme-border, #5d8871) 42%, transparent);
+}
 .mly-image-information-row:first-child { padding-top: 0; }
 .mly-image-information-row:last-child { border-bottom: 0; padding-bottom: 0; }
 .mly-image-information .mly-image-information-row dt, .mly-image-information .mly-image-information-row dd { display: block; float: none; width: auto; max-width: 100%; min-width: 0; margin: 0 !important; padding: 0 !important; font: inherit !important; line-height: 1.3 !important; overflow-wrap: anywhere; white-space: normal; }
 .mly-image-information .mly-image-information-row dt { color: var(--mly-theme-muted, #a9c8b6) !important; font-size: 10px !important; font-weight: 500 !important; }
-.mly-image-information .mly-image-information-row dd { color: var(--mly-theme-text, #e0eee5) !important; }
+.mly-image-information .mly-image-information-row dd {
+  color: var(--mly-theme-text, #e0eee5) !important;
+  font-weight: 600 !important;
+  font-variant-numeric: tabular-nums !important;
+}
+@container mly-info (min-width: 150px) {
+  .mly-info-panel .mly-image-information { font-size: 12px; }
+  .mly-image-information .mly-image-information-row dt { font-size: 11px !important; }
+}
 .mly-image-information .mly-text-action { min-height: 26px; text-align: start; overflow-wrap: anywhere; white-space: normal; }
 `;
 
 /** Task navigation keeps the location header and each page's scroll area independent. */
 export const infoTaskNavigationCss = `
+/* Shared dimensions are scoped to widget actions, leaving SDK controls alone. */
+.mly-info-panel {
+  --mly-action-radius: 5px;
+  --mly-action-gap: 4px;
+  --mly-action-focus: var(--mly-theme-text, #effaf4);
+  --mly-action-active: var(--mly-theme-selected, #1b4936);
+}
 .mly-info-panel.is-open[style*="--mly-info-dock-limit"] {
   max-height: var(--mly-info-dock-limit) !important;
 }
@@ -347,6 +371,22 @@ export const infoTaskNavigationCss = `
   flex-shrink: 0;
   font-weight: 650;
   background: var(--mly-theme-control, #18382b);
+  border-block-start-color: transparent;
+}
+.mly-info-panel .mly-task-back .mly-task-chevron {
+  color: var(--mly-theme-accent, #53dc9b);
+  font-weight: 700;
+}
+.mly-info-panel .mly-task-caption {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  text-wrap: pretty;
+}
+.mly-info-panel .mly-task-caption > * {
+  min-width: 0;
+  max-width: 100%;
 }
 .mly-info-panel .mly-task-link {
   gap: 2px;
@@ -354,13 +394,13 @@ export const infoTaskNavigationCss = `
   font-size: 11px;
   overflow-wrap: break-word;
 }
-.mly-info-panel .mly-task-link > span:first-child { min-width: 0; }
+.mly-info-panel .mly-task-link > span:first-child { min-width: 0; line-height: 1.35; overflow-wrap: anywhere; }
 @container mly-info (max-width: 105px) {
   .mly-info-panel .mly-task-list { padding-inline: 1px; }
   .mly-info-panel .mly-task-link {
     padding-inline: 1px;
     gap: 1px;
-    font-size: 9.5px;
+    font-size: 11px;
   }
 }
 @media (width > 480px) and (hover: hover) and (pointer: fine) {
@@ -368,15 +408,17 @@ export const infoTaskNavigationCss = `
     gap: 2px;
     padding-inline: 2px;
     font-size: 12px;
-    font-weight: 350;
+    font-weight: 500;
   }
 }
 .mly-info-panel .mly-home-tasks { padding-inline: var(--mly-info-inset); }
 .mly-info-panel .mly-home-tasks .mly-task-link {
   padding-inline: 0;
-  padding-inline-start: 3px;
+  padding-inline-start: 1px;
   border-block-start-color: color-mix(in srgb, var(--mly-theme-border, #ffffff26) 50%, transparent);
 }
+.mly-info-panel .mly-task-link .mly-task-chevron { color: var(--mly-theme-muted, #aec7bb); }
+.mly-info-panel .mly-task-link:is(:hover,:focus-visible) .mly-task-chevron { color: currentColor; }
 .mly-info-panel .mly-task-chevron { flex-shrink: 0; font-size: 16px; line-height: 1; }
 .mly-info-panel[dir="rtl"] .mly-task-chevron { transform: scaleX(-1); }
 .mly-info-panel :is(.mly-task-link, .mly-task-back):hover { background: var(--mly-theme-hover, #24533d); }
@@ -394,6 +436,9 @@ export const infoTaskNavigationCss = `
   color: var(--mly-theme-text, #effaf4);
   border-color: var(--mly-theme-border, #5d8871);
   box-shadow: none;
+}
+.mly-info-panel :is(.mly-info-coverage, .mly-info-route, .mly-info-point-cloud) {
+  font-variant-numeric: tabular-nums;
 }
 .mly-info-panel .mly-coverage-clear {
   width: 100%;
@@ -415,10 +460,19 @@ export const infoTaskNavigationCss = `
   font-weight: 600;
 }
 .mly-info-panel .mly-cloud-active-tool {
-  display: block;
-  font-size: 9px;
-  font-weight: 400;
-  color: var(--mly-theme-muted, #a6cabc);
+  padding: 1px 3px;
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 1.25;
+  font-weight: 600;
+  color: var(--mly-theme-text, #effaf4);
+  background: var(--mly-theme-selected, #1b4936);
+  overflow-wrap: anywhere;
+}
+@container mly-info (max-width: 112px) {
+  .mly-info-panel .mly-cloud-navigation .mly-task-link { font-size: 11px; gap: 1px; padding-inline: 0; }
+  .mly-info-panel .mly-task-caption { column-gap: 2px; }
+  .mly-info-panel .mly-cloud-active-tool { padding-inline: 2px; }
 }
 .mly-info-panel .mly-task-content.mly-info-point-cloud {
   box-sizing: border-box;
@@ -445,7 +499,7 @@ export const infoTaskNavigationCss = `
   font-size: 10px;
 }
 .mly-info-panel .mly-info-point-cloud button.mly-cloud-shortcut-switch[aria-checked="true"] {
-  background: var(--mly-theme-hover, #24533d) !important;
+  background: var(--mly-action-active) !important;
 }
 .mly-info-panel .mly-cloud-shortcut-switch[aria-checked="true"] kbd {
   background: var(--mly-theme-primary, #007747);
@@ -458,10 +512,10 @@ export const infoTaskNavigationCss = `
   background: var(--mly-theme-panel, #142126);
   font: inherit;
   font-family: monospace;
-  font-size: 9px;
+  font-size: 10px;
   white-space: nowrap;
 }
-.mly-info-panel .mly-cloud-calibration button kbd { padding-inline: 0; font-size: 7px; background: transparent; }
+.mly-info-panel .mly-cloud-calibration button kbd { padding-inline: 0; font-size: 10px; background: transparent; }
 .mly-info-panel .mly-cloud-shortcuts {
   font-size: 10px;
   line-height: 1.35;
@@ -476,7 +530,7 @@ export const infoTaskNavigationCss = `
 .mly-info-panel .mly-cloud-shortcuts dd { margin: 0; overflow-wrap: anywhere; }
 .mly-info-panel .mly-cloud-export {
   display: grid;
-  gap: 5px;
+  gap: var(--mly-action-gap);
 }
 .mly-info-panel button.mly-cloud-export-button {
   min-height: 27px;
@@ -487,15 +541,38 @@ export const infoTaskNavigationCss = `
   background: var(--mly-theme-control, #18382b) !important;
   color: var(--mly-theme-text, #effaf4) !important;
   border: 1px solid var(--mly-theme-border, #5d8871) !important;
-  border-radius: 4px;
+  border-radius: var(--mly-action-radius);
   box-shadow: none;
 }
 .mly-info-panel .mly-info-point-cloud button[data-cloud-clear] {
   color: var(--mly-theme-danger, #ffb6a6) !important;
 }
-.mly-info-panel .mly-info-point-cloud button:not(.mly-task-link, .mly-coverage-action, [data-cloud-tool-toggle]):enabled:hover,
-.mly-info-panel .mly-info-point-cloud button[aria-pressed="true"]:not([data-cloud-tool-toggle]) {
-  background: var(--mly-theme-hover, #24533d) !important;
+/* Hover is transient. Keep a separate, persistent selected treatment. */
+.mly-info-panel .mly-quality-legend button {
+  border-radius: var(--mly-action-radius) !important;
+}
+@media (hover: hover) {
+  .mly-info-panel .mly-info-point-cloud button:where(:not(.mly-task-link, .mly-coverage-action, [data-cloud-tool-toggle], [aria-pressed=true], [aria-checked=true], [aria-expanded=true])):enabled:hover,
+  .mly-info-panel :is(.mly-coverage-map-toggle,.mly-coverage-clear,.mly-quality-legend button):enabled:hover,
+  .mly-info-panel .mly-cloud-tool-card:has([data-cloud-tool-toggle]:enabled:hover) {
+    background: var(--mly-theme-hover, #24533d) !important;
+  }
+}
+.mly-info-panel :is(.mly-info-quick,.mly-quality-legend,.mly-info-coverage,.mly-info-point-cloud)
+  button:is([aria-pressed="true"],[aria-checked="true"],[aria-expanded="true"]):enabled:not([data-cloud-tool-toggle],.mly-task-link) {
+  background: var(--mly-action-active) !important;
+  color: var(--mly-theme-text, #effaf4) !important;
+  box-shadow: inset 0 -2px var(--mly-theme-accent, #53dc9b) !important;
+}
+.mly-info-panel :is(.mly-coverage-map-toggle,.mly-quality-legend button,.mly-info-quick button,.mly-route-action,.mly-detection-button):focus-visible {
+  outline: 2px solid var(--mly-action-focus);
+  outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  .mly-info-panel button:is([aria-pressed="true"],[aria-checked="true"],[aria-expanded="true"]) {
+    text-decoration: underline;
+  }
+  .mly-info-panel button:focus-visible { outline-color: Highlight !important; }
 }
 .mly-info-panel .mly-info-point-cloud :is(button, select):disabled { opacity: 0.55; cursor: default; }
 .mly-info-panel .mly-info-point-cloud :is(button, input, select, summary):focus-visible {
@@ -507,13 +584,30 @@ export const infoTaskNavigationCss = `
   border-color: var(--mly-theme-border, #5d8871) !important;
   box-shadow: none !important;
 }
-.mly-info-panel .mly-cloud-tool-card:has([aria-pressed="true"]) {
-  border-color: var(--mly-theme-primary, #007747) !important;
+.mly-info-panel .mly-cloud-tool-card:has([data-cloud-tool-toggle][aria-pressed="true"]) {
+  background: var(--mly-action-active) !important;
+  border-color: var(--mly-theme-accent, #53dc9b) !important;
 }
 .mly-info-panel .mly-cloud-tool-card .mly-tool-heading { color: var(--mly-theme-text, #effaf4) !important; }
 .mly-info-panel .mly-cloud-depth input[type="range"] { accent-color: var(--mly-theme-primary, #007747); }
-.mly-info-panel .mly-task-content .mly-cloud-tool-list { margin: 0; padding: 0; gap: 4px; }
-.mly-info-panel .mly-cloud-tool-list > * { box-sizing: border-box; }
+.mly-info-panel .mly-task-content .mly-cloud-tool-list { margin: 0; padding: 0; gap: var(--mly-action-gap); }
+/* Size labels against the actual row after panel zoom and scrollbar space. */
+.mly-info-panel .mly-cloud-tool-list { container: cloud-tools / inline-size; grid-template-columns: minmax(0, 1fr); }
+.mly-info-panel .mly-cloud-tool-list > * { box-sizing: border-box; min-width: 0; }
+.mly-info-panel .mly-cloud-tool-list button[data-cloud-tool-toggle] {
+  padding-inline: 3px !important;
+  gap: 3px !important;
+  text-align: start;
+}
+.mly-info-panel .mly-cloud-tool-list .mly-tool-heading { flex: 1; min-width: 0; gap: 3px !important; }
+.mly-info-panel .mly-cloud-tool-list .mly-tool-text { min-width: 0; text-align: start; text-wrap: pretty; }
+@container cloud-tools (max-width: 114px) {
+  .mly-info-panel .mly-cloud-tool-list .mly-tool-heading > svg { display: none; }
+}
+@container cloud-tools (max-width: 94px) {
+  .mly-info-panel .mly-cloud-tool-list button[data-cloud-tool-toggle] { padding-inline: 0 !important; }
+  .mly-info-panel .mly-cloud-tool-list .mly-tool-text { font-size: 10px; }
+}
 .mly-info-panel .mly-cloud-tool-list > .mly-cloud-lasso-actions {
   display: grid;
   gap: 4px;
@@ -529,8 +623,8 @@ export const infoTaskNavigationCss = `
 .mly-info-panel .mly-drilldown-action-help {
   margin: 0;
   color: var(--mly-theme-muted, #b9d4c4);
-  font-size: 10px;
-  line-height: 1.3;
+  font-size: 11px;
+  line-height: 1.35;
   text-align: start;
   overflow-wrap: anywhere;
 }
@@ -573,7 +667,7 @@ export const infoTaskNavigationCss = `
   .mly-info-panel .mly-task-content :is(.mly-info-section > summary, .mly-image-coordinates > summary) { font-size: 10px; }
 }
 @media (any-pointer: coarse) {
-  .mly-info-panel .mly-info-quick button { min-height: 32px; }
+  .mly-info-panel :is(.mly-info-quick button, .mly-task-link, .mly-task-back, .mly-cloud-export > button, .mly-cloud-export > select, .mly-calibration-reset) { min-height: 34px; }
   @container mly-info (width < 100px) {
     .mly-info-panel .mly-info-quick { grid-template-columns: 1fr; }
   }

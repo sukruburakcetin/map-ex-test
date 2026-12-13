@@ -369,18 +369,20 @@ export const overrideStyles = `
     /* Thumb */
     .point-cloud-slider::-webkit-slider-thumb {
         -webkit-appearance: none;
-        width: 8px;              /* 👈 smaller */
-        height: 8px;
+        width: 12px;
+        height: 12px;
+        box-sizing: border-box;
         border-radius: 50%;
         background: var(--mly-theme-check, #37d582);
         border: 1px solid var(--mly-theme-panel, #142126);
         cursor: pointer;
-        margin-top: -2.5px;      /* center it */
+        margin-top: -4.5px;      /* center it */
     }
 
     .point-cloud-slider::-moz-range-thumb {
-        width: 8px;
-        height: 8px;
+        width: 12px;
+        height: 12px;
+        box-sizing: border-box;
         border-radius: 50%;
         background: var(--mly-theme-check, #37d582);
         border: 1px solid var(--mly-theme-panel, #142126);

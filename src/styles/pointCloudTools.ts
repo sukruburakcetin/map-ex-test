@@ -28,7 +28,7 @@ export const cloudToolToggleStyle: React.CSSProperties = { gap: "4px", minHeight
     cursor: "pointer",
     color: "white",
 };
-export function cloudMeasureHeadingStyle(isMeasureMode: boolean | undefined): React.CSSProperties { return { display: "inline-flex", alignItems: "center", gap: "4px", whiteSpace: "nowrap", fontSize: "7px", fontWeight: 600, color: isMeasureMode ? "#1e90ff" : "rgba(255,255,255,0.7)" }; }
+export function cloudMeasureHeadingStyle(isMeasureMode: boolean | undefined): React.CSSProperties { return { display: "inline-flex", alignItems: "center", gap: "4px", whiteSpace: "nowrap", fontSize: "10px", fontWeight: 600, color: isMeasureMode ? "#1e90ff" : "rgba(255,255,255,0.7)" }; }
 export const cloudToolIconStyle: React.CSSProperties = { flexShrink: 0, marginRight: 0, verticalAlign: "bottom" };
 export function cloudMeasureTrackStyle(isMeasureMode: boolean | undefined): React.CSSProperties {
     return { flexShrink: 0,
@@ -51,7 +51,7 @@ export function cloudMeasureThumbStyle(isMeasureMode: boolean | undefined): Reac
         transition: "left 0.2s",
     };
 }
-export const cloudToolHelpStyle: React.CSSProperties = { marginTop: "4px", fontSize: "7.5px", color: "var(--mly-theme-muted, #b9d4c4)", textAlign: "left" };
+export const cloudToolHelpStyle: React.CSSProperties = { marginTop: "4px", fontSize: "11px", lineHeight: 1.35, overflowWrap: "anywhere", color: "var(--mly-theme-muted, #b9d4c4)", textAlign: "start" };
 export const cloudToolNextStepStyle: React.CSSProperties = {
   color: "var(--mly-theme-text, #e0eee5)",
   fontSize: 10,
@@ -67,7 +67,7 @@ export const cloudToolClearStyle: React.CSSProperties = {
     color: "#ffcccc",
     borderRadius: "3px",
     padding: "2px 0",
-    fontSize: "7.5px",
+    fontSize: "10px",
     cursor: "pointer",
     fontWeight: 600,
 };
@@ -87,7 +87,7 @@ export function cloudLassoPanelStyle(isLassoMode: boolean | undefined): React.CS
         boxSizing: "border-box",
     };
 }
-export function cloudLassoHeadingStyle(isLassoMode: boolean | undefined): React.CSSProperties { return { display: "inline-flex", alignItems: "center", gap: "4px", whiteSpace: "nowrap", fontSize: "7px", fontWeight: 600, color: isLassoMode ? "#00ffff" : "rgba(255,255,255,0.7)" }; }
+export function cloudLassoHeadingStyle(isLassoMode: boolean | undefined): React.CSSProperties { return { display: "inline-flex", alignItems: "center", gap: "4px", whiteSpace: "nowrap", fontSize: "10px", fontWeight: 600, color: isLassoMode ? "#00ffff" : "rgba(255,255,255,0.7)" }; }
 export function cloudLassoTrackStyle(isLassoMode: boolean | undefined): React.CSSProperties {
     return { flexShrink: 0,
         width: "16px",
@@ -127,7 +127,7 @@ export function cloudSightPanelStyle(isSightMode: boolean | undefined): React.CS
         boxSizing: "border-box",
     };
 }
-export function cloudSightHeadingStyle(isSightMode: boolean | undefined): React.CSSProperties { return { display: "inline-flex", alignItems: "center", gap: "4px", whiteSpace: "nowrap", fontSize: "7px", fontWeight: 600, color: isSightMode ? "#a855f7" : "rgba(255,255,255,0.7)" }; }
+export function cloudSightHeadingStyle(isSightMode: boolean | undefined): React.CSSProperties { return { display: "inline-flex", alignItems: "center", gap: "4px", whiteSpace: "nowrap", fontSize: "10px", fontWeight: 600, color: isSightMode ? "#a855f7" : "rgba(255,255,255,0.7)" }; }
 export function cloudSightTrackStyle(isSightMode: boolean | undefined): React.CSSProperties {
     return { flexShrink: 0,
         width: "16px",
@@ -165,7 +165,7 @@ export function cloudViewshedPanelStyle(isViewshedMode: boolean | undefined): Re
         boxSizing: "border-box",
     };
 }
-export function cloudViewshedHeadingStyle(isViewshedMode: boolean | undefined): React.CSSProperties { return { display: "inline-flex", alignItems: "center", gap: "4px", whiteSpace: "nowrap", fontSize: "7px", fontWeight: 600, color: isViewshedMode ? "#ff5555" : "rgba(255,255,255,0.7)" }; }
+export function cloudViewshedHeadingStyle(isViewshedMode: boolean | undefined): React.CSSProperties { return { display: "inline-flex", alignItems: "center", gap: "4px", whiteSpace: "nowrap", fontSize: "10px", fontWeight: 600, color: isViewshedMode ? "#ff5555" : "rgba(255,255,255,0.7)" }; }
 export function cloudViewshedTrackStyle(isViewshedMode: boolean | undefined): React.CSSProperties {
     return { flexShrink: 0,
         width: "16px",

@@ -22,7 +22,7 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
     });
     const [mobile, setMobile] = React.useState(false);
     const [mobileFullscreen, setMobileFullscreen] = React.useState(false);
-    const [position, setPosition] = React.useState({ left: 0, top: 0, width: 148, maxHeight: 210 });
+    const [position, setPosition] = React.useState({ left: 0, top: 0, width: 184, maxHeight: 210 });
     const dock = React.useRef<HTMLDivElement>(null);
     const trigger = React.useRef<HTMLButtonElement>(null);
     const menu = React.useRef<HTMLDivElement>(null);
@@ -92,18 +92,28 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
         const bounds = dock.current.parentElement?.getBoundingClientRect();
         const left = Math.max(8, bounds?.left ?? 0), right = Math.min(window.innerWidth - 8, bounds?.right ?? window.innerWidth);
         const top = Math.max(8, bounds?.top ?? 0), bottom = Math.min(window.innerHeight - 8, bounds?.bottom ?? window.innerHeight);
-        const width = Math.max(0, Math.min(open === "cloud" ? 148 : 156, right - left));
+        const width = Math.max(0, Math.min(184, right - left));
         const dockBounds = dock.current.getBoundingClientRect();
         const aboveSpace = Math.max(0, dockBounds.top - top - 6), belowSpace = Math.max(0, bottom - dockBounds.bottom - 6);
-        const maxHeight = Math.max(0, Math.min(260, bottom - top, Math.max(40, aboveSpace, belowSpace)));
+        // When vertical space is scarce, place the whole dialog beside the dock.
+        const roomLeft = dockBounds.left - left >= width + 6;
+        const roomRight = right - dockBounds.right >= width + 6;
+        const beside = (roomLeft || roomRight) &&
+            (directFullscreenTools || Math.max(aboveSpace, belowSpace) < 96);
+        const maxHeight = Math.max(0, Math.min(260, bottom - top,
+            beside ? bottom - top : Math.max(40, aboveSpace, belowSpace)));
         const height = Math.min(menu.current.scrollHeight + 2, maxHeight);
         const above = aboveSpace >= height || aboveSpace >= belowSpace;
-        const beside = directFullscreenTools && anchor.left - left >= width + 6;
-        const menuLeft = beside ? anchor.left - width - 6 : anchor.right - width;
+        const menuLeft = beside
+            ? (roomLeft ? dockBounds.left - width - 6 : dockBounds.right + 6)
+            : anchor.right - width;
         const menuTop = beside ? anchor.bottom - height : above ? dockBounds.top - height - 6 : dockBounds.bottom + 6;
         setPosition({ width, maxHeight, left: Math.max(left, Math.min(menuLeft, right - width)),
             top: Math.max(top, Math.min(menuTop, bottom - height)) });
-        menu.current.querySelector<HTMLElement>('button:not(:disabled), select:not(:disabled)')?.focus();
+        if (!menu.current.contains(document.activeElement)) {
+            const first = menu.current.querySelector<HTMLElement>('button:not(:disabled):not(.mly-dock-close), select:not(:disabled)');
+            (first ?? menu.current.querySelector<HTMLButtonElement>('.mly-dock-close'))?.focus({preventScroll: true});
+        }
     }, [open, props.isDownloading, cloudMode, locale, allowSwitch, props.onWidgetThemeChange, directFullscreenTools]);
     React.useEffect(() => {
         if (!open) return;
@@ -189,6 +199,14 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
             onShare={props.hideShareButton ? undefined : props.onShareComparison}
             onExternal={() => { if (currentImage && props.imageId) props.onTimeTravel(currentImage.lat, currentImage.lon, props.imageId); }}/>}
         {open && ((open === "more" && hasMore) || (open === "cloud" && cloudMode)) && ReactDOM.createPortal(<div lang={locale} dir={direction} ref={menu} id={menuId} role="dialog" aria-label={open === "cloud" ? t('cloudMode') : t('moreActions')} className="mly-utility-popover" style={{ ...props.appearanceStyle, ...position, position: 'fixed', zIndex: 2147483000 }}>
+            <div className="mly-dock-heading">
+                <strong>{open === "cloud" ? t('cloudMode') : t('moreActions')}</strong>
+                <button type="button" className="mly-dock-close" aria-label={t('uiClose')} title={t('uiClose')} onClick={() => close(true)}>
+                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+                        <path d="M3.5 3.5l9 9m0-9l-9 9"/>
+                    </svg>
+                </button>
+            </div>
             {open === "more" && !props.hideShareButton && <button className="mly-text-action" type="button" onClick={() => { close(true); props.onShare(); }}><Icons.Share size={15}/><span>{t('shareView')} </span></button>}
             {open === "more" && !props.hideImageDownload && <button className="mly-text-action" type="button" disabled={props.isDownloading} onClick={() => { close(true); props.onDownload(); }}><Icons.Download size={15}/><span>{props.isDownloading ? t('downloading') : t('downloadImage')}</span></button>}
             {open === "more" && <React.Fragment><style>{utilityPreferenceCss}</style><LanguageChoice/></React.Fragment>}
@@ -205,7 +223,7 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
                     <option value="slate">{owned("Slate")}</option>
                 </select>
             </label>}
-            {open === "cloud" && <div role="group" aria-label={t('cloudOptions')}><span className="mly-dock-menu-label">{t('cloudMode')} </span>
+            {open === "cloud" && <div role="group" aria-label={t('cloudOptions')}>
                 {[{ label: t('currentImage'), detail: t('currentOnly'), follow: false }, { label: t('followImages'), detail: t('followDetail'), follow: true }].map(mode => <button className="mly-text-action" key={mode.label} type="button" aria-label={mode.label} aria-describedby={`${menuId}-${mode.follow ? "follow" : "current"}`} aria-pressed={!!props.pointCloudFollowImages === mode.follow}
                     onClick={() => { close(true); if (!!props.pointCloudFollowImages !== mode.follow) props.onPointCloudFollowImagesChange?.(mode.follow); }}><span className="mly-dock-choice" aria-hidden="true">{!!props.pointCloudFollowImages === mode.follow ? '✓' : ''}</span><span className="mly-dock-option-copy"><span>{mode.label}</span><small id={`${menuId}-${mode.follow ? "follow" : "current"}`}>{mode.detail}</small></span></button>)}
             </div>}

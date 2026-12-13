@@ -91,7 +91,7 @@ for (const preview of [false, true]) test((preview ? 'hovered point snapshot' : 
   assert.equal(opened.length,1);
   assert.deepEqual(opened[0].slice(0,5), ['sequence-A', 'image-1', { lon: 29, lat: 41 }, false, false]);
   assert(Number.isFinite(opened[0][5]), 'click timing begins before asynchronous hit testing');
-  assert.equal(fetches, 0); assert.equal(metadataReads, 0); assert.equal(pickCalls, preview ? 0 : 1);
+  assert.equal(fetches, 0); assert.equal(metadataReads, preview ? 1 : 0, "one local panorama-bearing read for a hovered point"); assert.equal(pickCalls, preview ? 0 : 1);
   assert.equal(retained.length, 1); assert.equal(retained[0][3], 'sequence-A');
 });
 

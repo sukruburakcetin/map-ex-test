@@ -1,7 +1,7 @@
 /** Stable widget bindings; cache/request ownership remains with the caller. */
 export interface CoverageTileTransportHost {
   getToken(): string;
-  begin(): { finish(): void; cancel(): void } | undefined;
+  begin(): { finish(): void; cancel(): void; mark?(phase: string, key?: string): void } | undefined;
   count(): void;
   publish(key: string, buffer: ArrayBuffer): void;
 }
@@ -11,6 +11,7 @@ export async function fetchCoverageTile(tile: [number, number, number], signal: 
   const [x, y, z] = tile, key = `${z}/${x}/${y}`;
   const url = `${urlTemplate.replace("{z}", String(z)).replace("{x}", String(x)).replace("{y}", String(y))}?access_token=${token}`;
   const timing = host.begin();
+  timing?.mark?.('tile', key);
   host.count();
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -18,7 +19,9 @@ export async function fetchCoverageTile(tile: [number, number, number], signal: 
       try {
         const options: RequestInit & { priority?: "low" } = { signal };
         if (prefetch) options.priority = "low";
+        timing?.mark?.('headers');
         const response = await fetch(url, options);
+        timing?.mark?.('received');
         if (response.status === 204 || response.status === 404) {
           if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
           const empty = new ArrayBuffer(0);
@@ -35,7 +38,9 @@ export async function fetchCoverageTile(tile: [number, number, number], signal: 
           error.status = response.status;
           throw error;
         }
+        timing?.mark?.('body');
         const buffer = await response.arrayBuffer();
+        timing?.mark?.('publish');
         if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
         if (host.getToken() !== token) throw new DOMException("Cancelled", "AbortError");
         host.publish(key, buffer); timing?.finish();
@@ -47,5 +52,8 @@ export async function fetchCoverageTile(tile: [number, number, number], signal: 
       }
     }
     throw new Error(`Turbo tile ${key} could not load`);
-  } finally { timing?.cancel(); }
+  } finally {
+    if (signal.aborted) timing?.mark?.('aborted');
+    timing?.cancel();
+  }
 }

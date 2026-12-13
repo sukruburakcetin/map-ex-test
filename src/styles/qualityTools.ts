@@ -18,14 +18,14 @@ export const qualityToolsButtonStyle: React.CSSProperties = {
     color: "white",
 };
 export const qualityToolsLegendStyle: React.CSSProperties = { marginTop: "4px", display: "flex", flexDirection: "column", gap: "2px" };
-export const qualityToolsRangeStyle: React.CSSProperties = { color: "var(--mly-theme-muted, #c7dfd0)", marginInlineStart: "auto", whiteSpace: "nowrap" };
+export const qualityToolsRangeStyle: React.CSSProperties = { color: "var(--mly-theme-muted, #c7dfd0)", marginInlineStart: "auto", fontVariantNumeric: "tabular-nums", fontSize: 10, whiteSpace: "nowrap" };
 export function getQualityToolsLabelStyle(active: boolean | undefined): React.CSSProperties {
     return {
         display: "flex",
         alignItems: "center",
         gap: "3px",
         fontWeight: 600,
-        fontSize: "8px",
+        fontSize: "11px",
         lineHeight: 1,
         paddingTop: "1px",
         color: active ? "#F5A623" : "rgba(255,255,255,0.7)",
@@ -58,10 +58,22 @@ export function getQualityToolsBandStyle(isSelected: boolean): React.CSSProperti
     return {
         display: "flex",
         alignItems: "center",
-        gap: "4px",
-        fontSize: "7px",
+        gap: "2px",
+        fontFamily: "inherit",
+        fontSize: "11px",
+        lineHeight: 1.3,
+        color: "var(--mly-theme-text, #d9e5de)",
+        textAlign: "start",
+        flexWrap: "wrap",
+        width: "100%",
+        boxSizing: "border-box",
+        border: 0,
+        minHeight: 26,
+        padding: "3px 1px",
+        rowGap: 1,
+        overflowWrap: "anywhere",
         cursor: "pointer",
-        background: isSelected ? "var(--mly-theme-selected, #315846)" : undefined,
+        background: isSelected ? "var(--mly-theme-selected, #315846)" : "transparent",
         borderRadius: "3px",
     };
 }

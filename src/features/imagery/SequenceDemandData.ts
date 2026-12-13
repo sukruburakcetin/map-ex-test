@@ -5,7 +5,8 @@ import type { SequenceMemoryLimits } from './sequenceMemoryBudget';
 import type { SequenceCoordinate } from './sequenceCoordinates';
 
 export const SEQUENCE_DEMAND_LIMITS = { radius: 64, step: 32, retained: 384 } as const;
-type Index = { ids: string[]; positions: Map<string, number> };
+type Pending<T> = { controller: AbortController; users: number; promise: Promise<T> };
+type Index = { generation: number; ids: string[]; positions: Map<string, number> };
 const cancelled = () => new DOMException('Cancelled', 'AbortError');
 const check = (signal: AbortSignal) => { if (signal.aborted) throw cancelled(); };
 const valid = (p: SequenceCoordinate) => Number.isFinite(p.lon) && Number.isFinite(p.lat) && Math.abs(p.lon) <= 180 && Math.abs(p.lat) <= 90;
@@ -17,7 +18,9 @@ const valid = (p: SequenceCoordinate) => Number.isFinite(p.lon) && Number.isFini
 export class SequenceDemandData {
   private indices: SequenceMemoryCache<Index>;
   private points = new Map<string, Map<string, SequenceCoordinate>>();
-  private pendingIds = new Map<string, { controller: AbortController; users: number; promise: Promise<Index> }>();
+  private generation = 0;
+  private pendingIds = new Map<string, Pending<Index>>();
+  private pendingCoordinates = new Map<string, Pending<SequenceCoordinate[]>>();
   constructor(private readonly fetchJson: (url: string, signal: AbortSignal) => Promise<any>,
     limits: SequenceMemoryLimits = SEQUENCE_MEMORY_LIMITS.indices) {
     this.indices = new SequenceMemoryCache(limits, index => sequenceIndexWeight(index.ids), key => this.points.delete(key));
@@ -44,7 +47,7 @@ export class SequenceDemandData {
           if (next && new URL(next).origin !== new URL(GRAPH_API.BASE).origin) throw new Error('Unexpected sequence pagination host');
         }
         if (!ids.size) throw new Error('This sequence has no available images');
-        const ordered = Array.from(ids), index = { ids: ordered, positions: new Map(ordered.map((id, i) => [id, i])) };
+        const ordered = Array.from(ids), index = { generation: this.generation, ids: ordered, positions: new Map(ordered.map((id, i) => [id, i])) };
         check(requestSignal); this.indices.set(sequenceId, index);
         return index;
       })();
@@ -53,15 +56,60 @@ export class SequenceDemandData {
       const cleanup = () => { if (this.pendingIds.get(sequenceId) === task) this.pendingIds.delete(sequenceId); };
       promise.then(cleanup, cleanup);
     }
-    const task = entry; ++task.users;
-    return new Promise<Index>((resolve, reject) => {
+    return this.subscribe(entry, signal);
+  }
+
+  // Selection and tools may share transport, but never share cancellation ownership.
+  private subscribe<T>(task: Pending<T>, signal: AbortSignal): Promise<T> {
+    ++task.users;
+    return new Promise<T>((resolve, reject) => {
+      const producer = task.controller.signal;
       let settled = false;
-      const release = () => { signal.removeEventListener('abort', abort); if (--task.users === 0) task.controller.abort(); };
-      const abort = () => { if (settled) return; settled = true; release(); reject(cancelled()); };
+      const release = () => {
+        if (settled) return false;
+        settled = true;
+        signal.removeEventListener('abort', abort);
+        producer.removeEventListener('abort', abort);
+        --task.users;
+        return true;
+      };
+      const abort = () => {
+        if (!release()) return;
+        reject(cancelled());
+        if (!task.users && !producer.aborted) task.controller.abort();
+      };
       signal.addEventListener('abort', abort, { once: true });
-      task.promise.then(index => { if (!settled) { settled = true; release(); resolve(index); } }, error => { if (!settled) { settled = true; release(); reject(error); } });
-      if (signal.aborted) abort();
+      producer.addEventListener('abort', abort, { once: true });
+      task.promise.then(value => { if (release()) resolve(value); }, error => { if (release()) reject(error); });
+      if (signal.aborted || producer.aborted) abort();
     });
+  }
+
+  private coordinates(sequenceId: string, batch: string[], signal: AbortSignal): Promise<SequenceCoordinate[]> {
+    const key = JSON.stringify([sequenceId, batch]);
+    const pending = this.pendingCoordinates.get(key);
+    if (pending && !pending.controller.signal.aborted) return this.subscribe(pending, signal);
+    const controller = new AbortController();
+    const promise = this.downloadBatch(batch, controller.signal);
+    const task = { controller, promise, users: 0 };
+    this.pendingCoordinates.set(key, task);
+    const cleanup = () => {
+      if (this.pendingCoordinates.get(key) === task) this.pendingCoordinates.delete(key);
+    };
+    promise.then(cleanup, cleanup);
+    return this.subscribe(task, signal);
+  }
+
+  private async downloadBatch(batch: string[], signal: AbortSignal): Promise<SequenceCoordinate[]> {
+    const points: SequenceCoordinate[] = [];
+    const data = await this.fetchJson(`${GRAPH_API.BASE}/?ids=${batch.join(',')}&fields=id,geometry,captured_at,computed_altitude,altitude`, signal); check(signal);
+    for (const id of batch) {
+      const value = data[id], xy = value?.geometry?.coordinates;
+      if (!xy) continue;
+      const point = { id, lon: xy[0], lat: xy[1], ...imageAltitudeFields(value), captured_at: value.captured_at ? new Date(value.captured_at).getTime() : undefined };
+      if (valid(point)) points.push(point);
+    }
+    return points;
   }
 
   async ids(sequenceId: string, signal: AbortSignal): Promise<readonly string[]> { return (await this.index(sequenceId, signal)).ids; }
@@ -74,6 +122,7 @@ export class SequenceDemandData {
   find(sequenceId: string, id: string): SequenceCoordinate | undefined { return this.points.get(sequenceId)?.get(id); }
   private async range(sequenceId: string, index: Index, start: number, end: number, signal: AbortSignal): Promise<SequenceCoordinate[]> {
     check(signal);
+    if (index.generation !== this.generation) throw cancelled();
     const cache = this.points.get(sequenceId), ids = index.ids.slice(start, end);
     const found = new Map<string, SequenceCoordinate>();
     for (const id of ids) { const p = cache?.get(id); if (p) found.set(id, p); }
@@ -82,13 +131,10 @@ export class SequenceDemandData {
     // the connection used by MapillaryJS imagery and interactive map tiles.
     for (let i = 0; i < missing.length; i += 50) {
       const batch = missing.slice(i, i + 50);
-      const data = await this.fetchJson(`${GRAPH_API.BASE}/?ids=${batch.join(',')}&fields=id,geometry,captured_at,computed_altitude,altitude`, signal); check(signal);
-      for (const id of batch) {
-        const value = data[id], xy = value?.geometry?.coordinates;
-        if (!xy) continue;
-        const point = { id, lon: xy[0], lat: xy[1], ...imageAltitudeFields(value), captured_at: value.captured_at ? new Date(value.captured_at).getTime() : undefined };
-        if (valid(point)) found.set(id, point);
-      }
+      const points = await this.coordinates(sequenceId, batch, signal);
+      check(signal);
+      if (index.generation !== this.generation) throw cancelled();
+      for (const point of points) found.set(point.id, point);
     }
     check(signal); const result = ids.flatMap(id => found.has(id) ? [found.get(id)!] : []); this.seed(sequenceId, result); return result;
   }
@@ -124,5 +170,13 @@ export class SequenceDemandData {
     }
     check(signal); return Array.from(result.values()).sort((a, b) => index.positions.get(a.id)! - index.positions.get(b.id)!);
   }
-  clear(): void { this.pendingIds.forEach(task => task.controller.abort()); this.indices.clear(); this.points.clear(); this.pendingIds.clear(); }
+  clear(): void {
+    ++this.generation;
+    this.pendingIds.forEach(task => task.controller.abort());
+    this.pendingCoordinates.forEach(task => task.controller.abort());
+    this.pendingIds.clear();
+    this.pendingCoordinates.clear();
+    this.indices.clear();
+    this.points.clear();
+  }
 }

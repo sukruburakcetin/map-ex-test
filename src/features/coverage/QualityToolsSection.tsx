@@ -45,7 +45,7 @@ export const QualityToolsSection: React.FC<QualityToolsSectionProps> = props => 
       </button>}
 
       {showZoomNotice && (
-        <div role="status" style={{ marginTop: 4, padding: '3px 5px', borderLeft: '2px solid #F5A623', background: 'rgba(245,166,35,0.10)', color: 'var(--mly-theme-text, #fff0ce)', fontSize: 9, lineHeight: 1.25, overflowWrap: 'anywhere' }}>
+        <div role="status" style={{ marginTop: 4, padding: '3px 5px', borderLeft: '2px solid #F5A623', background: 'rgba(245,166,35,0.10)', color: 'var(--mly-theme-text, #fff0ce)', fontSize: 11, lineHeight: 1.35, overflowWrap: 'anywhere' }}>
            {t('uiZoomCloserForImageDetail')} </div>
       )}
 
@@ -61,16 +61,16 @@ export const QualityToolsSection: React.FC<QualityToolsSectionProps> = props => 
           ).map(([color, label, range, band]) => {
             const isSelected = selectedQualityBand === band;
             return (
-              <div
-                key={label}
+              <button type="button" aria-pressed={isSelected}
+                key={band}
                 onClick={() => onQualityLegendClick(band)}
                 title={(band === 'unscored' ? t('uiPurpleMeansScoreUnavailableNotPoorQuality') : '') + (isSelected ? t('uiClickToShowAllQualityBands') : owned("Show only {value0} captures",{value0:String(label)}))}
                 style={getQualityToolsBandStyle(isSelected)}
               >
-                <div style={getQualityToolsSwatchStyle(color)} />
+                <span style={getQualityToolsSwatchStyle(color)} />
                 <span style={getQualityToolsBandLabelStyle(isSelected)}>{label}</span>
                 {range && <span style={qualityToolsRangeStyle}>{range}</span>}
-              </div>
+              </button>
             );
           })}
         </div>

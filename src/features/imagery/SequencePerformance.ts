@@ -9,7 +9,11 @@ export const SEQUENCE_PERFORMANCE_COUNTERS = [
   'hoverFrameLookups', 'hoverFrameTimeouts',
 ] as const;
 export type SequencePerformanceCounter = typeof SEQUENCE_PERFORMANCE_COUNTERS[number];
-export interface SequenceMeasurement { finish(): void; cancel(): void }
+export interface SequenceMeasurement {
+  finish(): void;
+  cancel(): void;
+  mark?(phase: string, key?: string): void;
+}
 export interface SequenceTimingSummary {
   /** Completed samples since reset. Summaries describe only the retained window. */
   count: number;
@@ -69,6 +73,10 @@ const kindNames = new Set<string>(SEQUENCE_PERFORMANCE_KINDS);
  * Percentiles use nearest rank over the latest 128 completed samples of each kind.
  */
 export class SequencePerformance {
+  observe?: (kind: SequencePerformanceKind, start: number, invoked: number) => {
+    mark(phase: string, key?: string): void;
+    end(time: number, completed: boolean): void;
+  };
   private generation = 0;
   private disposed = false;
   private timings = timingWindows();
@@ -88,13 +96,22 @@ export class SequencePerformance {
     const started = typeof startedAt === 'number' && Number.isFinite(startedAt) && startedAt >= 0 && startedAt <= time
       ? startedAt : time;
     let settled = this.disposed || !kindNames.has(kind) || !Number.isFinite(time);
+    const trace = !settled ? this.observe?.(kind, started, time) : undefined;
     return {
+      mark: trace?.mark,
       finish: () => {
         if (settled) return;
         settled = true;
-        if (!this.disposed && generation === this.generation) this.timings[kind].record(this.now() - started);
+        if (!this.disposed && generation === this.generation) {
+          const end = this.now();
+          this.timings[kind].record(end - started);
+          trace?.end(end, true);
+        }
       },
-      cancel: () => { settled = true; },
+      cancel: () => {
+        if (!settled && trace && generation === this.generation && !this.disposed) trace.end(this.now(), false);
+        settled = true;
+      },
     };
   }
 

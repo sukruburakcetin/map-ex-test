@@ -33,7 +33,8 @@ exports.fixture=(legacy,options={})=>{
  const pick=(name,p,signal)=>{events.push([name,p]);signal.addEventListener('abort',()=>events.push(['abort']),{once:true});return options.heldCoverage?coverage.promise:options.coverageFailure?Promise.reject(Error('coverage')):Promise.resolve(options.emptyCoverage?null:{attributes:{image_id:'image'}});};
  w.pickTurboGraphic=(p,_v,s)=>pick('pointPick',p,s);w.pickTurboRepresentative=(p,_v,s)=>pick('linePick',p,s);
  if(options.native)w._placesVectorLayer={version:1,cancelHover:()=>events.push(['cancelPlace']),resolveHover:()=>{events.push(['native']);return options.heldNative?native.promise:Promise.resolve({attributes:{gers_id:'native-place',place_name:'Native'},geometry:{x:1,y:2},candidates:[{},{}]});}};
- const pointer=createInteraction(w,view,{setTimeout:clock.schedule,clearTimeout:clock.cancel,window:{innerWidth:400,innerHeight:300},renderMapFeatureHoverLabel:(_host,text,_bounds,x,y)=>{label=text;events.push(['label',text,x,y]);}},legacy);
+ if(options.watch)view.watch=options.watch;
+ const pointer=createInteraction(w,view,{setTimeout:clock.schedule,clearTimeout:clock.cancel,window:{innerWidth:400,innerHeight:300},...options.globals,renderMapFeatureHoverLabel:(_host,text,_bounds,x,y)=>{label=text;events.push(['label',text,x,y]);}},legacy);
  w._coverageHoverHandler=pointer;
  const fire=(target,type,props={})=>{const event=new Event(type,{cancelable:true});Object.assign(event,props);target.dispatchEvent(event);if(event.defaultPrevented)throw Error('Hover consumed input');};
  return{w,view,container,doc,win,events,listeners,jobs,coverage,sdk,native,owner,place,

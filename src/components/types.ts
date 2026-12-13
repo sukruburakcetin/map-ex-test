@@ -1,3 +1,4 @@
+import type { SpriteThumbnail } from '../utils/spriteUtils';
 import type { LassoDepthSummary, LassoDepthRange } from '../features/point-cloud/lassoProjection';
 import type { CoverageAnalysisMeter } from '../features/coverage/coverageAnalysisMeter';
 import type { CSSProperties } from 'react';
@@ -172,6 +173,7 @@ export interface InfoBoxProps {
   pointCloudSceneFocus?: { mode: 'photo' | 'selection' | 'cluster'; count: number };
   pointCloudLassoCount?: number;
   lassoDepth?: LassoDepthSummary;
+  hasLassoDrawing?: boolean;
   lassoSelectionCount?: number;
   lassoDepthPicking?: boolean;
   onToggleLassoDepthPick?: () => void;
@@ -212,6 +214,8 @@ export interface InfoBoxProps {
   onPointCloudFollowImagesChange?: (enabled: boolean) => void;
   onCopyCoordinates?: (latitude: number, longitude: number) => void;
   pointCloudGroundMode?: boolean;
+  cloudShortcutsDisabled?: boolean;
+  onCloudShortcutsChange?: (enabled: boolean) => void;
   onToggleCloudGround?: () => void;
   onToggleCloudColor?: () => void;
   pointCloudColorMode?: "rgb" | "elevation";
@@ -280,7 +284,7 @@ export interface InfoBoxProps {
 
 // FilterBar props
 export interface FilterBarProps {
-    loadDetectionThumbnails?: (kind: 'signs' | 'objects', codes: readonly string[], signal: AbortSignal) => Promise<ReadonlyMap<string, string>>;
+    loadDetectionThumbnails?: (kind: 'signs' | 'objects', codes: readonly string[], signal: AbortSignal) => Promise<ReadonlyMap<string, SpriteThumbnail>>;
     detectionAreaView?: __esri.MapView | __esri.SceneView;
     loadAreaDetectionCategories?: (kind: 'signs' | 'objects', signal: AbortSignal) => Promise<ReadonlySet<string> | null>;
     appearanceStyle?: CSSProperties;

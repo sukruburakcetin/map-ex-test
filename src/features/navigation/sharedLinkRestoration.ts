@@ -91,10 +91,14 @@ interface SharedMapOrientation {
 /** Await view readiness and camera completion; cancelled startup work never
  * starts a new flight. No fixed post-flight delay is added. */
 export async function restoreSharedMapCamera(view: SharedLinkMapView, coordinates: readonly number[],
-  orientation: SharedMapOrientation, mapZoom: number, createPoint: (properties: any) => any, current:()=>boolean=()=>true): Promise<void> {
+  orientation: SharedMapOrientation, mapZoom: number, createPoint: (properties: any) => any, current:()=>boolean=()=>true, instant = false): Promise<void> {
   await view.when();
   if(!current())return;
-  const options = { animate: true, duration: sharedMapFlightDuration(view, coordinates, mapZoom), easing: 'ease-in-out' };
+  // A saved viewpoint is the initial viewport. Retain flight behavior for photo-only links.
+  if (instant && view.type === '2d' && view.center?.longitude === coordinates[0] &&
+      view.center?.latitude === coordinates[1] && view.zoom === mapZoom &&
+      (orientation.rotation === undefined || orientation.rotation === view.rotation)) return;
+  const options = instant ? { animate: false } : { animate: true, duration: sharedMapFlightDuration(view, coordinates, mapZoom), easing: 'ease-in-out' };
   if (view.type === '3d' && orientation.cameraPose && view.camera?.clone) {
     const values = orientation.cameraPose.split(',');
     const [wkid, x, y, z, heading, tilt] = values.map(Number);

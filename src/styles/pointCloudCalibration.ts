@@ -28,11 +28,11 @@ export const calibrationToggleStyle: React.CSSProperties = { gap: "4px", minHeig
     cursor: "pointer",
     color: "var(--mly-theme-text, #edf5f0)",
 };
-export function calibrationHeadingStyle(showCalibrationPanel: boolean | undefined): React.CSSProperties { return { display: "inline-flex", alignItems: "center", gap: "4px", whiteSpace: "nowrap", fontSize: "7px", fontWeight: 600, color: showCalibrationPanel ? "var(--mly-theme-accent, #37d582)" : "var(--mly-theme-text, #edf5f0)" }; }
+export function calibrationHeadingStyle(showCalibrationPanel: boolean | undefined): React.CSSProperties { return { display: "inline-flex", alignItems: "center", gap: "4px", whiteSpace: "nowrap", fontSize: "10px", fontWeight: 600, color: showCalibrationPanel ? "var(--mly-theme-accent, #37d582)" : "var(--mly-theme-text, #edf5f0)" }; }
 export const calibrationIconStyle: React.CSSProperties = { flexShrink: 0, marginRight: 0, verticalAlign: "middle" };
-export const calibrationDisclosureStyle: React.CSSProperties = { fontSize: "8px", color: "var(--mly-theme-muted, #b9d4c4)" };
+export const calibrationDisclosureStyle: React.CSSProperties = { fontSize: "10px", color: "var(--mly-theme-muted, #b9d4c4)" };
 export const calibrationBodyStyle: React.CSSProperties = { marginTop: "6px", display: "flex", flexDirection: "column", gap: "4px" };
-export const calibrationStepsStyle: React.CSSProperties = { display: "flex", justifyContent: "space-between", fontSize: "7px", background: "var(--mly-theme-input, #152c22)", padding: "3px", borderRadius: "3px" };
+export const calibrationStepsStyle: React.CSSProperties = { display: "flex", justifyContent: "space-between", fontSize: "10px", background: "var(--mly-theme-input, #152c22)", padding: "3px", borderRadius: "3px" };
 export function calibrationFineStepStyle(nudgeStep: number | undefined): React.CSSProperties { return { cursor: "pointer", color: nudgeStep === 0.1 ? "var(--mly-theme-accent, #37d582)" : "var(--mly-theme-text, #edf5f0)" }; }
 export const calibrationHiddenRadioStyle: React.CSSProperties = { display: "none" };
 export function calibrationCoarseStepStyle(nudgeStep: number | undefined): React.CSSProperties { return { cursor: "pointer", color: nudgeStep === 1.0 ? "var(--mly-theme-accent, #37d582)" : "var(--mly-theme-text, #edf5f0)" }; }
@@ -48,11 +48,11 @@ export const calibrationNudgeButtonStyle: React.CSSProperties = {
     alignItems: 'center',
     justifyContent: 'center',
     cursor: 'pointer',
-    fontSize: '9px',
+    fontSize: '10px',
     padding: 0,
     transition: 'background 0.1s'
 };
 
-export const calibrationResetStyle: React.CSSProperties = { ...calibrationNudgeButtonStyle, fontSize: "6px", background: "rgba(255,0,0,0.3)", borderColor: "rgba(255,0,0,0.5)", fontWeight: "bold" };
+export const calibrationResetStyle: React.CSSProperties = { ...calibrationNudgeButtonStyle, fontSize: "10px", background: "rgba(255,0,0,0.3)", borderColor: "rgba(255,0,0,0.5)", fontWeight: "bold" };
 export const calibrationVerticalRowStyle: React.CSSProperties = { display: "flex", justifyContent: "space-between", borderTop: "1px solid var(--mly-theme-border, #638974)", paddingTop: "4px", marginTop: "2px" };
-export const calibrationVerticalButtonStyle: React.CSSProperties = { ...calibrationNudgeButtonStyle, width: "32px", fontSize: "7.5px" };
+export const calibrationVerticalButtonStyle: React.CSSProperties = { ...calibrationNudgeButtonStyle, width: "32px", fontSize: "10px" };

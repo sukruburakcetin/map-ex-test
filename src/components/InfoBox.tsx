@@ -370,6 +370,8 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     const hasScene = this.props.enableSolar === true || !!(this.props.enableElevationProfile === true && imageId);
     const canPlanRoute = !!(coverageResult && !coverageAnalysisLoading && coverageSegmentsVisible &&
       !coverageResult.regionalTiles?.some(tile => tile.status !== 'complete'));
+    const selectionIsolated = this.props.pointCloudSceneFocus?.mode === "selection";
+    const canIsolate = !this.props.pointCloudPrevious && !!this.props.pointCloudLassoCount && !!this.props.onFocusPointCloudScene;
     const lassoDepth = pointCloudVisible && isLassoMode && !this.props.pointCloudPrevious ? this.props.lassoDepth : undefined;
     let { page } = this.state;
     if (isCloudToolPage(page) && (!pointCloudVisible || (page === 'cloud-focus' && !this.props.onFocusPointCloudScene))) page = 'cloud';
@@ -394,9 +396,12 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     };
     const pageLabel = (target: InfoBoxPage) => isImageInformationPage(target) ?
       this.context.t(imageInformationPageLabels[target]) : labels[target];
+    const activeCloudTool = !pointCloudVisible ? undefined : isLassoMode ? this.context.t('uiLasso') :
+      isMeasureMode ? this.context.owned('Measure') : isSightMode ? this.context.owned('Sight') :
+      isViewshedMode ? this.context.owned('Viewshed') : undefined;
     const taskButton = (target: InfoBoxPage, activeTool?: string) => (
       <button className="mly-task-link" type="button" data-task-page={target} onClick={() => this.showPage(target)}>
-        <span>{pageLabel(target)}{activeTool && <small className="mly-cloud-active-tool">{activeTool}</small>}</span><span className="mly-task-chevron" aria-hidden="true">›</span>
+        <span className="mly-task-caption"><span>{pageLabel(target)}</span>{activeTool && <small className="mly-cloud-active-tool">{activeTool}</small>}</span><span className="mly-task-chevron" aria-hidden="true">›</span>
       </button>
     );
 
@@ -467,7 +472,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           {page === 'home' && <nav className="mly-task-list mly-home-tasks" aria-label={labels.home}>
             {hasDetails && taskButton('details')}
             {hasCoverage && taskButton('coverage')}
-            {hasCloud && taskButton('cloud')}
+            {hasCloud && taskButton('cloud', activeCloudTool)}
             {hasScene && taskButton('scene')}
           </nav>}
 
@@ -567,20 +572,18 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           {page === 'cloud-tools' && <section className="mly-task-content mly-info-point-cloud mly-cloud-tools-page" aria-label={labels['cloud-tools']}>
             <h3 className="mly-cloud-page-heading">{labels['cloud-tools']}</h3>
             <div className="mly-cloud-tools mly-cloud-tool-list">
-              <PointCloudLassoTools isLassoMode={isLassoMode} onToggleLassoMode={onToggleLassoMode} onClearLasso={onClearLasso} />
+              <PointCloudLassoTools isLassoMode={isLassoMode} onToggleLassoMode={onToggleLassoMode} onClearLasso={onClearLasso}
+                hasLassoDrawing={this.props.hasLassoDrawing} lassoSelectionCount={this.props.lassoSelectionCount} />
               {isLassoMode && this.props.lassoSelectionCount === 0 &&
                 <span role="status" style={{ fontSize: 10 }}>{this.context.owned("No reconstructed points inside the lasso.")}</span>}
               {isLassoMode && !!this.props.lassoSelectionCount && !this.props.pointCloudLassoCount &&
                 <span role="status" style={{ fontSize: 10 }}>{this.context.owned("Photo points selected. Scene points are unavailable.")}</span>}
-              {isLassoMode && (lassoDepth || this.props.pointCloudSceneFocus?.mode === "selection" ||
-                (!this.props.pointCloudPrevious && !!this.props.pointCloudLassoCount && !!this.props.onFocusPointCloudScene)) &&
+              {isLassoMode && (lassoDepth || selectionIsolated || canIsolate) &&
                 <div className="mly-cloud-lasso-actions mly-cloud-focus-actions">
-                  {!this.props.pointCloudPrevious && !!this.props.pointCloudLassoCount && !!this.props.onFocusPointCloudScene &&
-                    <button className="mly-text-action mly-coverage-action" type="button"
-                      onClick={() => this.props.onFocusPointCloudScene?.("selection")}>{this.context.owned("Isolate Selection")}</button>}
-                  {this.props.pointCloudSceneFocus?.mode === "selection" &&
-                    <button className="mly-text-action" type="button" onClick={this.props.onClearPointCloudSceneFocus}>
-                      {this.context.owned("Clear Scene Focus")}
+                  {(selectionIsolated || canIsolate) &&
+                    <button type="button" className={selectionIsolated ? "mly-text-action" : "mly-text-action mly-coverage-action"}
+                      onClick={selectionIsolated ? this.props.onClearPointCloudSceneFocus : () => this.props.onFocusPointCloudScene?.("selection")}>
+                      {this.context.owned(selectionIsolated ? "Clear Scene Focus" : "Isolate Selection")}
                     </button>}
                   {lassoDepth && this.renderLassoDepth(lassoDepth)}
                 </div>}
@@ -601,15 +604,15 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               onSetNudgeStep={onSetNudgeStep}
             />
             {this.props.onToggleCloudColor && <button type="button" className="mly-cloud-shortcut-switch"
-              role="switch" aria-checked={pointCloudColorMode === "elevation"} aria-keyshortcuts="C"
+              role="switch" aria-checked={pointCloudColorMode === "elevation"} aria-keyshortcuts={this.props.cloudShortcutsDisabled ? undefined : "C"}
               onClick={this.props.onToggleCloudColor}>
-              <span>{this.context.owned("Height Classification")}</span><kbd aria-hidden="true">C</kbd>
+              <span>{this.context.owned("Height Classification")}</span>{!this.props.cloudShortcutsDisabled && <kbd aria-hidden="true">C</kbd>}
             </button>}
             {pointCloudColorMode === "elevation" && <PointCloudElevationLegend />}
             {this.props.onToggleCloudGround && <button type="button" className="mly-cloud-shortcut-switch"
-              role="switch" aria-checked={!!this.props.pointCloudGroundMode} aria-keyshortcuts="X"
+              role="switch" aria-checked={!!this.props.pointCloudGroundMode} aria-keyshortcuts={this.props.cloudShortcutsDisabled ? undefined : "X"}
               onClick={this.props.onToggleCloudGround}>
-              <span>{this.context.owned("Ground Mode")}</span><kbd aria-hidden="true">X</kbd>
+              <span>{this.context.owned("Ground Mode")}</span>{!this.props.cloudShortcutsDisabled && <kbd aria-hidden="true">X</kbd>}
             </button>}
             <PointCloudAdaptiveControl pointCloudAdaptive={this.props.pointCloudAdaptive} onPointCloudAdaptiveChange={this.props.onPointCloudAdaptiveChange} />
             <PointCloudExportControls
@@ -620,6 +623,13 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
             />
             <details className="mly-cloud-shortcuts" onToggle={this.checkOverflow}>
               <summary>{this.context.owned("Keyboard Shortcuts")}</summary>
+              {this.props.onCloudShortcutsChange && (
+                <label style={{ display: "flex", alignItems: "center", gap: 4, minHeight: 28, cursor: "pointer" }}>
+                  <input type="checkbox" checked={!this.props.cloudShortcutsDisabled}
+                    onChange={event => this.props.onCloudShortcutsChange?.(event.currentTarget.checked)} />
+                  {this.context.owned("Keyboard Shortcuts")}
+                </label>
+              )}
               <dl>
                 <dt><kbd>C</kbd></dt><dd>{this.context.owned("Height Classification")}</dd>
                 <dt><kbd>X</kbd></dt><dd>{this.context.owned("Ground Mode")}</dd>
@@ -641,9 +651,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                 <nav className="mly-task-list mly-cloud-navigation" aria-label={labels.cloud}>
                   {taskButton('cloud-area')}
                   {!!this.props.onFocusPointCloudScene && taskButton('cloud-focus')}
-                  {taskButton('cloud-tools', isLassoMode ? this.context.t('uiLasso') :
-                    isMeasureMode ? this.context.owned('Measure') : isSightMode ? this.context.owned('Sight') :
-                    isViewshedMode ? this.context.owned('Viewshed') : undefined)}
+                  {taskButton('cloud-tools', activeCloudTool)}
                   {taskButton('cloud-settings')}
                 </nav>
               </>}

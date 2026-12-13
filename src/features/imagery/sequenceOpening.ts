@@ -24,6 +24,7 @@ export interface OpeningState {
   isLoading: boolean;
   imageryRepresentative?: boolean;
   sequenceRouteProgress?: string | undefined;
+  selectionImageOpen?: boolean;
   selectionError?: string | undefined;
   selectionCanRetry?: boolean;
   hasTimeTravel: boolean;
@@ -178,10 +179,12 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
       // Fetch only the selected image first; full route loading must not block opening imagery.
       // Lines need coordinate resolution; exact image points keep their fast opening path.
       if (nearestToClick && clickPoint && Number.isFinite(clickPoint.lon) && Number.isFinite(clickPoint.lat)) {
+        imageTiming?.mark?.('nearest');
         let nearest = await host.nearestCoverageImage(sequenceId, clickPoint, controller.signal);
         if (!current()) return;
         if (!nearest) {
           // Resolve only this location; ordinary clicks never enumerate a route.
+          imageTiming?.mark?.('fallback');
           const nearby = await host.getSequencesInBBox(clickPoint.lon, clickPoint.lat, host.accessToken);
           if (!current()) return;
           const candidates = nearby.find(candidate => String(candidate.sequenceId) === String(sequenceId))?.images || [];
@@ -192,10 +195,12 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
         startImageId = nearest;
         host.selectionRetry = { sequenceId, imageId: startImageId };
       }
+      imageTiming?.mark?.('prepare');
       // Seed tracking cheaply so the viewer's image event belongs to this request.
       // No Graph coordinate lookup or sequence restyle may delay moveTo.
       host.liveSequenceFrames.beginSelection(sequenceId);
       const seed = host.liveSequenceFrames.complete || [];
+      imageTiming?.mark?.('commit');
       await new Promise<void>(resolve => {
         const cancelled = () => resolve(); controller.signal.addEventListener("abort", cancelled, { once: true });
         host.commit(() => !current() ? null : ({
@@ -206,14 +211,17 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
         });
       });
       if (!current()) return;
+      imageTiming?.mark?.('setup');
       host.ensureImageViewer(startImageId);
       const viewer = host.viewer;
       if (!viewer) throw new Error("Image viewer is not ready");
       // Separate widget dispatch latency from the SDK's image-opening promise.
       if (clickStartedAt !== undefined) host.sequencePerformance?.begin('click-dispatch', clickStartedAt).finish();
+      imageTiming?.mark?.('viewer');
       viewerTiming = host.sequencePerformance?.begin('viewer-open');
       const openedImage = previous?.imageId === startImageId ? await viewer.getImage() : await viewer.moveTo(startImageId);
       if (!current() || host.viewer !== viewer) return;
+      imageTiming?.mark?.('afterViewer');
       viewerTiming?.finish();
       imageOpened = true;
       if (panoramaBearing !== undefined && openedImage?.cameraType === 'spherical' && String(openedImage.id) === String(startImageId)) {
@@ -273,7 +281,7 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
       if (!current()) return;
       host.localSequenceDeferredRequest = null;
       if (imageOpened) {
-        host.commit({ sequenceRouteLoading: false, selectionError: host.translate("Image is open, but map tracking could not load. Retry to refresh its location."), selectionCanRetry: true });
+        host.commit({ sequenceRouteLoading: false, selectionImageOpen: true, selectionError: host.translate("Image is open, but map tracking could not load. Retry to refresh its location."), selectionCanRetry: true });
         return;
       }
       host.commit({ sequenceRouteLoading: false });
@@ -295,7 +303,7 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
       if (!previous) { host.lastSuccessfulSelection = null; host.commit({ imageId: null, sequenceImages: [], sequenceId: null, selectedSequenceId: null }); }
       const status = (err as { status?: number } | null)?.status;
       const unavailable = status === 401 || status === 403 || status === 404;
-      host.commit({ selectionError: unavailable ? host.translate("This image is unavailable. Choose another point.") : host.translate("Image could not load. Check your connection, retry, or choose another point."), selectionCanRetry: !unavailable });
+      host.commit({ selectionImageOpen: false, selectionError: unavailable ? host.translate("This image is unavailable. Choose another point.") : host.translate("Image could not load. Check your connection, retry, or choose another point."), selectionCanRetry: !unavailable });
     } finally {
       viewerTiming?.cancel();
       imageTiming?.cancel();

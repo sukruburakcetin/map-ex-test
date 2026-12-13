@@ -88,6 +88,7 @@ export interface WidgetState {
   sequenceRouteProgress?: string;
   sequenceRouteLoading?: boolean;
   coverageFrameResolving?: boolean;
+  selectionImageOpen?: boolean;
   selectionError?: string;
   selectionCanRetry?: boolean;
   featuresLoading?: boolean; // traffic signs / objects tile fetch in progress
@@ -209,6 +210,7 @@ export interface WidgetState {
   pointCloudSceneFocus?: { mode: 'photo' | 'selection' | 'cluster'; count: number };
   pointCloudAvailable?: boolean; // null = unknown, false = no sfm_cluster for this image
   pointCloudGroundMode: boolean;
+  cloudShortcutsDisabled?: boolean;
   pointCloudColorMode: "rgb" | "elevation";
   pointCloudLength: number;
   pointCloudMaxLength: number;

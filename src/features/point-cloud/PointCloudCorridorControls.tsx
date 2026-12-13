@@ -12,9 +12,44 @@ export type PointCloudCorridorControlsProps = Pick<InfoBoxProps, 'pointCloudLeng
  onWidthDragChange: (value: number | null) => void;
 };
 
-/** Preview slider drags without applying cloud updates; commit on mouse/touch release.
- * InfoBox owns draft lifetime and the runtime owns corridor filtering. Zero means FULL.
- */
+const rangeKeys = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+
+/** Preview continuous input, then apply the expensive cloud update once per gesture. */
+function useCorridorRange(max: number, preview: (value: number | null) => void, apply?: (value: number) => void) {
+  const gesture = React.useRef<"pointer" | "key" | null>(null);
+  const draft = React.useRef<number | null>(null);
+  const commit = (value: number) => apply?.(value >= max ? 0 : value);
+  function finish(cancel = false) {
+    const value = draft.current;
+    gesture.current = null;
+    draft.current = null;
+    if (value == null) return;
+    preview(null);
+    if (!cancel) commit(value);
+  }
+  return {
+    onPointerDown: () => { gesture.current = "pointer"; },
+    onPointerUp: () => finish(),
+    onPointerCancel: () => finish(true),
+    onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (!rangeKeys.has(event.key)) return;
+      event.stopPropagation();
+      gesture.current = "key";
+    },
+    onKeyUp: (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (gesture.current === "key" && rangeKeys.has(event.key)) finish();
+    },
+    onBlur: () => finish(),
+    onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+      const value = event.currentTarget.valueAsNumber;
+      // Assistive technology can change a range without pointer or keyboard events.
+      if (gesture.current == null) return commit(value);
+      draft.current = value;
+      preview(value);
+    },
+  };
+}
+
 export const PointCloudCorridorControls: React.FC<PointCloudCorridorControlsProps> = props => {
  const { t, owned, presentation, locale } = useWidgetLocale();
  const titleId = React.useId();
@@ -64,6 +99,11 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                 onWidthChange(next > maxWidth ? 0 : next);
               };
 
+              const lengthEvents = useCorridorRange(lengthSliderMax, props.onLengthDragChange, onLengthChange);
+              const widthEvents = useCorridorRange(widthSliderMax, props.onWidthDragChange, onWidthChange);
+              const valueText = (value: number, max: number, actual: number) => value >= max
+                ? actual > 0 ? owned("FULL (~{value0}m)", { value0: presentation.number(actual) }) : t("uiFull")
+                : presentation.number(value) + " " + t("uiM");
               const btnBase = cloudCorridorButtonStyle;
 
               const divider = <div style={cloudCorridorDividerStyle} />;
@@ -96,14 +136,16 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                   </div>
                   <div style={cloudCorridorStepRowStyle}>
                     <button
+                      type="button" aria-label={t('uiDecreaseLengthBy5m')}
                       title={t('uiDecreaseLengthBy5m')}
+                      disabled={lengthSliderValue <= 10}
                       onClick={handleLengthDec}
                       style={btnBase}
                     >
                       &#8722;
                     </button>
                     <div style={cloudCorridorLengthValueStyle(isLengthFull)}>
-                      {props.sliderDragValue !== null
+                      {props.sliderDragValue != null
                         ? props.sliderDragValue >= lengthSliderMax
                           ? <OwnedMessage source={"FULL (~{value0}m)"} values={{value0:String(pointCloudActualLength)}}/>
                           : `${props.sliderDragValue}m`
@@ -112,6 +154,7 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                           : `${pointCloudLength}m`}
                     </div>
                     <button
+                      type="button" aria-label={t('uiIncreaseLengthBy5m')}
                       title={isLengthFull ? t('uiAlreadyAtFullLength') : t('uiIncreaseLengthBy5m')}
                       disabled={isLengthFull}
                       onClick={handleLengthInc}
@@ -133,17 +176,8 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                       max={lengthSliderMax}
                       step={lengthStep}
                       value={props.sliderDragValue ?? lengthSliderValue}
-                      onChange={(e) => props.onLengthDragChange(Number(e.target.value))}
-                      onMouseUp={(e) => {
-                        const val = Number((e.target as HTMLInputElement).value);
-                        props.onLengthDragChange(null);
-                        onLengthChange(val >= lengthSliderMax ? 0 : val);
-                      }}
-                      onTouchEnd={(e) => {
-                        const val = Number((e.target as HTMLInputElement).value);
-                        props.onLengthDragChange(null);
-                        onLengthChange(val >= lengthSliderMax ? 0 : val);
-                      }}
+                      aria-valuetext={valueText(props.sliderDragValue ?? lengthSliderValue, lengthSliderMax, pointCloudActualLength)}
+                      {...lengthEvents}
                       style={cloudCorridorSliderStyle}
                     />
                   </div>
@@ -162,15 +196,16 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                       </div>
                       <div style={cloudCorridorStepRowStyle}>
                         <button
+                          type="button" aria-label={t('uiDecreaseWidthBy5m')}
                           title={t('uiDecreaseWidthBy5m')}
-                          disabled={widthValue <= minWidth}
+                          disabled={widthSliderValue <= minWidth}
                           onClick={handleWidthDec}
-                          style={cloudCorridorWidthDecreaseStyle(widthValue, minWidth, btnBase)}
+                          style={cloudCorridorWidthDecreaseStyle(widthSliderValue, minWidth, btnBase)}
                         >
                           &#8722;
                         </button>
                         <div style={cloudCorridorWidthValueStyle(isWidthFull)}>
-                          {props.sliderDragWidthValue !== null
+                          {props.sliderDragWidthValue != null
                             ? props.sliderDragWidthValue >= widthSliderMax
                               ? <OwnedMessage source={"FULL (~{value0}m)"} values={{value0:String(pointCloudActualWidth)}}/>
                               : `${props.sliderDragWidthValue}m`
@@ -179,6 +214,7 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                               : `${widthValue}m`}
                         </div>
                         <button
+                          type="button" aria-label={t('uiIncreaseWidthBy5m')}
                           title={isWidthFull ? t('uiAlreadyAtFullWidth') : t('uiIncreaseWidthBy5m')}
                           disabled={isWidthFull}
                           onClick={handleWidthInc}
@@ -199,17 +235,8 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                           max={widthSliderMax}
                           step={widthStep}
                           value={props.sliderDragWidthValue ?? widthSliderValue}
-                          onChange={(e) => props.onWidthDragChange(Number(e.target.value))}
-                          onMouseUp={(e) => {
-                            const val = Number((e.target as HTMLInputElement).value);
-                            props.onWidthDragChange(null);
-                            onWidthChange!(val >= widthSliderMax ? 0 : val);
-                          }}
-                          onTouchEnd={(e) => {
-                            const val = Number((e.target as HTMLInputElement).value);
-                            props.onWidthDragChange(null);
-                            onWidthChange!(val >= widthSliderMax ? 0 : val);
-                          }}
+                          aria-valuetext={valueText(props.sliderDragWidthValue ?? widthSliderValue, widthSliderMax, pointCloudActualWidth)}
+                          {...widthEvents}
                           style={cloudCorridorSliderStyle}
                         />
                       </div>

@@ -11,7 +11,7 @@ const border = "var(--mly-theme-border, #5d8871)";
 const accent = "var(--mly-theme-accent, #53dc9b)";
 const danger = "var(--mly-theme-danger, #ffb6a6)";
 export const routeControlsStyle: React.CSSProperties = {
-    marginTop: 3, border: `1px solid ${border}`, borderRadius: 6, padding: 4,
+    marginTop: 0, minWidth: 0, border: `1px solid ${border}`, borderRadius: 6, padding: 4,
     background: panel, color: text, colorScheme: "var(--mly-theme-color-scheme, dark)",
 };
 export const routeFocusCss = `
@@ -44,26 +44,26 @@ export const routeFocusCss = `
     min-height: 30px;
     padding: 3px 2px;
     border: 1px solid var(--mly-theme-border, #5d8871);
-    border-radius: 5px;
+    border-radius: var(--mly-action-radius, 5px);
     background: var(--mly-theme-control, #18382b);
     color: var(--mly-theme-text, #effaf4);
     font-size: 10px;
     font-weight: 700;
     line-height: 1.25;
-    box-shadow: inset 0 1px #fff2, 0 1px 2px #0004;
+    box-shadow: none;
     cursor: pointer;
 }
 .mly-route-controls .mly-route-step { font-size: 14px; }
 .mly-route-controls .mly-route-preset { background: var(--mly-theme-selected, #1b4936); }
 .mly-route-controls .mly-route-action:disabled { opacity: .5; cursor: default; box-shadow: none; }
-.mly-route-controls .mly-route-action:enabled:active { box-shadow: inset 0 2px 3px #0005; }
+.mly-route-controls .mly-route-action:enabled:active { border-color: var(--mly-theme-accent, #53dc9b); }
 @media (hover: hover) {
     .mly-route-controls .mly-route-action:enabled:hover {
         background: var(--mly-theme-hover, #24533d);
     }
 }
 
-.mly-route-controls select:focus-visible,
+.mly-route-controls :is(button, select, input):focus-visible,
 .mly-route-extra-time-dialog button:focus-visible {
     outline: 2px solid var(--mly-theme-accent, #53dc9b);
     outline-offset: -2px;
@@ -91,11 +91,11 @@ export const routePointButtonsStyle: React.CSSProperties = {
     display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 68px), 1fr))", gap: "2px",
 };
 export const routeClearPointsStyle: React.CSSProperties = {
-    width: "100%",
-    padding: "2px 0",
-    fontSize: 10,
+    width: "100%", minHeight: 28, boxSizing: "border-box", overflowWrap: "anywhere",
+    padding: "3px 2px",
+    fontSize: 11,
     fontWeight: 600,
-    borderRadius: "2px",
+    borderRadius: "5px",
     border: `1px solid ${border}`,
     background: control,
     color: text,
@@ -106,8 +106,9 @@ export const routeBudgetLabelStyle: React.CSSProperties = { fontSize: 10, color:
 export const routeGenerateLabelStyle: React.CSSProperties = { position: "relative", zIndex: 1, textAlign: "center" };
 export const routeResultStyle: React.CSSProperties = {
     background: input,
-    borderRadius: "4px",
-    padding: "3px",
+    borderRadius: "6px",
+    padding: "4px",
+    fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere",
     border: `1px solid ${border}`,
     lineHeight: 1.2,
 };
@@ -127,7 +128,7 @@ export const routeResultDurationStyle: React.CSSProperties = {
     color: text,
 };
 export const routeResultDistanceStyle: React.CSSProperties = {
-    fontWeight: 800,
+    fontWeight: 700,
 };
 export const routeUsefulCoverageStyle: React.CSSProperties = {
     background: selected,
@@ -144,7 +145,7 @@ export const routeMetricLabelStyle: React.CSSProperties = {
 export const routeUsefulDistanceStyle: React.CSSProperties = {
     fontSize: 12,
     color: text,
-    fontWeight: 800,
+    fontWeight: 700,
 };
 export const routeRealizationStyle: React.CSSProperties = {
     display: "flex",

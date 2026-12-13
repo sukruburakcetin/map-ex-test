@@ -1,6 +1,6 @@
 /** Native Window timers and the production low-zoom pointer handler; no ArcGIS/network dependency. */
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),ts=require(process.env.MAPILLARY_TYPESCRIPT||'typescript');
-const {chromium}=require('playwright'),root=path.resolve(__dirname,'..');
+const {chromium}=require(process.env.MAPILLARY_PLAYWRIGHT||'playwright'),root=path.resolve(__dirname,'..');
 const compile=text=>ts.transpileModule(text,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText;
 const text=fs.readFileSync(path.join(root,'src/runtime/widget.tsx'),'utf8'),sf=ts.createSourceFile('widget.tsx',text,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let pointer;
 function visit(node){if(ts.isCallExpression(node)&&node.expression.getText(sf)==='view.on'&&node.arguments[0]?.text==='pointer-move')pointer=node.arguments[1];ts.forEachChild(node,visit)}visit(sf);assert(pointer);

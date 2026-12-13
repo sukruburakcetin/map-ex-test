@@ -1,6 +1,11 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {fixture,flush}=require('./helpers/sequenceOpeningFixture.cjs');
-async function compare(work,options){const before=fixture(true,options),after=fixture(false,options);await work(before);await work(after);assert.deepEqual(after.result(),before.result());return after;}
+async function compare(work,options){const before=fixture(true,options),after=fixture(false,options);await work(before);await work(after);// The old English fixture has no explicit image-open discriminator.
+ const expected=before.result();
+ for(const patch of [expected.state,...expected.events.map(e=>e[1])]){
+   if(typeof patch?.selectionError==='string')patch.selectionImageOpen=patch.selectionError==='Image is open, but map tracking could not load. Retry to refresh its location.';
+ }
+ assert.deepEqual(after.result(),expected);return after;}
 const names=f=>f.events.map(e=>e[0]);
 test('exact-image opening preserves image-first dispatch, state, metrics and route ordering',async()=>{const f=await compare(async f=>{const task=f.open('A','1',{lon:1,lat:2},true,false,10);await flush();assert(f.moves.has('1'));assert(!names(f).includes('route'));assert(!names(f).includes('metadata'));await f.complete();await task});assert.equal(f.w.state.imageId,'1');assert.equal(f.w.state.isLoading,false);assert(names(f).indexOf('move')<names(f).indexOf('route'));});
 for(const field of ['originalLngLat','lngLat'])test(field+' supplies coordinates without metadata',async()=>{const f=await compare(async f=>{const p=f.open();await f.complete('1',{id:'1',[field]:{lng:3,lat:4}});await p});assert(!names(f).includes('metadata'));assert.equal(f.w._lastSuccessfulSelection.imageId,'1');});
