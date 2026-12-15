@@ -5,18 +5,19 @@ import { React, jsx } from "jimu-core";
 import { getImageryLoadingOverlayStyle, imageryLoadingAnimationCss, imageryLoadingCardStyle, imagerySpinnerStyle, imageryLoadingTextStyle, imageryResolvingCardStyle, imageryResolvingSpinnerStyle } from '../styles/imageryLoading';
 
 export const ImageryLoading: React.FC<{ loading: boolean; hasImage: boolean; representative?: boolean 
-  resolving?: boolean; progress?: string; onCancel?: () => void}> = ({ loading, hasImage, representative, resolving, progress, onCancel}) => {
+  selectionKey?: string; resolving?: boolean; progress?: string; onCancel?: () => void}> = ({ loading, hasImage, representative, resolving, progress, onCancel, selectionKey}) => {
  const { t } = useWidgetLocale();
 
     const overlayRef = React.useRef<HTMLDivElement>(null);
     const cardRef = React.useRef<HTMLDivElement>(null);
+    // A newer request can replace an older one without loading ever becoming false.
     const [slow, setSlow] = React.useState(false);
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
         setSlow(false);
         if (!loading) return;
-        const timer = setTimeout(() => setSlow(true), 8000);
+        const timer = setTimeout(() => setSlow(true), 2000);
         return () => clearTimeout(timer);
-    }, [loading]);
+    }, [loading, selectionKey]);
     React.useLayoutEffect(() => {
         const overlay = overlayRef.current;
         const card = cardRef.current;
@@ -90,8 +91,8 @@ export const ImageryLoading: React.FC<{ loading: boolean; hasImage: boolean; rep
       <div ref={cardRef} role="status" aria-live="polite" style={resolving ? imageryResolvingCardStyle : imageryLoadingCardStyle}>
         <span aria-hidden="true" className="mly-imagery-spinner" style={resolving ? imageryResolvingSpinnerStyle : imagerySpinnerStyle} />
         <span style={imageryLoadingTextStyle}>
-          {resolving ? <OwnedMessage source="Finding nearest frame{value0}" values={{ value0: progress ? ` · ${progress}` : "…" }} />
-            : slow ? t('uiOpeningImageryTakingLongerThanUsual')
+          {slow ? t('uiOpeningImageryTakingLongerThanUsual')
+            : resolving ? <OwnedMessage source="Finding nearest frame{value0}" values={{ value0: progress ? ` · ${progress}` : "…" }} />
             : representative ? representativeText
             : t('uiOpeningStreetImagery')}
         </span>

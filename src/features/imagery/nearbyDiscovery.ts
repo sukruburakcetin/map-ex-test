@@ -1,3 +1,4 @@
+import { graphRequest } from '../../services/mapillary/graphJson';
 /** Instance-owned idle nearby enrichment; playback and UI remain runtime-owned. */
 import { GRAPH_API, TIMING } from '../../utils/constants';
 import type { NearbyImage } from '../../components/types';
@@ -95,7 +96,7 @@ export class NearbyImageDiscovery {
         if(signal.aborted||ctrl.signal.aborted||this.controller!==ctrl||!current())throw new DOMException('Cancelled','AbortError');
         const start=this.now();++this.metrics.requests;
         try{
-          const response=await fetch(url,{signal,priority:'low'} as RequestInit & {priority:'low'});
+          const response=await graphRequest('nearby', url,{signal,priority:'low'} as RequestInit & {priority:'low'});
           if(signal.aborted||ctrl.signal.aborted)throw new DOMException('Cancelled','AbortError');
           if(!response.ok)throw new Error('Nearby images unavailable');
           const size=response.headers?.get('content-length');

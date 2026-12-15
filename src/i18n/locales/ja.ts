@@ -992,6 +992,7 @@ const ja: Messages = {
   "appCloudClusterProgress": "クラスタ {done}/{total}",
   "appCloudCachedProgress": "クラスタ {done}/{total} · キャッシュ {count} 件",
   "appRoadBusy": "道路サービスが混み合っています。",
+  "appMapillaryBusy": "Mapillary のリクエスト上限に達しました。{seconds} 秒後に再試行してください。",
   "appRoadBusyRetry": "道路サービスが混み合っています。{seconds} 秒後に再試行してください。",
   "appRoadTimedOut": "道路網の取得がタイムアウトしました。後で再試行してください。",
   "appRoadResponseTooLarge": "道路データが大きすぎます。ズームインして再試行してください。",

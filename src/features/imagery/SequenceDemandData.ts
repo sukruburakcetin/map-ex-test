@@ -20,7 +20,8 @@ export class SequenceDemandData {
   private points = new Map<string, Map<string, SequenceCoordinate>>();
   private generation = 0;
   private pendingIds = new Map<string, Pending<Index>>();
-  private pendingCoordinates = new Map<string, Pending<SequenceCoordinate[]>>();
+  private pendingCoordinates = new Map<string, Pending<SequenceCoordinate[]> & { sequenceId: string; ids: string[] }>();
+  readonly diagnostics = { indexHits: 0, indexStarts: 0, windows: 0, cachedIds: 0, joinedIds: 0, requestedIds: 0, batches: 0 };
   constructor(private readonly fetchJson: (url: string, signal: AbortSignal) => Promise<any>,
     limits: SequenceMemoryLimits = SEQUENCE_MEMORY_LIMITS.indices) {
     this.indices = new SequenceMemoryCache(limits, index => sequenceIndexWeight(index.ids), key => this.points.delete(key));
@@ -29,9 +30,10 @@ export class SequenceDemandData {
   get memoryStats(): { entries: number; items: number; estimatedBytes: number } { return this.indices.stats; }
   private async index(sequenceId: string, signal: AbortSignal): Promise<Index> {
     check(signal);
-    const cached = this.indices.get(sequenceId); if (cached) return cached;
+    const cached = this.indices.get(sequenceId); if (cached) { this.diagnostics.indexHits++; return cached; }
     let entry = this.pendingIds.get(sequenceId);
     if (!entry || entry.controller.signal.aborted) {
+      this.diagnostics.indexStarts++;
       const controller = new AbortController(), requestSignal = controller.signal;
       const promise = (async () => {
         const ids = new Set<string>(), visited = new Set<string>();
@@ -85,13 +87,30 @@ export class SequenceDemandData {
     });
   }
 
-  private coordinates(sequenceId: string, batch: string[], signal: AbortSignal): Promise<SequenceCoordinate[]> {
+  // Join only same-sequence work, including partially overlapping windows.
+  // A reader leaving must never cancel another reader's remaining batch.
+  private async coordinates(sequenceId: string, batch: string[], signal: AbortSignal): Promise<SequenceCoordinate[]> {
+    const remaining = new Set(batch);
+    const reads: Promise<SequenceCoordinate[]>[] = [];
+    for (const task of this.pendingCoordinates.values()) {
+      if (task.sequenceId !== sequenceId || task.controller.signal.aborted) continue;
+      const shared = new Set(task.ids.filter(id => remaining.delete(id)));
+      if (!shared.size) continue;
+      this.diagnostics.joinedIds += shared.size;
+      reads.push(this.subscribe(task, signal).then(points => points.filter(p => shared.has(p.id))));
+      if (!remaining.size) break;
+    }
+    if (remaining.size) reads.push(this.startBatch(sequenceId, [...remaining], signal));
+    return (await Promise.all(reads)).flat();
+  }
+
+  private startBatch(sequenceId: string, batch: string[], signal: AbortSignal): Promise<SequenceCoordinate[]> {
     const key = JSON.stringify([sequenceId, batch]);
-    const pending = this.pendingCoordinates.get(key);
-    if (pending && !pending.controller.signal.aborted) return this.subscribe(pending, signal);
+    this.diagnostics.batches++;
+    this.diagnostics.requestedIds += batch.length;
     const controller = new AbortController();
     const promise = this.downloadBatch(batch, controller.signal);
-    const task = { controller, promise, users: 0 };
+    const task = { controller, promise, users: 0, sequenceId, ids: batch };
     this.pendingCoordinates.set(key, task);
     const cleanup = () => {
       if (this.pendingCoordinates.get(key) === task) this.pendingCoordinates.delete(key);
@@ -114,10 +133,19 @@ export class SequenceDemandData {
 
   async ids(sequenceId: string, signal: AbortSignal): Promise<readonly string[]> { return (await this.index(sequenceId, signal)).ids; }
   seed(sequenceId: string, values: readonly SequenceCoordinate[]): void {
-    const cache = this.points.get(sequenceId) || new Map<string, SequenceCoordinate>(); this.points.set(sequenceId, cache);
+    const cache = this.points.get(sequenceId) || new Map<string, SequenceCoordinate>();
+    this.points.delete(sequenceId);
+    this.points.set(sequenceId, cache);
     for (const point of values) if (point.id != null && valid(point)) { cache.delete(String(point.id)); cache.set(String(point.id), point); }
     while (cache.size > SEQUENCE_DEMAND_LIMITS.retained) cache.delete(cache.keys().next().value!);
-    while (this.points.size > 6) this.points.delete(this.points.keys().next().value!);
+    // Share the original six full buffers across more short sequences.
+    let total = 0;
+    for (const group of this.points.values()) total += group.size;
+    while (this.points.size > SEQUENCE_MEMORY_LIMITS.indices.maxEntries || total > 6 * SEQUENCE_DEMAND_LIMITS.retained) {
+      const oldest = this.points.keys().next().value!;
+      total -= this.points.get(oldest)!.size;
+      this.points.delete(oldest);
+    }
   }
   find(sequenceId: string, id: string): SequenceCoordinate | undefined { return this.points.get(sequenceId)?.get(id); }
   private async range(sequenceId: string, index: Index, start: number, end: number, signal: AbortSignal): Promise<SequenceCoordinate[]> {
@@ -126,6 +154,11 @@ export class SequenceDemandData {
     const cache = this.points.get(sequenceId), ids = index.ids.slice(start, end);
     const found = new Map<string, SequenceCoordinate>();
     for (const id of ids) { const p = cache?.get(id); if (p) found.set(id, p); }
+    if (found.size && cache) {
+      this.points.delete(sequenceId);
+      this.points.set(sequenceId, cache);
+    }
+    this.diagnostics.cachedIds += found.size;
     const missing = ids.filter(id => !found.has(id));
     // One worker, at most 50 images per request. Nearby metadata cannot saturate
     // the connection used by MapillaryJS imagery and interactive map tiles.
@@ -134,6 +167,9 @@ export class SequenceDemandData {
       const points = await this.coordinates(sequenceId, batch, signal);
       check(signal);
       if (index.generation !== this.generation) throw cancelled();
+      // Keep verified batches if a later page is throttled. Never mark
+      // missing IDs as resolved or publish an incomplete window.
+      this.seed(sequenceId, points);
       for (const point of points) found.set(point.id, point);
     }
     check(signal); const result = ids.flatMap(id => found.has(id) ? [found.get(id)!] : []); this.seed(sequenceId, result); return result;
@@ -142,11 +178,33 @@ export class SequenceDemandData {
     const at = this.indices.get(sequenceId)?.positions.get(imageId);
     return `${sequenceId}:${at === undefined ? imageId : Math.floor(at / SEQUENCE_DEMAND_LIMITS.step)}`;
   }
-  async window(sequenceId: string, imageId: string, signal: AbortSignal): Promise<SequenceCoordinate[]> {
+  async window(sequenceId: string, imageId: string, signal: AbortSignal, dwellMs = 0, browsing = false): Promise<SequenceCoordinate[]> {
+    check(signal);
+    // Delay only cold automatic discovery. Explicit tools and warm indices bypass this.
+    if (dwellMs > 0 && !this.indices.get(sequenceId) && !this.pendingIds.has(sequenceId)) {
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => { clearTimeout(timer); reject(cancelled()); };
+        const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, dwellMs);
+        signal.addEventListener('abort', abort, { once: true });
+      });
+      check(signal);
+    }
     const index = await this.index(sequenceId, signal); check(signal);
     const position = index.positions.get(imageId); if (position === undefined) return [];
     const center = Math.floor(position / SEQUENCE_DEMAND_LIMITS.step) * SEQUENCE_DEMAND_LIMITS.step;
-    return this.range(sequenceId, index, Math.max(0, center - SEQUENCE_DEMAND_LIMITS.radius), Math.min(index.ids.length, center + SEQUENCE_DEMAND_LIMITS.radius + 1), signal);
+    const lower = Math.max(0, center - SEQUENCE_DEMAND_LIMITS.radius);
+    const upper = Math.min(index.ids.length, center + SEQUENCE_DEMAND_LIMITS.radius + 1);
+    if (!browsing) return this.range(sequenceId, index, lower, upper, signal);
+    // Cover the entire 32-frame key plus nine frames on each side. As the
+    // user moves, preserve contiguous warm context within the old limits.
+    this.diagnostics.windows++;
+    const padding = Math.floor((50 - SEQUENCE_DEMAND_LIMITS.step) / 2);
+    let start = Math.max(lower, center - padding);
+    let end = Math.min(upper, center + SEQUENCE_DEMAND_LIMITS.step + padding);
+    const cached = this.points.get(sequenceId);
+    while (start > lower && cached?.has(index.ids[start - 1])) --start;
+    while (end < upper && cached?.has(index.ids[end])) ++end;
+    return this.range(sequenceId, index, start, end, signal);
   }
   /** Point-cloud discovery needs anchors up to 200 m in both directions, not
    * an arbitrary number of frames. Expand locally until that distance or an end.

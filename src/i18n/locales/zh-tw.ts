@@ -992,6 +992,7 @@ const zhTW: Messages = {
   "appCloudClusterProgress": "點群 {done}/{total}",
   "appCloudCachedProgress": "點群 {done}/{total} · {count} 個來自快取",
   "appRoadBusy": "道路服務忙碌。",
+  "appMapillaryBusy": "已達 Mapillary 請求上限。請於 {seconds} 秒後重試。",
   "appRoadBusyRetry": "道路服務忙碌。請在 {seconds} 秒後重試。",
   "appRoadTimedOut": "路網請求逾時。請稍後重試。",
   "appRoadResponseTooLarge": "道路資料過大。請放大地圖後重試。",

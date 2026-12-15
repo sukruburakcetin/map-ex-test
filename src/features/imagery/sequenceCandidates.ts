@@ -1,3 +1,4 @@
+import { graphRequest } from '../../services/mapillary/graphJson';
 /** Nearby sequence candidate discovery for representative-image navigation. */
 import { BBOX, GRAPH_API, LIMITS } from '../../utils/constants';
 import { distanceMeters } from '../../utils/geoUtils';
@@ -19,7 +20,7 @@ export async function findSequenceCandidates(lon: number, lat: number, accessTok
       lon - bboxSize
     },${lat - bboxSize},${lon + bboxSize},${lat + bboxSize}&limit=${LIMITS.SEQUENCE_SEARCH_IMAGES}`;
 
-    const response = await fetch(url, {
+    const response = await graphRequest('click', url, {
       headers: { Authorization: `OAuth ${accessToken}` },
     });
     const data = await response.json();

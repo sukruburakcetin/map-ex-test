@@ -992,6 +992,7 @@ const ko: Messages = {
   "appCloudClusterProgress": "클러스터 {done}/{total}",
   "appCloudCachedProgress": "클러스터 {done}/{total} · 캐시 {count}개",
   "appRoadBusy": "도로 서비스가 혼잡합니다.",
+  "appMapillaryBusy": "Mapillary 요청 한도에 도달했습니다. {seconds}초 후 다시 시도하세요.",
   "appRoadBusyRetry": "도로 서비스가 혼잡합니다. {seconds}초 후 다시 시도하세요.",
   "appRoadTimedOut": "도로망 요청 시간이 초과되었습니다. 나중에 다시 시도하세요.",
   "appRoadResponseTooLarge": "도로 데이터가 너무 큽니다. 지도를 확대하고 다시 시도하세요.",

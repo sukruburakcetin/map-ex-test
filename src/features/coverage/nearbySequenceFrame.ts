@@ -8,6 +8,7 @@ interface TileSource {
   index?: { visitIndices(bbox: TurboBbox, signal: AbortSignal, visit: (index: number) => void): Promise<void> };
 }
 export interface NearbyFrameDependencies {
+  reportTiming?: (stage: 'regionalTileLoad' | 'regionalTileScan' | 'regionalCandidateSelection' | 'regionalSpatialScan', elapsed: number) => void;
   /** Apply the same active coverage constraints before accepting a nearby frame. */
   matches?: (properties: Record<string, any>) => boolean;
   // Reuse host geometry helpers; installations may keep coverage utilities in one file.
@@ -15,6 +16,8 @@ export interface NearbyFrameDependencies {
   tiles: (bbox: TurboBbox, zoom: number) => Iterable<Tile>;
   load: (tile: Tile, signal: AbortSignal) => Promise<TileSource | null>;
   distance: (lat1: number, lon1: number, lat2: number, lon2: number) => number;
+  cached?: (tile: Tile) => boolean;
+  reportPick?: (event: 'regionalDeadlineWithCandidate' | 'regionalDeadlineMiss' | 'regionalWarmFirst' | 'regionalPruned') => void;
   tileLowerBound?: (location: { lon: number; lat: number }, tile: Tile) => number;
 }
 
@@ -86,18 +89,25 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
     const cy = Math.max(0, Math.min(n - 1, Math.floor((1 - Math.asinh(Math.tan(location.lat * Math.PI / 180)) / Math.PI) / 2 * n)));
     const ordered = [...tiles.values()].sort((a, b) => Number(b[0] === cx && b[1] === cy) - Number(a[0] === cx && a[1] === cy));
     const remaining = new Map(ordered.map(tile => [tile, dependencies.tileLowerBound?.(location, tile) ?? 0]));
+    // Give the second download slot to the closest possible neighbor.
+    // Stable ties preserve the containing tile first, including on boundaries.
+    ordered.sort((a, b) => remaining.get(a)! - remaining.get(b)!);
     // Leave a small margin for rounding. Equal-distance tiles retain their existing behavior.
-    const canSkip = (lowerBound: number) => nearest !== undefined && lowerBound > best + 0.01;
+    const canSkip = (lowerBound: number) => lowerBound > Math.min(radius, best) + 0.01;
     let next = 0;
     const inspect = async (tile: Tile) => {
       check();
+      const started = dependencies.reportTiming ? performance.now() : 0;
       const source = await cancellable(dependencies.load(tile, controller.signal), controller.signal);
       check();
+      const loaded = dependencies.reportTiming ? performance.now() : 0;
+      dependencies.reportTiming?.('regionalTileLoad', loaded - started);
       if (!source) return;
       const [tx, ty, z] = tile, n = 2 ** z;
       const memberships = nearbyMembers.get(source.layer);
       const cached = memberships?.get(sequenceId);
       let found: number[] | undefined = cached || source.index ? undefined : [];
+      let selectionMs = 0;
       const consider = (i: number) => {
         check();
         const feature = source.layer.feature(i), props = feature.properties;
@@ -106,14 +116,19 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
           if (found.length < maxMembership) found.push(i);
           else found = undefined;
         }
-        if (dependencies.matches && !dependencies.matches(props)) return;
-        const point = feature.loadGeometry()?.[0]?.[0], extent = Number(feature.extent) || 4096;
-        if (!point || point.x < 0 || point.y < 0 || point.x >= extent || point.y >= extent) return;
-        const lon = (tx + point.x / extent) / n * 360 - 180;
-        const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + point.y / extent) / n))) * 180 / Math.PI;
-        if (!boxes.some(box => lon >= box[0] && lon <= box[2] && lat >= box[1] && lat <= box[3])) return;
-        const distance = dependencies.distance(location.lat, location.lon, lat, lon);
-        if (distance <= radius && distance < best) { best = distance; nearest = String(props.id); }
+        const selecting = dependencies.reportTiming ? performance.now() : 0;
+        try {
+          if (dependencies.matches && !dependencies.matches(props)) return;
+          const point = feature.loadGeometry()?.[0]?.[0], extent = Number(feature.extent) || 4096;
+          if (!point || point.x < 0 || point.y < 0 || point.x >= extent || point.y >= extent) return;
+          const lon = (tx + point.x / extent) / n * 360 - 180;
+          const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + point.y / extent) / n))) * 180 / Math.PI;
+          if (!boxes.some(box => lon >= box[0] && lon <= box[2] && lat >= box[1] && lat <= box[3])) return;
+          const distance = dependencies.distance(location.lat, location.lon, lat, lon);
+          if (distance <= radius && distance < best) { best = distance; nearest = String(props.id); }
+        } finally {
+          if (dependencies.reportTiming) selectionMs += performance.now() - selecting;
+        }
       };
       if (source.index) {
         for (const box of boxes) await cancellable(source.index.visitIndices(box, controller.signal, consider), controller.signal);
@@ -133,6 +148,13 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
           nearbyMembers.set(source.layer, entries);
         }
       }
+      if (dependencies.reportTiming) {
+        const elapsed = performance.now() - loaded;
+        dependencies.reportTiming('regionalTileScan', elapsed);
+        dependencies.reportTiming('regionalCandidateSelection', selectionMs);
+        // Includes cooperative yields while finding matching sequence members.
+        dependencies.reportTiming('regionalSpatialScan', Math.max(0, elapsed - selectionMs));
+      }
     };
     const worker = async () => {
       while (next < ordered.length && !controller.signal.aborted) {
@@ -141,17 +163,34 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
           try { await inspect(tile); }
           catch (error) { if (controller.signal.aborted) throw error; tileError = error; }
         }
+        else dependencies.reportPick?.('regionalPruned');
         remaining.delete(tile);
-        if (remaining.size && [...remaining.values()].every(canSkip)) controller.abort();
+        if (remaining.size && [...remaining.values()].every(canSkip)) {
+          if (next < ordered.length) dependencies.reportPick?.('regionalPruned');
+          controller.abort();
+        }
       }
     };
-    await Promise.all([worker(), worker()]);
+    // A warm containing tile often proves the nearest frame on its own.
+    // Allow one task for its scan, never wait for a cold fetch or a long scan.
+    const warmFirst = ordered.length > 1 && dependencies.cached?.(ordered[0]) &&
+      !dependencies.cached(ordered[1]);
+    if (warmFirst) {
+      dependencies.reportPick?.('regionalWarmFirst');
+      let wake: ReturnType<typeof setTimeout> | undefined;
+      const first = worker();
+      try {
+        await Promise.race([first, new Promise<void>(resolve => { wake = setTimeout(resolve, 0); })]);
+        await Promise.all([first, worker()]);
+      } finally { clearTimeout(wake); }
+    } else await Promise.all([worker(), worker()]);
   } catch (error) {
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
     // Report a local miss or timeout; never substitute the sequence representative.
   } finally {
     clearTimeout(timer); signal.removeEventListener('abort', abort); controller.abort();
   }
+  if (timedOut) dependencies.reportPick?.(nearest ? 'regionalDeadlineWithCandidate' : 'regionalDeadlineMiss');
   if (!nearest && timedOut) throw new DOMException("Nearby image tiles did not finish in time", "TimeoutError");
   if (!nearest && tileError) throw tileError;
   return nearest;

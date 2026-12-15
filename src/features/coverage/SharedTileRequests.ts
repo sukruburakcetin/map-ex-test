@@ -8,11 +8,17 @@ type TileOutcome = { ok: true; value: ArrayBuffer } | { ok: false; error: unknow
 interface TileSubscriber {
   finish(outcome: TileOutcome): void;
 }
+type Priority = 0 | 1 | 2; // prefetch, normal, click
+type Load = (signal: AbortSignal, click: boolean, prefetch: boolean) => Promise<ArrayBuffer>;
 interface TileRequest {
+  priority: Priority;
+  run?: () => void;
+  queuedAt?: number;
   key: string;
   controller: AbortController;
   subscribers: Set<TileSubscriber>;
   settled: boolean;
+  started: boolean;
   release?: ReturnType<typeof setTimeout>;
 }
 const cancelled = () => new DOMException('Cancelled', 'AbortError');
@@ -26,25 +32,131 @@ export class SharedTileRequests {
   private started = 0;
   private shared = 0;
   private aborted = 0;
+  private readonly idle = new Set<TileRequest>();
+  private readonly reuse = { held: 0, rescued: 0, completedIdle: 0, failedIdle: 0,
+    expired: 0, evicted: 0, invalidated: 0, clickJoined: 0, clickRescued: 0 };
+
+  // Only the coverage owner opts into admission control. Map-feature
+  // downloads retain their existing unrestricted scheduling.
+  constructor(private readonly scheduling?: { limit: number; reserved: number }) {}
+  private running = 0;
+  private waiting = new Set<TileRequest>();
+  private scheduled = false;
+  private readonly traffic = { peakActive: 0, peakQueued: 0, promoted: 0, joinedActive: 0,
+    cancelledQueued: 0, clickStarts: 0, normalStarts: 0, prefetchStarts: 0,
+    clickWaits: 0, clickWaitMs: 0, maxClickWaitMs: 0, otherWaits: 0, otherWaitMs: 0, maxOtherWaitMs: 0 };
+
+  get scheduleStats() {
+    return { ...this.traffic, active: this.running, queued: this.waiting.size };
+  }
+
+  // An already dispatched fetch cannot safely be reprioritized or restarted.
+  promote(key: string, click = true): void {
+    const task = this.tasks.get(key);
+    if (!task || task.settled) return;
+    if (task.started) {
+      if (click) ++this.traffic.joinedActive;
+      return;
+    }
+    const priority = click ? 2 : 1;
+    if (task.priority >= priority) return;
+    task.priority = priority;
+    if (click) {
+      ++this.traffic.promoted;
+      // Count only the time spent waiting after the click.
+      if (task.queuedAt !== undefined) task.queuedAt = performance.now();
+    }
+    this.schedule();
+  }
+
+  private schedule() {
+    if (this.scheduled || !this.waiting.size) return;
+    this.scheduled = true;
+    Promise.resolve().then(() => {
+      this.scheduled = false;
+      const limit = this.scheduling?.limit ?? Infinity;
+      const ordinary = limit - (this.scheduling?.reserved ?? 0);
+      while (this.waiting.size && this.running < limit) {
+        let next: TileRequest | undefined;
+        for (const task of this.waiting) {
+          if (!next || task.priority > next.priority) next = task;
+          if (next.priority === 2) break;
+        }
+        if (!next || (next.priority < 2 && this.running >= ordinary)) break;
+        this.waiting.delete(next);
+        next.started = true;
+        const stats = this.traffic;
+        stats.peakActive = Math.max(stats.peakActive, ++this.running);
+        ++stats[next.priority === 2 ? 'clickStarts' : next.priority ? 'normalStarts' : 'prefetchStarts'];
+        if (next.queuedAt !== undefined) {
+          const ms = Math.max(0, Math.round(performance.now() - next.queuedAt));
+          if (next.priority === 2) {
+            ++stats.clickWaits; stats.clickWaitMs += ms; stats.maxClickWaitMs = Math.max(stats.maxClickWaitMs, ms);
+          } else {
+            ++stats.otherWaits; stats.otherWaitMs += ms; stats.maxOtherWaitMs = Math.max(stats.maxOtherWaitMs, ms);
+          }
+        }
+        const run = next.run!;
+        next.run = undefined;
+        run();
+      }
+      if (this.waiting.size) {
+        this.traffic.peakQueued = Math.max(this.traffic.peakQueued, this.waiting.size);
+        const now = performance.now();
+        for (const task of this.waiting) task.queuedAt ??= now;
+      }
+    });
+  }
+
+  private retire(task: TileRequest) {
+    if (task.started) --this.running;
+    else if (this.waiting.delete(task)) ++this.traffic.cancelledQueued;
+    this.schedule();
+  }
+
+  get reuseStats() { return { ...this.reuse, idle: this.idle.size }; }
+  resetReuseStats(): void {
+    for (const key of Object.keys(this.traffic) as (keyof typeof this.traffic)[]) this.traffic[key] = 0;
+    this.traffic.peakActive = this.running;
+    this.traffic.peakQueued = this.waiting.size;
+    for (const key of Object.keys(this.reuse) as (keyof typeof this.reuse)[]) this.reuse[key] = 0;
+  }
+
+  hasPending(key: string): boolean {
+    return this.tasks.has(key);
+  }
 
   get stats(): SharedTileRequestStats {
     return { started: this.started, shared: this.shared, aborted: this.aborted, active: this.tasks.size };
   }
 
-  get(key: string, signal: AbortSignal, load: (signal: AbortSignal) => Promise<ArrayBuffer>, canHandoff?: () => boolean): Promise<ArrayBuffer> {
+  get(key: string, signal: AbortSignal, load: Load, canHandoff?: () => boolean, click = false, prefetch = false): Promise<ArrayBuffer> {
     if (signal.aborted) return Promise.reject(cancelled());
     let entry = this.tasks.get(key);
     if (!entry || entry.settled || entry.controller.signal.aborted) {
-      entry = { key, controller: new AbortController(), subscribers: new Set(), settled: false };
+      entry = { key, priority: click ? 2 : prefetch ? 0 : 1, controller: new AbortController(), subscribers: new Set(), settled: false, started: false };
       this.tasks.set(key, entry); ++this.started;
       const task = entry;
       // Install the entry and subscribers before invoking host code, including
       // synchronous throws, reentrant clear(), and immediately fulfilled loads.
-      Promise.resolve().then(() => {
-        if (task.settled || task.controller.signal.aborted) throw cancelled();
-        return load(task.controller.signal);
-      }).then(value => this.finish(task, { ok: true, value }), error => this.finish(task, { ok: false, error }));
-    } else ++this.shared;
+      task.run = () => {
+        const fail = (error: unknown) => this.finish(task, { ok: false, error });
+        try {
+          Promise.resolve(load(task.controller.signal, task.priority === 2, task.priority === 0))
+            .then(value => this.finish(task, { ok: true, value }), fail);
+        } catch (error) { fail(error); }
+      };
+      this.waiting.add(task);
+      this.schedule();
+    } else {
+      if (!prefetch) this.promote(key, click);
+      ++this.shared;
+      if (click) ++this.reuse.clickJoined;
+      if (this.idle.has(entry)) {
+        ++this.reuse.rescued;
+        if (click) ++this.reuse.clickRescued;
+      }
+    }
     const task = entry;
     this.clearRelease(task);
     return new Promise<ArrayBuffer>((resolve, reject) => {
@@ -59,10 +171,13 @@ export class SharedTileRequests {
       const abort = () => {
         subscriber.finish({ ok: false, error: cancelled() });
         if (task.settled || task.subscribers.size > 0) return;
-        if (!canHandoff?.()) { this.cancel(task); return; }
-        const idle = [...this.tasks.values()].filter(item => item.release !== undefined);
-        if (idle.length >= 4) this.cancel(idle[0]);
-        task.release = setTimeout(() => this.cancel(task), 300);
+        // Never start a speculative download solely to keep it alive.
+        if (!task.started || !canHandoff?.()) { this.cancel(task); return; }
+        // Evict by time of departure, independent of original request order.
+        if (this.idle.size >= 4) this.cancel(this.idle.values().next().value!, 'evicted');
+        this.idle.add(task);
+        ++this.reuse.held;
+        task.release = setTimeout(() => this.cancel(task, 'expired'), 300);
       };
       task.subscribers.add(subscriber);
       signal.addEventListener('abort', abort, { once: true });
@@ -72,27 +187,30 @@ export class SharedTileRequests {
 
   private clearRelease(task: TileRequest): void {
     if (task.release !== undefined) clearTimeout(task.release);
+    this.idle.delete(task);
     task.release = undefined;
   }
 
   clearHandoffs(): void {
-    for (const task of this.tasks.values()) {
-      if (task.release !== undefined) this.cancel(task);
-    }
+    for (const task of [...this.idle]) this.cancel(task);
   }
 
   private finish(task: TileRequest, outcome: TileOutcome): void {
     if (task.settled) return;
     if (task.controller.signal.aborted) { this.cancel(task); return; }
+    if (this.idle.has(task)) ++this.reuse[outcome.ok ? 'completedIdle' : 'failedIdle'];
     task.settled = true;
+    this.retire(task);
     this.clearRelease(task);
     if (this.tasks.get(task.key) === task) this.tasks.delete(task.key);
     for (const subscriber of [...task.subscribers]) subscriber.finish(outcome);
   }
 
-  private cancel(task: TileRequest): void {
+  private cancel(task: TileRequest, reason: 'expired' | 'evicted' | 'invalidated' = 'invalidated'): void {
     if (task.settled) return;
+    if (this.idle.has(task)) ++this.reuse[reason];
     task.settled = true;
+    this.retire(task);
     this.clearRelease(task);
     if (this.tasks.get(task.key) === task) this.tasks.delete(task.key);
     ++this.aborted;

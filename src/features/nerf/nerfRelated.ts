@@ -1,3 +1,4 @@
+import { graphRequest } from '../../services/mapillary/graphJson';
 import { GRAPH_API } from '../../utils/constants';
 import type { NerfNearbyImage } from './nerfNearby';
 
@@ -14,7 +15,7 @@ export async function fetchNerfRelatedImages(ids: readonly string[], token: stri
   const results = await Promise.allSettled(ids.map(async id => {
     const url = new URL(GRAPH_API.image(encodeURIComponent(id)));
     url.searchParams.set('fields', 'id,sequence,thumb_256_url,thumb_512_url,creator');
-    const response = await fetch(url, { headers: { Authorization: `OAuth ${token}` }, signal });
+    const response = await graphRequest('nerf', url, { headers: { Authorization: `OAuth ${token}` }, signal });
     if (!response.ok) throw new Error('Related image unavailable');
     const image = await response.json();
     const thumbnail = image.thumb_256_url || image.thumb_512_url;

@@ -1,3 +1,4 @@
+import { graphRequest } from '../services/mapillary/graphJson';
 // useNearbyImages.ts
 import { useState, useEffect, useRef } from 'react';
 import { GRAPH_API } from '../utils/constants';
@@ -27,7 +28,7 @@ export function useNearbyImages(
     const url = GRAPH_API.nearbyImages(lat, lon, radiusM, limit + 1) +
                 `&access_token=${accessToken}`;
 
-    fetch(url, { signal: ctrl.signal })
+    graphRequest('nearby', url, { signal: ctrl.signal })
       .then(r => r.json())
       .then(data => {
         // exclude the current image itself

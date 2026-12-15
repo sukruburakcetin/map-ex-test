@@ -1,3 +1,4 @@
+import { graphRequest } from '../../services/mapillary/graphJson';
 import type { NearbyImage } from '../../components/types';
 import { nearestNearbyImages } from '../imagery/nearbyDiscovery';
 import { GRAPH_API } from '../../utils/constants';
@@ -23,7 +24,7 @@ async function fetchNearbyCandidates(latitude: number, longitude: number, radius
   url.searchParams.set('bbox', bbox);
   url.searchParams.set('limit', '40');
   url.searchParams.set('fields', 'id,sequence,thumb_256_url,geometry,computed_geometry,creator');
-  const response = await fetch(url, { headers: { Authorization: `OAuth ${token}` }, signal });
+  const response = await graphRequest('nerf', url, { headers: { Authorization: `OAuth ${token}` }, signal });
   if (!response.ok) throw new Error('Nearby imagery unavailable');
   const { data } = await response.json();
   if (!Array.isArray(data)) throw new Error('Unexpected nearby imagery response');

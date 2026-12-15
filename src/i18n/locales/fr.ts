@@ -992,6 +992,7 @@ const fr: Messages = {
   "appCloudClusterProgress": "Groupes {done}/{total}",
   "appCloudCachedProgress": "Groupes {done}/{total} · {count} en cache",
   "appRoadBusy": "Le service routier est saturé.",
+  "appMapillaryBusy": "Limite de requêtes Mapillary atteinte. Réessayez dans {seconds} s.",
   "appRoadBusyRetry": "Le service routier est saturé. Réessayez dans {seconds} secondes.",
   "appRoadTimedOut": "Le délai de la requête du réseau routier est dépassé. Réessayez plus tard.",
   "appRoadResponseTooLarge": "Les données routières sont trop volumineuses. Zoomez et réessayez.",

@@ -992,6 +992,7 @@ const tr: Messages = {
   "appCloudClusterProgress": "Kümeler {done}/{total}",
   "appCloudCachedProgress": "Kümeler {done}/{total} · {count} küme önbellekten",
   "appRoadBusy": "Yol servisi yoğun.",
+  "appMapillaryBusy": "Mapillary istek sınırına ulaşıldı. {seconds} saniye sonra tekrar deneyin.",
   "appRoadBusyRetry": "Yol servisi yoğun. {seconds} saniye sonra tekrar deneyin.",
   "appRoadTimedOut": "Yol ağı isteği zaman aşımına uğradı. Daha sonra tekrar deneyin.",
   "appRoadResponseTooLarge": "Yol verisi çok büyük. Yakınlaştırıp tekrar deneyin.",

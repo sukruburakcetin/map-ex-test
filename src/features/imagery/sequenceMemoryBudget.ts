@@ -5,7 +5,7 @@ export interface SequenceMemoryLimits { maxEntries: number; maxItems: number; ma
 export interface SequenceMemoryWeight { items: number; estimatedBytes: number }
 export const SEQUENCE_MEMORY_LIMITS = {
   routes: { maxEntries: 6, maxItems: 100000, maxEstimatedBytes: 16 * 1024 * 1024 },
-  indices: { maxEntries: 6, maxItems: 100000, maxEstimatedBytes: 16 * 1024 * 1024 },
+  indices: { maxEntries: 12, maxItems: 100000, maxEstimatedBytes: 16 * 1024 * 1024 },
 } as const;
 
 /** True LRU constrained by retained item counts and estimated bytes together.

@@ -992,6 +992,7 @@ const ar: Messages = {
   "appCloudClusterProgress": "المجموعات {done}/{total}",
   "appCloudCachedProgress": "المجموعات {done}/{total} · {count} من الذاكرة المؤقتة",
   "appRoadBusy": "خدمة الطرق مشغولة.",
+  "appMapillaryBusy": "تم بلوغ حد طلبات Mapillary. حاول مرة أخرى بعد {seconds} ثانية.",
   "appRoadBusyRetry": "خدمة الطرق مشغولة. أعد المحاولة بعد {seconds} ثانية.",
   "appRoadTimedOut": "انتهت مهلة طلب شبكة الطرق. أعد المحاولة لاحقًا.",
   "appRoadResponseTooLarge": "بيانات الطرق كبيرة جدًا. كبّر الخريطة وأعد المحاولة.",

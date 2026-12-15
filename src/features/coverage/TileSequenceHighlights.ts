@@ -13,6 +13,7 @@ export interface TileHighlightHost {
   setSelectedVisible?(visible: boolean): void;
   native?: (role: 'selected' | 'hover', id: string | null) => void | Promise<void>;
   tiles(): HighlightTile[];
+  orderTiles?(tiles: HighlightTile[]): HighlightTile[];
   zoom(): number;
   resolution?(): number;
   rotation?(): number;
@@ -164,7 +165,8 @@ export class TileSequenceHighlights {
     };
     state.task = (async () => {
       try {
-        for (const tile of tiles) {
+        // Cache residency is scheduling state, never part of the viewport signature.
+        for (const tile of host.orderTiles?.(tiles) ?? tiles) {
           const shapes = await this.shapes(host, tile, id, signal);
           if (!current()) return;
           for (const shape of shapes) {
@@ -283,10 +285,13 @@ export class TileSequenceHighlights {
   private async extract(host: TileHighlightHost, buffer: ArrayBuffer, tile: HighlightTile, ids: string[], signal: AbortSignal): Promise<Map<string, Shape[]>> {
     const result = new Map(ids.map(id => [id, [] as Shape[]]));
     if (!buffer.byteLength) return result;
-    const decoded = host.decode(buffer);
-    const index = host.index ? await host.index(buffer, signal) : await this.tileIndex.get(buffer, () => decoded, signal);
+    let decoded: ReturnType<TileHighlightHost['decode']> | undefined;
+    const decode = () => decoded ?? (decoded = host.decode(buffer));
+    const index = host.index ? await host.index(buffer, signal) : await this.tileIndex.get(buffer, decode, signal);
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
-    const layers = decoded.layers;
+    // Most scanned tiles do not contain this sequence. Avoid a second PBF decode.
+    if (!ids.some(id => index.indices('sequence', id).length || (tile[2] >= 14 && index.indices('image', id).length))) return result;
+    const layers = decode().layers;
     const [x, y, z] = tile, world = 2 * Math.PI * 6378137, span = world / 2 ** z;
     const offset = nativeCoverageOffsetMeters(z);
     let deadline = performance.now() + 4;

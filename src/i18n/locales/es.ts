@@ -992,6 +992,7 @@ const es: Messages = {
   "appCloudClusterProgress": "Grupos {done}/{total}",
   "appCloudCachedProgress": "Grupos {done}/{total} · {count} en caché",
   "appRoadBusy": "El servicio de calles está saturado.",
+  "appMapillaryBusy": "Se alcanzó el límite de solicitudes de Mapillary. Inténtalo en {seconds} s.",
   "appRoadBusyRetry": "El servicio de calles está saturado. Vuelve a intentarlo en {seconds} segundos.",
   "appRoadTimedOut": "Se agotó el tiempo de espera de la red vial. Vuelve a intentarlo más tarde.",
   "appRoadResponseTooLarge": "Los datos viales son demasiado grandes. Acerca el mapa e inténtalo de nuevo.",

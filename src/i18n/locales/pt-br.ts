@@ -992,6 +992,7 @@ const ptBR: Messages = {
   "appCloudClusterProgress": "Grupos {done}/{total}",
   "appCloudCachedProgress": "Grupos {done}/{total} · {count} em cache",
   "appRoadBusy": "O serviço viário está sobrecarregado.",
+  "appMapillaryBusy": "Limite de solicitações do Mapillary atingido. Tente novamente em {seconds} s.",
   "appRoadBusyRetry": "O serviço viário está sobrecarregado. Tente novamente em {seconds} segundos.",
   "appRoadTimedOut": "O tempo de resposta da rede viária se esgotou. Tente novamente mais tarde.",
   "appRoadResponseTooLarge": "Os dados viários são grandes demais. Amplie o mapa e tente novamente.",

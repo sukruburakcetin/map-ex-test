@@ -992,6 +992,7 @@ const zhCN: Messages = {
   "appCloudClusterProgress": "点群 {done}/{total}",
   "appCloudCachedProgress": "点群 {done}/{total} · {count} 个来自缓存",
   "appRoadBusy": "道路服务繁忙。",
+  "appMapillaryBusy": "已达到 Mapillary 请求上限。请在 {seconds} 秒后重试。",
   "appRoadBusyRetry": "道路服务繁忙。请在 {seconds} 秒后重试。",
   "appRoadTimedOut": "路网请求超时。请稍后重试。",
   "appRoadResponseTooLarge": "道路数据过大。请放大地图后重试。",

@@ -26,6 +26,7 @@ export interface OpeningState {
   sequenceRouteProgress?: string | undefined;
   selectionImageOpen?: boolean;
   selectionError?: string | undefined;
+  selectionRetryAt?: number;
   selectionCanRetry?: boolean;
   hasTimeTravel: boolean;
   nearbyLoading?: boolean;
@@ -37,7 +38,7 @@ type Cancellable = { cancel(): void };
 /** Live capabilities for one foreground selection. Existing owners retain data, cancellation and presentation lifetimes. */
 export interface SequenceOpeningHost<Viewer extends SequenceOpeningViewer, View extends object, Graphic extends { attributes?: { image_id?: unknown } }> {
   alignOpeningPanorama?(viewer: Viewer, image: OpeningImage, bearing: number): void;
-  readonly state: Readonly<Pick<OpeningState, 'sequenceImages' | 'imageId' | 'sequenceId'> & {
+  readonly state: Readonly<Pick<OpeningState, 'sequenceImages' | 'imageId' | 'sequenceId' | 'selectionRetryAt'> & {
     sequenceRouteLoading?: boolean;
     turboModeActive?: boolean;
     isElevationProfileActive?: boolean;
@@ -56,7 +57,7 @@ export interface SequenceOpeningHost<Viewer extends SequenceOpeningViewer, View 
   readonly liveSequenceFrames: Pick<LiveSequenceFrames, 'sequenceId' | 'complete' | 'current' | 'find' | 'cancelPending' | 'beginSelection' | 'remember' | 'begin' | 'finish'>;
   readonly liveSequenceLine: { sequenceId: string } | null;
   readonly liveFrameDetails: { clear(): void };
-  readonly timeTravelAvailability: { clear(): void } | null;
+  readonly timeTravelAvailability: { clear(): void; cancelUnless?(id: string): void } | null;
   readonly cachedSequencePreview: { clear(): void } | null;
   lastSuccessfulSelection: SelectionSnapshot | null;
   selectionRetry: Retry | null;
@@ -66,6 +67,7 @@ export interface SequenceOpeningHost<Viewer extends SequenceOpeningViewer, View 
   readonly nativeSequenceSelection: { select(id: null): unknown };
   readonly sequencePerformance: Pick<SequencePerformance, 'begin' | 'count'> | null;
   imageSequenceTiming: Timing | undefined;
+  reportHiddenOpening?(): void;
   imageryOpeningRequest: number | null;
   readonly placesExploreAbort: AbortController | null;
   readonly places: { controller: { sync(): void } } | null;
@@ -92,7 +94,7 @@ export interface SequenceOpeningHost<Viewer extends SequenceOpeningViewer, View 
   waitForSequencePaint(signal: AbortSignal): Promise<unknown>;
   updateNativeSequenceSelection(): void;
   getSelectedImageCoords(sequence: string, image: string, signal: AbortSignal): Promise<SequenceCoordinate>;
-  checkForTimeTravel(image: string): unknown;
+  checkForTimeTravel(image: string, opened?: OpeningImage | null): unknown;
   drawPulsingPoint(lon: number, lat: number, color: number[], image: string): Graphic | null;
   refreshSequenceMarkerWindow(): Promise<unknown>;
   drawPoint(lon: number, lat: number): void;
@@ -136,10 +138,15 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
       (host.state.turboModeActive || host.routeOverlayVisible) &&
       host.liveSequenceFrames.sequenceId === sequenceId && host.liveSequenceFrames.complete === loadedSequence &&
       host.liveSequenceLine?.sequenceId === sequenceId && !!host.liveSequenceFrames.find(String(startImageId));
+    host.imageSequenceTiming?.mark?.('superseded');
     const requestId = ++host.selectionRequestId;
     host.localSequenceDeferredRequest = requestId;
     host.selectionAbort?.abort(); host.liveSequenceFrames.cancelPending(); host.liveFrameDetails.clear();
-    if (String(host.state.imageId) !== String(startImageId)) host.timeTravelAvailability?.clear();
+    if (String(host.state.imageId) !== String(startImageId)) {
+      const travel = host.timeTravelAvailability;
+      if (travel?.cancelUnless) travel.cancelUnless(String(startImageId));
+      else travel?.clear();
+    }
     host.cachedSequencePreview?.clear();
     const controller = new AbortController(); host.selectionAbort = controller;
     const previous = host.viewer ? host.lastSuccessfulSelection : null;
@@ -156,7 +163,9 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
 
     const { jimuMapView } = host.state;
     if (!jimuMapView) return;
-    const imageTiming = typeof document !== 'undefined' && document.visibilityState !== 'visible'
+    const hidden = typeof document !== 'undefined' && document.visibilityState !== 'visible';
+    if (hidden) host.reportHiddenOpening?.();
+    const imageTiming = hidden
       ? undefined : host.sequencePerformance?.begin('click-image', clickStartedAt);
     host.imageSequenceTiming = imageTiming;
     host.sequencePerformance?.count('clicks');
@@ -169,7 +178,7 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
     if (clickPoint && Number.isFinite(clickPoint.lon) && Number.isFinite(clickPoint.lat)) {
       host.drawPulsingPoint(clickPoint.lon, clickPoint.lat, [0, 255, 0, 1], startImageId);
     }
-    host.commit({ nearbyLoading: false, isLoading: true, imageryRepresentative: representative && !nearestToClick, sequenceRouteProgress: undefined, sequenceRouteLoading: false, selectionError: undefined, selectionCanRetry: false });
+    host.commit({ ...(host.state.selectionRetryAt ? { selectionRetryAt: undefined } : {}), nearbyLoading: false, isLoading: true, imageryRepresentative: representative && !nearestToClick, sequenceRouteProgress: undefined, sequenceRouteLoading: false, selectionError: undefined, selectionCanRetry: false });
 
     if (host.state.isElevationProfileActive && !reuseLoadedRoute) host.clearElevationProfile();
 
@@ -212,6 +221,7 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
       });
       if (!current()) return;
       imageTiming?.mark?.('setup');
+      imageTiming?.mark?.(host.viewer ? 'existingViewer' : 'newViewer');
       host.ensureImageViewer(startImageId);
       const viewer = host.viewer;
       if (!viewer) throw new Error("Image viewer is not ready");
@@ -219,8 +229,13 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
       if (clickStartedAt !== undefined) host.sequencePerformance?.begin('click-dispatch', clickStartedAt).finish();
       imageTiming?.mark?.('viewer');
       viewerTiming = host.sequencePerformance?.begin('viewer-open');
-      const openedImage = previous?.imageId === startImageId ? await viewer.getImage() : await viewer.moveTo(startImageId);
-      if (!current() || host.viewer !== viewer) return;
+      const sameImage = previous?.imageId === startImageId;
+      imageTiming?.mark?.(sameImage ? 'getImage' : 'moveTo');
+      const openedImage = sameImage ? await viewer.getImage() : await viewer.moveTo(startImageId);
+      if (!current() || host.viewer !== viewer) {
+        if (current()) imageTiming?.mark?.('viewerReplaced');
+        return;
+      }
       imageTiming?.mark?.('afterViewer');
       viewerTiming?.finish();
       imageOpened = true;
@@ -230,9 +245,15 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
       }
       // Give the confirmed image a visible browser frame before optional cache/metadata work.
       host.commit({ isLoading: false, imageryRepresentative: false });
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible' && typeof requestAnimationFrame === 'function')
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible' && typeof requestAnimationFrame === 'function') {
+        imageTiming?.mark?.('paintStart');
         await host.waitForSequencePaint(controller.signal);
-      if (!current() || host.viewer !== viewer) return;
+        imageTiming?.mark?.('paintEnd');
+      }
+      if (!current() || host.viewer !== viewer) {
+        if (current()) imageTiming?.mark?.('viewerReplaced');
+        return;
+      }
       // moveTo resolution alone is not proof that its camera has rendered. Reuse only
       // the SDK image event's identity, after the already-existing presentation wait.
       if (host.profileConfirmedViewer === viewer && host.profileConfirmedImageId === String(startImageId) && String(openedImage?.id) === String(startImageId))
@@ -251,7 +272,7 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
       host.liveSequenceFrames.remember(sequenceId, [selected]);
       const updatedSequence = host.liveSequenceFrames.complete || [selected];
       host.commit(() => !current() ? null : ({ sequenceImages: updatedSequence }));
-      host.checkForTimeTravel(startImageId);
+      host.checkForTimeTravel(startImageId, openedImage);
       host.currentGreenGraphic = host.drawPulsingPoint(selected.lon, selected.lat, [0, 255, 0, 1], startImageId);
 
       if (reuseLoadedRoute) {
@@ -279,9 +300,33 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
       void host.prepareDemandSequence(sequenceId, requestId, controller, jimuMapView.view);
     } catch (err) {
       if (!current()) return;
+      const code = (err as { status?: number } | null)?.status;
+      if (imageTiming?.mark && !imageOpened) {
+        const name = (err as { name?: string } | null)?.name;
+        // Never forward exception messages, URLs, arbitrary names or opaque identifiers.
+        const known = ['CancelMapillaryError', 'MapillaryError', 'GraphMapillaryError', 'OAuthMapillaryError',
+          'ArgumentMapillaryError', 'AbortError', 'TimeoutError', 'NetworkError', 'TypeError', 'Error'];
+        imageTiming.mark('sdkErrorName', name && known.includes(name) ? name : 'unknown');
+        const detail = err as { code?: unknown; response?: { status?: unknown }; cause?: {
+          name?: string; status?: unknown; response?: { status?: unknown }
+        } } | null;
+        const cause = detail?.cause;
+        if (cause?.name && known.includes(cause.name)) imageTiming.mark('sdkCause', cause.name);
+        const status = [code, detail?.response?.status, cause?.status, cause?.response?.status, detail?.code]
+          .find((v): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 400 && v <= 599);
+        if (status !== undefined)
+          imageTiming.mark('sdkStatus', String(status));
+        const kind = name === 'MapillaryError' || name === 'Error' ? cause?.name ?? name : name;
+        if (![401, 403, 404, 429].includes(code ?? -1)) imageTiming.mark('failureDetail', kind === 'AbortError' ? 'abort' : kind === 'TimeoutError' ? 'timeout'
+          : kind === 'NetworkError' ? 'network' : status && status >= 500 ? 'server' : 'other');
+      }
+      imageTiming?.mark?.(code === 429 ? 'rateLimited' : code === 401 || code === 403 || code === 404 ? 'unavailable' : 'failed');
       host.localSequenceDeferredRequest = null;
+      const failure = err as { status?: number; retryAt?: number } | null;
+      const cooldown = failure?.status === 429 && failure.retryAt && failure.retryAt > Date.now()
+        ? { selectionRetryAt: failure.retryAt } : {};
       if (imageOpened) {
-        host.commit({ sequenceRouteLoading: false, selectionImageOpen: true, selectionError: host.translate("Image is open, but map tracking could not load. Retry to refresh its location."), selectionCanRetry: true });
+        host.commit({ ...cooldown, sequenceRouteLoading: false, selectionImageOpen: true, selectionError: host.translate("Image is open, but map tracking could not load. Retry to refresh its location."), selectionCanRetry: true });
         return;
       }
       host.commit({ sequenceRouteLoading: false });
@@ -303,9 +348,11 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
       if (!previous) { host.lastSuccessfulSelection = null; host.commit({ imageId: null, sequenceImages: [], sequenceId: null, selectedSequenceId: null }); }
       const status = (err as { status?: number } | null)?.status;
       const unavailable = status === 401 || status === 403 || status === 404;
-      host.commit({ selectionImageOpen: false, selectionError: unavailable ? host.translate("This image is unavailable. Choose another point.") : host.translate("Image could not load. Check your connection, retry, or choose another point."), selectionCanRetry: !unavailable });
+      host.commit({ ...cooldown, selectionImageOpen: false, selectionError: unavailable ? host.translate("This image is unavailable. Choose another point.") : host.translate("Image could not load. Check your connection, retry, or choose another point."), selectionCanRetry: !unavailable });
     } finally {
       viewerTiming?.cancel();
+      if (requestId !== host.selectionRequestId) imageTiming?.mark?.('superseded');
+      else if (host.state.jimuMapView?.view !== jimuMapView.view) imageTiming?.mark?.('viewChanged');
       imageTiming?.cancel();
       if (host.imageSequenceTiming === imageTiming) host.imageSequenceTiming = undefined;
       if (requestId === host.selectionRequestId) {

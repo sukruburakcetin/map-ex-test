@@ -3,11 +3,12 @@ export interface CoverageTileTransportHost {
   getToken(): string;
   begin(): { finish(): void; cancel(): void; mark?(phase: string, key?: string): void } | undefined;
   count(): void;
+  resourceTiming?(): ((url: string, start: number) => void) | undefined;
   publish(key: string, buffer: ArrayBuffer): void;
 }
 
 /** Existing bounded tile transport, including retry and token-valid cache publication. */
-export async function fetchCoverageTile(tile: [number, number, number], signal: AbortSignal, token: string, urlTemplate: string, host: CoverageTileTransportHost, prefetch = false): Promise<ArrayBuffer> {
+export async function fetchCoverageTile(tile: [number, number, number], signal: AbortSignal, token: string, urlTemplate: string, host: CoverageTileTransportHost, prefetch = false, click = false): Promise<ArrayBuffer> {
   const [x, y, z] = tile, key = `${z}/${x}/${y}`;
   const url = `${urlTemplate.replace("{z}", String(z)).replace("{x}", String(x)).replace("{y}", String(y))}?access_token=${token}`;
   const timing = host.begin();
@@ -17,8 +18,11 @@ export async function fetchCoverageTile(tile: [number, number, number], signal: 
     for (let attempt = 0; attempt < 2; attempt++) {
       if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
       try {
-        const options: RequestInit & { priority?: "low" } = { signal };
-        if (prefetch) options.priority = "low";
+        const options: RequestInit & { priority?: "low" | "high" } = { signal };
+        if (click) options.priority = "high";
+        else if (prefetch) options.priority = "low";
+        const report = host.resourceTiming?.();
+        const started = report ? performance.now() : 0;
         timing?.mark?.('headers');
         const response = await fetch(url, options);
         timing?.mark?.('received');
@@ -40,6 +44,9 @@ export async function fetchCoverageTile(tile: [number, number, number], signal: 
         }
         timing?.mark?.('body');
         const buffer = await response.arrayBuffer();
+        if (report) {
+          try { report(url, started); } catch { /* Optional metrics cannot trigger retries. */ }
+        }
         timing?.mark?.('publish');
         if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
         if (host.getToken() !== token) throw new DOMException("Cancelled", "AbortError");

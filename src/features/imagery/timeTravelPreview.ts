@@ -1,3 +1,4 @@
+import { graphRequest } from '../../services/mapillary/graphJson';
 /** On-demand thumbnail comparison; independent of viewer navigation and coverage. */
 import { GRAPH_API, BBOX, LIMITS, TIME_TRAVEL, SHARE_PARAMS } from '../../utils/constants';
 import { distanceMeters } from '../../utils/geoUtils';
@@ -82,7 +83,7 @@ export function comparisonNoteHref(comparison: SharedComparison, point: {lon:num
 export async function loadTimeTravelPreview(imageId: string, token: string, signal: AbortSignal, comparison?: SharedComparison): Promise<TravelPreview> {
  const read = async (url: string) => {
   if(signal.aborted) throw new DOMException('Cancelled','AbortError');
-  const response = await fetch(url,{signal});
+  const response = await graphRequest('timeTravel', url,{signal});
   if (!response.ok) throw new Error('Time travel could not load. Please try again.');
   const result = await response.json();
   if(signal.aborted) throw new DOMException('Cancelled','AbortError');

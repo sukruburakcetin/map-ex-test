@@ -73,6 +73,7 @@ const kindNames = new Set<string>(SEQUENCE_PERFORMANCE_KINDS);
  * Percentiles use nearest rank over the latest 128 completed samples of each kind.
  */
 export class SequencePerformance {
+  observeCount?: (name: SequencePerformanceCounter, delta: number) => void;
   observe?: (kind: SequencePerformanceKind, start: number, invoked: number) => {
     mark(phase: string, key?: string): void;
     end(time: number, completed: boolean): void;
@@ -118,6 +119,7 @@ export class SequencePerformance {
   count(name: string, delta = 1): void {
     if (this.disposed || !counterNames.has(name) || !Number.isFinite(delta) || delta <= 0) return;
     const key = name as SequencePerformanceCounter;
+    this.observeCount?.(key, Math.floor(delta));
     this.counts[key] = increment(this.counts[key], Math.floor(delta));
   }
 

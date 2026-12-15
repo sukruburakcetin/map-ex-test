@@ -15,6 +15,11 @@ const retainedHoverImages = new WeakMap<HTMLElement, RetainedHoverImage>();
 // Retain only already-loaded small thumbnails. Fresh metadata must still supply the exact image ID/URL.
 const decodedHoverImages = new WeakMap<HTMLElement, Map<string, HTMLImageElement>>();
 const decodedKey = (id: string, url: string): string => JSON.stringify([id, url]);
+export function hasDecodedHoverImage(host: HTMLElement | null | undefined, id: string, url: string): boolean {
+  const image = host && decodedHoverImages.get(host)?.get(decodedKey(id, url));
+  return !!image && image.complete && image.naturalWidth > 0 && image.naturalHeight > 0;
+}
+
 function recallDecoded(host: HTMLElement, id: string, url: string): HTMLImageElement | undefined {
   if (!id || !url) return;
   const cache = decodedHoverImages.get(host), key = decodedKey(id, url), image = cache?.get(key);
@@ -24,9 +29,13 @@ function recallDecoded(host: HTMLElement, id: string, url: string): HTMLImageEle
   cache!.set(key, image);
   return image;
 }
-function rememberDecoded(host: HTMLElement, id: string, url: string, image: HTMLImageElement): void {
+function rememberDecoded(host: HTMLElement, id: string, url: string, image: HTMLImageElement, report?: (event: string) => void): void {
   if (!id || !url || !image.complete || image.naturalWidth <= 0 || image.naturalHeight <= 0 ||
-    image.naturalWidth > 256 || image.naturalHeight > 512) return;
+    image.naturalWidth > 512 || image.naturalHeight > 512 || image.naturalWidth * image.naturalHeight > 256 * 512) {
+    report?.('thumbnailNotRetained');
+    return;
+  }
+  report?.(image.naturalWidth > 256 ? 'thumbnailWideStored' : 'thumbnailStored');
   let cache = decodedHoverImages.get(host);
   if (!cache) decodedHoverImages.set(host, cache = new Map());
   const key = decodedKey(id, url); cache.delete(key); cache.set(key, image);
@@ -35,6 +44,7 @@ function rememberDecoded(host: HTMLElement, id: string, url: string, image: HTML
   for (const item of cache.values()) pixels += item.naturalWidth * item.naturalHeight;
   while (cache.size > 12 || pixels > 4 * 256 * 512) {
     const oldest = cache.keys().next().value!;
+    report?.('thumbnailEvicted');
     const retired = cache.get(oldest)!; cache.delete(oldest);
     pixels -= retired.naturalWidth * retired.naturalHeight;
     retired.onload = null; retired.onerror = null;
@@ -71,7 +81,7 @@ export function clearImageryHoverCardCache(host: HTMLElement | null | undefined,
  * Same-image enrichment keeps the existing loading/decoded image; target changes
  * never borrow another target's pixels. A pixel-budgeted host-owned decoded-image cache makes exact revisits immediate.
  */
-export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDate?: unknown, loading = false, l10n: Presentation = englishPresentation, onSettled?: () => void, notice?: string, onThumbnailShown?: () => void, thumbnailLabel?: string): void {
+export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDate?: unknown, loading = false, l10n: Presentation = englishPresentation, onSettled?: () => void, notice?: string, onThumbnailShown?: () => void, thumbnailLabel?: string, report?: (event: string) => void): void {
   const id = data?.id == null ? '' : String(data.id);
   const url = typeof data?.thumb_256_url === 'string' ? data.thumb_256_url : '';
   const previous = retainedHoverImages.get(host);
@@ -114,6 +124,7 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
   date.appendChild(icon); date.appendChild(label); host.appendChild(date);
   const preview = doc.createElement('div'); Object.assign(preview.style, styles.preview); l10n.bind(preview,"textContent",()=>loading || data?.thumb_256_url ? l10n.text("Loading preview…") : l10n.text("Preview unavailable")); host.appendChild(preview);
   if (data?.thumb_256_url) {
+    report?.(reuse ? 'thumbnailLiveReuse' : recalled ? 'thumbnailRestored' : 'thumbnailSourceSet');
     const image = reuse ? previous!.image : recalled || doc.createElement('img');
     Object.assign(image.style, styles.image); image.decoding = 'async';
     const retained = { id, url, image, preview }; retainedHoverImages.set(host, retained);
@@ -139,13 +150,14 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
       // Retained images must not pin the completed request or its callbacks.
       image.onload = null;
       image.onerror = null;
-      rememberDecoded(host, id, url, image);
+      rememberDecoded(host, id, url, image, report);
       onThumbnailShown?.();
       onSettled?.();
     };
     image.onload = show;
     image.onerror = () => {
       if (!current()) return;
+      report?.('thumbnailError');
       retireThumbnail(host);
       l10n.bind(preview, "textContent", () => l10n.text("Preview unavailable"));
       onSettled?.();

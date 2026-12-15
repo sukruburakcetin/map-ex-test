@@ -39,6 +39,7 @@ interface CoverageGuideProps {
   warningVisible: boolean;
   warningMessage?: string;
   selectionError?: string;
+  retryAt?: number;
   canRetry?: boolean;
   onAction(action: CoverageGuideAction): void;
   onToggleHelp(): void;
@@ -75,10 +76,30 @@ function nextCoverageStep(status: CoverageGuideStatus, stage: CoverageGuideStage
   return "Select a coverage point to open its street-level capture.";
 }
 
+// Keep the clock local to the error panel. Never retry automatically.
+function RetryCountdown({ t, until, retry, dismiss }: {
+  t: LocaleValue["t"]; until: number; retry(): void; dismiss(): void;
+}) {
+  const remaining = () => Math.max(0, Math.ceil((until - Date.now()) / 1000));
+  const [seconds, setSeconds] = React.useState(remaining);
+  React.useEffect(() => {
+    if (!seconds) return;
+    const timer = window.setTimeout(() => setSeconds(remaining()), Math.min(1000, Math.max(1, until - Date.now())));
+    return () => window.clearTimeout(timer);
+  }, [seconds, until]);
+  return <div className="mly-image-selection-alert">
+    <div className="mly-image-selection-message">{seconds ? t('appMapillaryBusy', { seconds }) : t('appRetryImage')}</div>
+    <div className="mly-image-selection-actions">
+      <button className="mly-text-action mly-retry-image" type="button" disabled={seconds > 0} onClick={retry}>{t('appRetryImage')}</button>
+      <button className="mly-text-action" type="button" onClick={dismiss}>{t('appDismiss')}</button>
+    </div>
+  </div>;
+}
+
 /** Embedded coverage status, explorer help, and imagery-selection feedback. */
 export function CoverageGuide({
   t, visible, version, status, stage = "points", exploringFeatures, settings, mouseHint, touchHint, helpOpen, helpId, helpButtonRef, helpPanelRef,
-  usesOverture, usesOpenStreetMap, travelMethodFiltered, turboActive, noticesHidden, warningVisible, warningMessage, selectionError, canRetry,
+  usesOverture, usesOpenStreetMap, travelMethodFiltered, turboActive, noticesHidden, warningVisible, warningMessage, selectionError, retryAt, canRetry,
   onAction, onToggleHelp, onCloseHelp, onHideNotices, onRetryImage, onDismissImageError,
 }: CoverageGuideProps) {
   const displayVersion = version?.replace(/^(\d+\.\d+)\.0$/, "$1");
@@ -143,7 +164,9 @@ export function CoverageGuide({
           </button>
         </div>
       )}
-      {selectionError && (
+      {selectionError && retryAt && canRetry
+        ? <RetryCountdown key={retryAt} t={t} until={retryAt} retry={onRetryImage} dismiss={onDismissImageError} />
+        : selectionError && (
         <div className="mly-image-selection-alert" role="alert">
           <div className="mly-image-selection-message"><OwnedMessage source={selectionError} /></div>
           <div className="mly-image-selection-actions">

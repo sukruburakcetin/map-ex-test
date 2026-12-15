@@ -102,6 +102,9 @@ export class SolarViewerRenderer {
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([enuX, enuY, enuZ]), gl.DYNAMIC_DRAW);
       },
 
+      // The sun is a direction in the local sky, with no translated world position.
+      onReference() {},
+
       onAdd(viewer: any, reference: any, context: WebGLRenderingContext) {
         const gl = context;
         this._gl = gl;

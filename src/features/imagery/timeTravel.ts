@@ -1,3 +1,4 @@
+import { graphRequest } from '../../services/mapillary/graphJson';
 /** Time-travel availability enrichment; viewer navigation stays runtime-owned. */
 import { GRAPH_API, BBOX, LIMITS, TIME_TRAVEL as TIME_TRAVEL_THRESHOLDS } from '../../utils/constants';
 import { distanceMeters } from '../../utils/geoUtils';
@@ -9,13 +10,40 @@ const check = (signal?: AbortSignal): void => {
   if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
 };
 
+// Read only the matching SDK capture. lngLat and compassAngle may fall back
+// to original GPS values and cannot establish a reconstruction.
+export interface TravelImage {
+  id?: string | number;
+  sequenceId?: string | null;
+  cameraType?: string;
+  capturedAt?: number;
+  computedLngLat?: { lng: number; lat: number } | null;
+  computedCompassAngle?: number | null;
+}
+function viewerCapture(id: string, image?: TravelImage | null) {
+  try {
+    if (!image || image.id == null || String(image.id) !== id) return;
+    const { sequenceId, cameraType, capturedAt, computedLngLat: point } = image;
+    if (!sequenceId || !point || !Number.isFinite(point.lng) || Math.abs(point.lng) > 180 ||
+        !Number.isFinite(point.lat) || Math.abs(point.lat) > 90 ||
+        !capturedAt || !Number.isFinite(new Date(capturedAt).getTime()) ||
+        !['spherical', 'perspective', 'fisheye'].includes(cameraType ?? '')) return;
+    const pano = cameraType === 'spherical';
+    const angle = pano ? undefined : image.computedCompassAngle;
+    if (!pano && !Number.isFinite(angle)) return;
+    return { sequence: sequenceId, is_pano: pano, captured_at: capturedAt,
+      computed_geometry: { coordinates: [point.lng, point.lat] }, computed_compass_angle: angle };
+  } catch { return undefined; } // SDK getters can throw for incomplete images.
+}
+
 /** Undefined retains the existing non-OK current-image policy: no UI update. */
-async function queryTimeTravelAvailability(currentImageId: string, getToken: () => string, signal?: AbortSignal, run: BackgroundRunner = runDirect): Promise<boolean | undefined> {
+async function queryTimeTravelAvailability(currentImageId: string, getToken: () => string, signal?: AbortSignal, run: BackgroundRunner = runDirect,
+  capture?: ReturnType<typeof viewerCapture>): Promise<boolean | undefined> {
   check(signal);
   if (!currentImageId) return false;
-  const result = await run(async requestSignal => {
+  const result = capture ? { ok: true, value: capture } : await run(async requestSignal => {
     check(requestSignal);
-    const response = await fetch(
+    const response = await graphRequest('timeTravel',
       `${GRAPH_API.BASE}/${currentImageId}?fields=geometry,computed_geometry,captured_at,
                 computed_compass_angle,compass_angle,is_pano,sequence&access_token=${getToken()}`,
       { signal: requestSignal },
@@ -41,10 +69,12 @@ async function queryTimeTravelAvailability(currentImageId: string, getToken: () 
   check(signal);
   const candidates = await run(async requestSignal => {
     check(requestSignal);
-    const response = await fetch(candidatesUrl, { signal: requestSignal });
+    const response = await graphRequest('timeTravel', candidatesUrl, { signal: requestSignal });
+    if (!response.ok) throw new Error('Time travel candidates unavailable');
     check(requestSignal);
     const value = await response.json();
     check(requestSignal);
+    if (!Array.isArray(value?.data)) throw new Error('Invalid time travel candidates');
     return value;
   }, signal);
   check(signal);
@@ -82,33 +112,71 @@ type AvailabilityEntry = {
   token: string;
   controller: AbortController;
   promise: Promise<void>;
+  capture?: ReturnType<typeof viewerCapture>;
   value?: boolean;
+  expires?: number;
 };
 
-/** One latest-image task. Duplicate click/viewer callers share work and successful
+/** One latest-image task and up to 32 successful results for two minutes. Duplicate click/viewer callers share work and successful
  * results; a different image or token cancels the previous request chain. Failed
  * requests are not cached. clear() invalidates callbacks on view/widget teardown.
  */
 export class TimeTravelAvailability {
   private entry: AvailabilityEntry | null = null;
+  private readonly recent = new Map<string, { value: boolean; expires: number }>();
+  private cacheToken?: string;
+  private nextQueryAt = 0;
+  readonly diagnostics = { viewerUsed: 0, graphFallback: 0 };
   constructor(private readonly getToken: () => string,
     private readonly applyAvailable: (imageId: string, available: boolean) => void,
-    private readonly run: BackgroundRunner = runDirect) {}
+    private readonly run: BackgroundRunner = runDirect, private readonly dwellMs = 0,
+    private readonly minIntervalMs = 0) {}
 
-  update(imageId: string): Promise<void> {
+  update(imageId: string, image?: TravelImage | null): Promise<void> {
     const token = this.getToken(), previous = this.entry;
-    if (previous && previous.imageId === imageId && previous.token === token && !previous.controller.signal.aborted) {
+    if (this.cacheToken !== token) { this.recent.clear(); this.nextQueryAt = 0; this.cacheToken = token; }
+    if (previous && (previous.expires === undefined || previous.expires > Date.now()) && previous.imageId === imageId && previous.token === token && !previous.controller.signal.aborted) {
+      if (previous.value === undefined && !previous.capture) previous.capture = viewerCapture(imageId, image);
       if (previous.value !== undefined) this.applyAvailable(imageId, previous.value);
       return previous.promise;
     }
-    this.clear();
+    this.cancel();
     const entry: AvailabilityEntry = { imageId, token, controller: new AbortController(), promise: Promise.resolve() };
     this.entry = entry;
     const current = () => this.entry === entry && !entry.controller.signal.aborted && this.getToken() === token;
-    entry.promise = queryTimeTravelAvailability(imageId, () => token, entry.controller.signal, this.run).then(available => {
+    const cached = this.recent.get(imageId);
+    if (cached && cached.expires > Date.now()) {
+      Object.assign(entry, cached);
+      this.applyAvailable(imageId, cached.value);
+      return entry.promise;
+    }
+    entry.capture = viewerCapture(imageId, image);
+    const query = async () => {
+      // Wait outside the background queue. Rapid navigation consumes no slots.
+      const delay = Math.max(this.dwellMs, this.nextQueryAt - Date.now());
+      if (delay > 0) await new Promise<void>(resolve => {
+        const finish = () => {
+          clearTimeout(timer);
+          entry.controller.signal.removeEventListener('abort', finish);
+          resolve();
+        };
+        const timer = setTimeout(finish, delay);
+        entry.controller.signal.addEventListener('abort', finish, { once: true });
+      });
+      if (!current()) return undefined;
+      this.nextQueryAt = Date.now() + this.minIntervalMs;
+      if (entry.capture) this.diagnostics.viewerUsed++;
+      else this.diagnostics.graphFallback++;
+      return queryTimeTravelAvailability(imageId, () => token, entry.controller.signal, this.run, entry.capture);
+    };
+    entry.promise = query().then(available => {
       if (!current()) return;
       if (available === undefined) { this.entry = null; return; }
       entry.value = available;
+      entry.expires = Date.now() + 120000;
+      this.recent.delete(imageId);
+      if (this.recent.size >= 32) this.recent.delete(this.recent.keys().next().value!);
+      this.recent.set(imageId, { value: available, expires: entry.expires });
       this.applyAvailable(imageId, available);
     }).catch(() => {
       if (!current()) return;
@@ -123,8 +191,9 @@ export class TimeTravelAvailability {
    */
   cancelUnless(imageId: string): void {
     const entry = this.entry;
-    if (entry && (entry.imageId !== imageId || entry.token !== this.getToken())) this.clear();
+    if (entry && (entry.imageId !== imageId || entry.token !== this.getToken())) this.cancel();
   }
 
-  clear(): void { this.entry?.controller.abort(); this.entry = null; }
+  private cancel(): void { this.entry?.controller.abort(); this.entry = null; }
+  clear(): void { this.cancel(); this.recent.clear(); this.cacheToken = undefined; }
 }

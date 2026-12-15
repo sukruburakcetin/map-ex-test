@@ -417,6 +417,7 @@ export const runtimeEn = {
  "appCloudClusterProgress": "Clusters {done}/{total}",
  "appCloudCachedProgress": "Clusters {done}/{total} · {count} cached clusters",
  "appRoadBusy": "Road service is at capacity.",
+ "appMapillaryBusy": "Mapillary request limit reached. Try again in {seconds} s.",
  "appRoadBusyRetry": "Road service is at capacity. Try again in {seconds} seconds.",
  "appRoadTimedOut": "Road network request timed out. Please try again later.",
  "appRoadResponseTooLarge": "Road response is too large. Zoom in and try again.",

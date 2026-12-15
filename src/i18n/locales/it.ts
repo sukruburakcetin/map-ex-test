@@ -992,6 +992,7 @@ const it: Messages = {
   "appCloudClusterProgress": "Gruppi {done}/{total}",
   "appCloudCachedProgress": "Gruppi {done}/{total} · {count} dalla cache",
   "appRoadBusy": "Il servizio stradale è occupato.",
+  "appMapillaryBusy": "Limite di richieste Mapillary raggiunto. Riprova tra {seconds} s.",
   "appRoadBusyRetry": "Il servizio stradale è occupato. Riprova tra {seconds} secondi.",
   "appRoadTimedOut": "Tempo scaduto per la richiesta della rete stradale. Riprova più tardi.",
   "appRoadResponseTooLarge": "I dati stradali sono troppo grandi. Ingrandisci la mappa e riprova.",

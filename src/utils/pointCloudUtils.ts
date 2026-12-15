@@ -1,3 +1,4 @@
+import { graphRequest } from '../services/mapillary/graphJson';
 /** Fetch bounded SfM neighborhoods. Completeness is relative to the requested search,
  * not a claim that the Mapillary website uses the same reconstruction selection. */
 import { Presentation, englishPresentation } from '../i18n/PresentationText';
@@ -122,7 +123,9 @@ async function cloudFetch(url: string, token?: string, signal?: AbortSignal): Pr
     signal?.addEventListener('abort', abort, { once: true });
     const timer = setTimeout(abort, POINT_CLOUD_LIMITS.requestTimeoutMs);
     try {
-        const response = await fetch(url, { signal: controller.signal, ...(token ? { headers: { Authorization: `OAuth ${token}` } } : {}) });
+        const response = token
+            ? await graphRequest('pointCloud', url, { signal: controller.signal, headers: { Authorization: `OAuth ${token}` } })
+            : await fetch(url, { signal: controller.signal });
         // Keep cancellation/timeout live until the response body has finished loading.
         const bytes = await readBoundedResponse(response, POINT_CLOUD_LIMITS.maxDownloadBytes, 'Point-cloud response exceeds the download budget.');
         checkAbort(signal);

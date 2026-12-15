@@ -71,7 +71,7 @@ export interface ViewerImageTrackingHost<Viewer extends object, View extends obj
   syncMapToImage(frame: LiveSequenceFrame, view: View): void;
   loadDetections(id: string): unknown;
   updateViewerFieldNoteMarkers(): void;
-  checkForTimeTravel(id: string): unknown;
+  checkForTimeTravel(id: string, image?: ViewerFrameImage): unknown;
   updateSolarGraphics(): unknown;
   fetchReverseGeocode(lat: number, lon: number): unknown;
   updateUrlWithCurrentImage(id: string, lat: number, lon: number): void;
@@ -192,7 +192,7 @@ export async function trackViewerImage<Viewer extends object, View extends objec
     if (host.currentViewer !== profileEventViewer || host.currentView !== view || !host.frames.isCurrent(frame)) return;
     if (host.detectionsActive) host.loadDetections(newId);
     host.updateViewerFieldNoteMarkers();
-    host.checkForTimeTravel(newId);
+    host.checkForTimeTravel(newId, event.image);
     if (host.solarActive) host.updateSolarGraphics();
     host.fetchReverseGeocode(frame.lat, frame.lon);
     if (!host.flying) host.updateUrlWithCurrentImage(newId, frame.lat, frame.lon);

@@ -40,11 +40,18 @@ export async function waitForCoverageReady<Layer>(
 /** Report longer viewport updates independently of whether coverage is usable. */
 export function watchCoverageTileUpdates(
   layerView: CoverageLayerView, signal: AbortSignal, changed: (visible: boolean) => void, onIdle?: () => void,
+  onActivity?: (updating: boolean) => void,
 ): void {
   if (signal.aborted) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let visible = false;
+  let active = false;
   const update = (updating: boolean) => {
+    // Scheduling follows the raw signal, independently of the debounced toolbar.
+    if (!signal.aborted && active !== updating) {
+      active = updating;
+      onActivity?.(active);
+    }
     if (signal.aborted || !updating) {
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;

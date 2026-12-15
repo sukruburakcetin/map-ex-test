@@ -90,6 +90,7 @@ export interface WidgetState {
   coverageFrameResolving?: boolean;
   selectionImageOpen?: boolean;
   selectionError?: string;
+  selectionRetryAt?: number;
   selectionCanRetry?: boolean;
   featuresLoading?: boolean; // traffic signs / objects tile fetch in progress
   coverageAnalysisOfferRegion?: boolean;

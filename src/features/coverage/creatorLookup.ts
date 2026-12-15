@@ -1,3 +1,4 @@
+import { graphRequest } from '../../services/mapillary/graphJson';
 /** Cached creator-ID resolution for coverage username filters. */
 import { GRAPH_API } from '../../utils/constants';
 
@@ -35,7 +36,7 @@ async function lookupCreator(username: string, accessToken: string, cache: Creat
   current: () => boolean): Promise<number | null> {
     const url = `${GRAPH_API.BASE}/images?creator_username=${encodeURIComponent(username)}&limit=1&fields=creator&access_token=${accessToken}`;
     try {
-      const response = await fetch(url);
+      const response = await graphRequest('metadata', url);
       if (!response.ok) {
         if (current()) cache.set(username, null);
         return null;

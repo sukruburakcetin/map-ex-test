@@ -21,6 +21,24 @@ export class BackgroundRequestQueue {
   private queue: Job[] = [];
   private running = new Set<Job>();
   private paused = false;
+  private readonly holds = new Set<() => void>();
+
+  get foregroundBusy(): boolean { return this.holds.size > 0; }
+
+  /** A regional click waits on raw tiles outside this queue. Preserve the
+   * independent viewer pause and leave every running subscriber intact. */
+  holdForeground(signal: AbortSignal): () => void {
+    const release = () => {
+      if (!this.holds.delete(release)) return;
+      signal.removeEventListener('abort', release);
+      this.drain();
+    };
+    if (!signal.aborted) {
+      this.holds.add(release);
+      signal.addEventListener('abort', release, { once: true });
+    }
+    return release;
+  }
   private clearing = false;
   private lastStartedHover = false;
   private completed = 0;
@@ -76,6 +94,7 @@ export class BackgroundRequestQueue {
    */
   clear(): void {
     this.clearing = true;
+    for (const release of this.holds) release();
     const queued = this.queue.splice(0);
     for (const job of [...queued, ...this.running]) this.cancel(job);
     this.clearing = false;
@@ -102,7 +121,7 @@ export class BackgroundRequestQueue {
   }
 
   private drain(): void {
-    if (this.paused || this.clearing) return;
+    if (this.paused || this.clearing || this.foregroundBusy) return;
     while (this.running.size < this.limit && this.queue.length) {
       // Default FIFO dispatch keeps its original shift path. A promoted hover permits a waiting
       // normal job next; active requests are never preempted or oversubscribed.

@@ -1,7 +1,7 @@
 /** Numeric bounds and a small candidate memo for overview/sequence picking; no SDK graphics. */
 type Box = readonly [number, number, number, number];
 type Vertex = { x: number; y: number };
-interface Feature { properties: Record<string, any>; extent?: number; loadGeometry(): Vertex[][] }
+interface Feature { properties: Record<string, any>; extent?: number; bbox?(): readonly number[]; loadGeometry(): Vertex[][] }
 interface Layer { length: number; byteLength?: number; feature(index: number): Feature }
 export interface PickSource { query(boxes: readonly Box[], tile: readonly [number, number, number]): Layer }
 
@@ -21,16 +21,19 @@ export class RepresentativePickCache {
   private limit: number;
   constructor(limit = 16 * 1024 * 1024) { this.limit = limit; }
   get byteLength(): number { return this.bytes; }
+  hasOrPending(key: string): boolean { return this.entries.has(key) || this.pending.has(key); }
   get size(): number { return this.entries.size; }
-  async get(key: string, load: () => Promise<Layer | null>, signal: AbortSignal): Promise<PickSource | null> {
+  async get(key: string, load: () => Promise<Layer | null>, signal: AbortSignal, report?: (stage: "representativeIndexBuild", ms: number) => void, onJoin?: () => void): Promise<PickSource | null> {
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
     const cached = this.entries.get(key);
     if (cached) { this.entries.delete(key); this.entries.set(key, cached); return cached.value; }
-    const pending = this.pending.get(key); if (pending) return pending;
+    const pending = this.pending.get(key);
+    if (pending) { onJoin?.(); return pending; }
     const generation = this.generation;
     const check = () => { if (signal.aborted || generation !== this.generation) throw new DOMException('Cancelled', 'AbortError'); };
     const task = (async () => {
       check(); const layer = await load(); check(); if (!layer) return null;
+      const started = report ? performance.now() : 0;
       const cells = 32, count = layer.length;
       const bounds = new Float64Array(count * 4);
       const counts = new Uint32Array(cells * cells);
@@ -38,10 +41,21 @@ export class RepresentativePickCache {
       const clamp = (v: number) => Math.max(0, Math.min(cells - 1, Math.floor(v * cells)));
       let deadline = performance.now() + 8;
       for (let i = 0; i < count; i++) {
-        if ((i & 127) === 0 && performance.now() >= deadline) { await new Promise(resolve => setTimeout(resolve, 0)); deadline = performance.now() + 8; }
+        if ((i & 31) === 0 && performance.now() >= deadline) { await new Promise(resolve => setTimeout(resolve, 0)); deadline = performance.now() + 8; }
         check(); const feature = layer.feature(i), extent = Number(feature.extent) || 4096;
         let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-        for (const path of feature.loadGeometry()) for (const p of path) { left = Math.min(left, p.x / extent); right = Math.max(right, p.x / extent); top = Math.min(top, p.y / extent); bottom = Math.max(bottom, p.y / extent); }
+        // Mapbox reads the encoded coordinates directly, without allocating
+        // a Point object per vertex. Keep the geometry path for other adapters.
+        const box = feature.bbox?.();
+        if (box && box.length === 4) {
+          left = box[0] / extent; top = box[1] / extent;
+          right = box[2] / extent; bottom = box[3] / extent;
+        } else {
+          for (const path of feature.loadGeometry()) for (const p of path) {
+            left = Math.min(left, p.x / extent); right = Math.max(right, p.x / extent);
+            top = Math.min(top, p.y / extent); bottom = Math.max(bottom, p.y / extent);
+          }
+        }
         const offset = i * 4; bounds[offset] = left; bounds[offset + 1] = top; bounds[offset + 2] = right; bounds[offset + 3] = bottom;
         if (!Number.isFinite(left)) continue;
         const x0 = clamp(left), x1 = clamp(right), y0 = clamp(top), y1 = clamp(bottom);
@@ -89,6 +103,7 @@ export class RepresentativePickCache {
         while (this.entries.size && (this.bytes + bytes > this.limit || this.entries.size >= 8)) { const oldest = this.entries.keys().next().value!; this.bytes -= this.entries.get(oldest)!.bytes; this.entries.delete(oldest); }
         this.entries.set(key, { value, bytes }); this.bytes += bytes;
       }
+      report?.("representativeIndexBuild", performance.now() - started);
       return value;
     })();
     this.pending.set(key, task);

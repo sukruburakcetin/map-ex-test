@@ -992,6 +992,7 @@ const de: Messages = {
   "appCloudClusterProgress": "Cluster {done}/{total}",
   "appCloudCachedProgress": "Cluster {done}/{total} · {count} aus dem Cache",
   "appRoadBusy": "Der Straßendienst ist ausgelastet.",
+  "appMapillaryBusy": "Mapillary-Anfragelimit erreicht. In {seconds} s erneut versuchen.",
   "appRoadBusyRetry": "Der Straßendienst ist ausgelastet. Versuchen Sie es in {seconds} Sekunden erneut.",
   "appRoadTimedOut": "Zeitüberschreitung beim Abrufen des Straßennetzes. Versuchen Sie es später erneut.",
   "appRoadResponseTooLarge": "Die Straßendaten sind zu groß. Zoomen Sie hinein und versuchen Sie es erneut.",

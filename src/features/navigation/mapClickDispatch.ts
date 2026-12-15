@@ -1,3 +1,4 @@
+import { graphRequest } from '../../services/mapillary/graphJson';
 import { nerfMarkerHits } from '../nerf/nerfMarkerChoices';
 import { coverageClickHitTest } from '../coverage/coverageClickDispatch';
 import { nearestLoadedFrame, type LoadedFramePoint } from '../coverage/nearestLoadedFrame';
@@ -25,6 +26,7 @@ interface Removable { remove(): void; }
 export interface PreparedMapClick {
   point: ClickPoint;
   pointPreviewAtClick: __esri.Graphic | null;
+  regionalPreview?: boolean;
   panoramaBearing?: number;
   coveragePreviewAtClick: __esri.Graphic | null;
   clickCurrent(): boolean;
@@ -35,7 +37,10 @@ export interface PreparedMapClick {
 /** Click-only capabilities. Live getters preserve post-await owner/filter checks without exposing widget state. */
 export interface MapClickHost {
   readonly view: ClickView;
-  beginPick?(start: number): ((stage: string) => void) | undefined;
+  holdFramePriority?(signal: AbortSignal): () => void;
+  retainFrame?(sequence: string, location: { lon: number; lat: number }): (() => void) | undefined;
+  reportPick?(event: string): void;
+  beginPick?(start: number): ((stage: string, source?: string) => void) | undefined;
   prepare(event: __esri.ViewClickEvent): PreparedMapClick | undefined;
   readonly currentView: ClickView | undefined;
   readonly routePickMode: 'start' | 'end' | null;
@@ -50,6 +55,7 @@ export interface MapClickHost {
   readonly places: Places | null;
   readonly tilePlaces: Pick<PlacesVectorLayer, 'resolve'> | null;
   readonly sharedNotesLayer: __esri.FeatureLayer | null;
+  readonly activeRouteLayer?: __esri.GraphicsLayer | null;
   readonly solarOverlayLayer?: __esri.GraphicsLayer | null;
   readonly fieldNotes: Notes;
   readonly pointCloudMapLayer: { readonly layer: unknown } | null;
@@ -70,6 +76,8 @@ export interface MapClickHost {
   readonly coverageLayerView: __esri.LayerView | null;
   highlight: Removable | null;
   readonly accessToken: string;
+  cachedSequence?(id: string): string | undefined;
+  notifyRateLimit?(retryAt: number): void;
   readonly frames: { readonly complete: unknown };
   readonly selectionTargets: { retain(context: CoverageSelectionContext, image: string, geometry: __esri.Point, sequence: string): unknown };
   setRoutePoint(mode: 'start' | 'end', point: [number, number]): void;
@@ -91,7 +99,7 @@ export interface MapClickHost {
   getTurboOrganizationId(): number | undefined;
   drawClickRipple(lon: number, lat: number, color?: number[], duration?: number, size?: number): unknown;
   updateTurboPickWarning(message?: string, action?: 'zoom' | 'retry'): void;
-  ensureCoverageFrameLookup(): Pick<CoverageFrameLookup, 'resolve'>;
+  ensureCoverageFrameLookup(): Pick<CoverageFrameLookup, 'resolve'> & Partial<Pick<CoverageFrameLookup, 'peek'>>;
   ownedText(source: string): string;
   coverageSelectionContext(): CoverageSelectionContext;
   getCoverageDisplayPosition(id: string, lon: number, lat: number): { lon: number; lat: number };
@@ -132,6 +140,7 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
   if (placeTargetAtClick) evt.stopPropagation();
   host.setState({ clickLon: point.longitude, clickLat: point.latitude });
 
+  let releaseFrame: (() => void) | undefined;
   try {
     const mark = host.beginPick?.(clickStartedAt);
     const displayedPreview = !!coveragePreviewAtClick?.attributes?.turbo_displayed_preview;
@@ -139,20 +148,43 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
     // route below. A representative ID alone still needs ordinary SDK picking.
     const resolved = !!pointPreviewAtClick || (displayedPreview && !!coveragePreviewAtClick?.attributes?.image_id &&
       view.stationary === true && !view.interacting && coverageClickCurrent());
+    const preview = coveragePreviewAtClick?.attributes;
+    if (!resolved && !displayedPreview && preview?.turbo_representative && preview.sequence_id &&
+        view.zoom >= 6 && view.zoom < 14 && view.stationary === true && !view.interacting && coverageClickCurrent()) {
+      const geometry = coveragePreviewAtClick?.geometry as ClickPoint;
+      const geo = geometry?.spatialReference?.isWGS84 || geometry?.spatialReference?.wkid === 4326
+        ? geometry : geometry && host.toGeographic(geometry) as ClickPoint;
+      if (Number.isFinite(geo?.longitude) && Number.isFinite(geo?.latitude)) {
+        releaseFrame = host.retainFrame?.(String(preview.sequence_id), {lon:geo.longitude, lat:geo.latitude});
+        if (releaseFrame) host.reportPick?.('frameHeld');
+      }
+    }
+    // Standalone route graphics cannot be covered by a layer-only include list.
+    const regional = !!prepared.regionalPreview && coverageClickCurrent();
+    const looseRoute = regional && (!view.graphics || view.graphics.some((g: any) =>
+      (g.__isSequenceOverlay || g.__isActiveSequencePoint) && g.attributes?.sequenceId));
+    const route = regional ? host.activeRouteLayer : undefined;
+    const reusable = resolved || (regional && !looseRoute);
     const priority = {
       sharedNotes: !!host.sharedNotesLayer || host.fieldNotes.hasPickTargets,
       pointCloud: !!host.pointCloudMapLayer?.layer,
       places: !!host.placesActive,
+      activeRoute: !!route,
       detectionFeatures: !!host.objectLayer || !!host.signLayer || !!host.nerfLayer,
     };
-    let sdkStage = 'sdkSkipped';
+    let sdkStage = 'sdkSkipped', fullReason: string | undefined;
     const pickCompetitors = () => {
       sdkStage = 'sdkFull';
       // Notes and Places can own multiple layers or individual graphics.
-      if (!resolved || priority.sharedNotes || priority.places) return hitTest();
-      const include = [host.pointCloudMapLayer?.layer, host.objectLayer, host.signLayer, host.nerfLayer]
+      if (!reusable || priority.sharedNotes || priority.places) {
+        fullReason = priority.sharedNotes ? 'fullNotes' : priority.places ? 'fullPlaces' :
+          looseRoute ? 'fullRouteGraphics' : 'fullUnresolved';
+        host.reportPick?.(fullReason);
+        return hitTest();
+      }
+      const include = [route, host.pointCloudMapLayer?.layer, host.objectLayer, host.signLayer, host.nerfLayer]
         .filter(Boolean) as __esri.Layer[];
-      if (!include.length) return hitTest();
+      if (!include.length) { fullReason = 'fullMissingLayer'; host.reportPick?.('fullMissingLayer'); return hitTest(); }
       sdkStage = 'sdkScoped';
       // Keep SDK ordering among competing layers. Fall back for older SDKs.
       try {
@@ -164,14 +196,15 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
       } catch { sdkStage = 'sdkFallback'; return hitTest(); }
     };
     mark?.('prepare');
-    const responsePromise = coverageClickHitTest(resolved, priority, pickCompetitors);
+    const responsePromise = coverageClickHitTest(reusable, priority, pickCompetitors);
     if (typeof (evt as any).defer === 'function' && (host.trafficSignsActive || host.objectsActive) && (host.sharedNotesLayer || host.fieldNotes.hasPickTargets)) {
       deferNoteObjectPopup(evt as any, responsePromise, hit => hit.results.some((result: any) =>
         (!!host.sharedNotesLayer && (result.layer || result.graphic?.layer) === host.sharedNotesLayer) ||
         (result.graphic && !!host.fieldNotes.noteForGraphic(result.graphic))), clickCurrent);
     }
     const response = await responsePromise;
-    mark?.(sdkStage);
+    mark?.(sdkStage, fullReason);
+    host.reportPick?.(sdkStage);
     if (!clickCurrent()) return;
     const enterpriseNoteHit = response.results.find((result: any) => (result.layer || result.graphic?.layer) === host.sharedNotesLayer);
     if (enterpriseNoteHit && (enterpriseNoteHit as any).graphic) {
@@ -303,6 +336,7 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
       const pickController = new AbortController();
       host.coverageAbort = pickController;
       let picked = coveragePreviewAtClick || await host.pickTurboGraphic({ x: evt.x, y: evt.y }, view, pickController.signal);
+      if (coveragePreviewAtClick) host.reportPick?.(displayedPreview ? 'displayedFrame' : pointPreviewAtClick ? 'pointPreview' : 'representativePreview');
       mark?.(coveragePreviewAtClick ? 'previewReuse' : 'coveragePoint');
       if (!picked) {
         if (!coverageClickCurrent() || pickController.signal.aborted) return;
@@ -346,11 +380,12 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
             if (!imageId) return;
 
             let seqId = attrs.sequence_id;
+            if (!seqId || seqId === "undefined") seqId = host.cachedSequence?.(String(imageId));
 
             if (!seqId || seqId === "" || seqId === "undefined") {
               try {
                 mark?.('beforeSequence');
-                const resp = await fetch(`${GRAPH_API.BASE}/${imageId}?fields=sequence`, {
+                const resp = await graphRequest('click', `${GRAPH_API.BASE}/${imageId}?fields=sequence`, {
                   headers: { Authorization: `OAuth ${host.accessToken}` },
                   signal: pickController.signal,
                 });
@@ -362,6 +397,9 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
                   mark?.('sequenceMetadata');
                 }
               } catch (err) {
+                const failure = err as { status?: number; retryAt?: number };
+                if (failure?.status === 429 && failure.retryAt && coverageClickCurrent() && !pickController.signal.aborted)
+                  host.notifyRateLimit?.(failure.retryAt);
                 return;
               }
             }
@@ -387,27 +425,47 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
                 const location = Number.isFinite(geographic?.longitude) && Number.isFinite(geographic?.latitude)
                   ? { lon: geographic.longitude, lat: geographic.latitude }
                   : { lon: point.longitude, lat: point.latitude };
-                host.drawClickRipple(location.lon, location.lat, [165, 42, 42], 0.6, 2);
-                host.updateTurboPickWarning();
-                host.setState({ coverageFrameResolving: true });
-                try {
+                const frames = host.ensureCoverageFrameLookup();
+                const ready = frames.peek?.(view, String(seqId), location);
+                if (ready) {
+                  if (!coverageClickCurrent() || pickController.signal.aborted || host.coverageAbort !== pickController) return;
                   mark?.('beforeFrame');
-                  const nearby = await host.ensureCoverageFrameLookup().resolve(view, String(seqId), location, pickController.signal);
-                  if (!coverageClickCurrent() || pickController.signal.aborted || host.coverageAbort !== pickController) return;
-                  if (!nearby) {
-                    host.updateTurboPickWarning(host.text('appNoNearbyFrameWasFoundHereZoomCloserTo'), "zoom");
+                  releaseFrame?.();
+                  releaseFrame = undefined;
+                  imageId = ready;
+                  host.reportPick?.('frameCached');
+                  host.reportPick?.('frameImmediate');
+                  mark?.('frameLookup', 'frameCached');
+                } else {
+                  host.drawClickRipple(location.lon, location.lat, [165, 42, 42], 0.6, 2);
+                  host.updateTurboPickWarning();
+                  host.setState({ coverageFrameResolving: true });
+                  const releasePriority = host.holdFramePriority?.(pickController.signal);
+                  try {
+                    mark?.('beforeFrame');
+                    let frameSource: string | undefined;
+                    const lookup = frames.resolve(view, String(seqId), location, pickController.signal, false,
+                      event => { frameSource = event; host.reportPick?.(event); });
+                    releaseFrame?.();
+                    releaseFrame = undefined;
+                    const nearby = await lookup;
+                    if (!coverageClickCurrent() || pickController.signal.aborted || host.coverageAbort !== pickController) return;
+                    if (!nearby) {
+                      host.updateTurboPickWarning(host.text('appNoNearbyFrameWasFoundHereZoomCloserTo'), "zoom");
+                      return;
+                    }
+                    imageId = nearby;
+                    mark?.('frameLookup', frameSource);
+                  } catch (error) {
+                    if (!coverageClickCurrent() || pickController.signal.aborted || host.coverageAbort !== pickController) return;
+                    host.updateTurboPickWarning((error as any)?.name === "TimeoutError"
+                      ? host.ownedText("Nearby imagery is taking longer to respond. Try again; downloaded tiles will be reused.")
+                      : host.ownedText("Nearby imagery could not load. Check your connection and try again."), "zoom");
                     return;
+                  } finally {
+                    releasePriority?.();
+                    if (host.coverageAbort === pickController) host.setState({ coverageFrameResolving: false });
                   }
-                  imageId = nearby;
-                  mark?.('frameLookup');
-                } catch (error) {
-                  if (!coverageClickCurrent() || pickController.signal.aborted || host.coverageAbort !== pickController) return;
-                  host.updateTurboPickWarning((error as any)?.name === "TimeoutError"
-                    ? host.ownedText("Nearby imagery is taking longer to respond. Try again; downloaded tiles will be reused.")
-                    : host.ownedText("Nearby imagery could not load. Check your connection and try again."), "zoom");
-                  return;
-                } finally {
-                  if (host.coverageAbort === pickController) host.setState({ coverageFrameResolving: false });
                 }
               }
               // Exact image targets keep their picked display position through
@@ -441,7 +499,10 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
     if (!clickCurrent()) return;
     console.error("Click error", error);
     if (host.turboModeActive && (error as any)?.name !== "AbortError") host.updateTurboPickWarning(host.text('appImageLookupCouldNotLoadCheckYourConnectionAnd'), "retry");
-
+  } finally {
+    if (releaseFrame) {
+      releaseFrame();
+      host.reportPick?.('frameReleasedBeforeSelection');
+    }
   }
-
 }

@@ -257,9 +257,9 @@ import { coverageTileDistanceLowerBound, findNearbySequenceFrame } from "../feat
 import { CoverageFrameLookup, coverageFrameKey } from "../features/coverage/CoverageFrameLookup";
 import { RepresentativePickCache } from "../features/coverage/RepresentativePickCache";
 import { DelayedHoverStatus } from "../features/imagery/DelayedHoverStatus";
-import { clearImageryHoverCardCache, hideImageryHoverCard, renderImageryHoverCard, positionImageryHoverCard, visibleImageryHoverId } from "../features/imagery/hoverCard";
+import { hasDecodedHoverImage, clearImageryHoverCardCache, hideImageryHoverCard, renderImageryHoverCard, positionImageryHoverCard, visibleImageryHoverId } from "../features/imagery/hoverCard";
 import { panoramaPlaceCenter } from "../features/places/panoramaPlaceCenter";
-import { fetchGraphJson } from '../services/mapillary/graphJson';
+import { fetchGraphJson, graphRequest, graphSnapshot, resetGraphStats } from '../services/mapillary/graphJson';
 import { queryEnterpriseNotesPage } from '../features/field-notes/enterpriseList';
 import { matchesEnterpriseLayerUrl, resolveEnterpriseNotesEndpoint } from '../features/field-notes/enterpriseEndpoint';
 import { buildEnterpriseNoteAttributes } from '../features/field-notes/enterpriseAttributes';
@@ -278,7 +278,7 @@ import { createFieldNoteViewerRenderer } from '../features/field-notes/viewerRen
 import { selectViewerFieldNotes } from '../features/field-notes/viewerSelection';
 import type { EnterpriseNotesLoader } from '../features/field-notes/enterpriseList';
 import { applySharedComparison, comparisonNoteAttachment, createTimeTravelPreviewLoader, readSharedComparison, type SharedComparison } from '../features/imagery/timeTravelPreview';
-import { TimeTravelAvailability } from '../features/imagery/timeTravel';
+import { TimeTravelAvailability, type TravelImage } from '../features/imagery/timeTravel';
 import { CachedSequencePreview } from '../features/imagery/CachedSequencePreview';
 import { copyCoordinates } from '../services/browser/coordinateClipboard';
 import { clickedLocationPointProperties, legacySequencePointProperties } from '../features/map-graphics/pointMarkerProperties';
@@ -815,7 +815,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private loadDetectionPreview: DetectionPreviewLoader = async (imageId, signal) => {
     if (!/^\d+$/.test(imageId)) throw new Error('Invalid image reference.');
     const token = this.accessToken;
-    const data = await this.runSequenceBackground(requestSignal => this.fetchMapillaryJson(`${GRAPH_API.BASE}/${imageId}?fields=thumb_1024_url`, token, requestSignal), signal);
+    const data = await this.runSequenceBackground(requestSignal => this.fetchMapillaryJson(`${GRAPH_API.BASE}/${imageId}?fields=thumb_1024_url`, token, requestSignal, 'thumbnail'), signal);
     if (typeof data.thumb_1024_url !== 'string') throw new Error('Preview unavailable.');
     return data.thumb_1024_url;
   };
@@ -851,7 +851,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   private async findImageDetection(imageId: string, detectionId: string, signal: AbortSignal): Promise<any | null> {
     return lookupImageDetection({
-      fetchJson: (url, token, requestSignal) => this.fetchMapillaryJson(url, token, requestSignal),
+      fetchJson: (url, token, requestSignal) => this.fetchMapillaryJson(url, token, requestSignal, 'background'),
       getToken: () => this.accessToken,
     }, imageId, detectionId, signal);
   }
@@ -1363,7 +1363,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private _turboDecodeTask: Promise<void> = Promise.resolve();
   /** Identifies the foreground imagery selection; stale metadata/navigation must not publish against a newer selection. */
   private _selectionRequestId = 0;
-  private readonly _sharedTileRequests = new SharedTileRequests();
+  private readonly _sharedTileRequests = new SharedTileRequests({ limit: 6, reserved: 2 });
   private readonly _sequenceTileIndex = new SequenceTileIndex();
   private readonly _backgroundRequests = new BackgroundRequestQueue(2);
   /** Explicit, read-only information enrichment. It never changes queue policy or foreground work. */
@@ -1385,7 +1385,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       const current = () => !queuedSignal.aborted && this._imageInformationHost.isPaused() && this._imageInformationHost.isVisible()
         && this._imageInformationHost.isCurrent(viewer, id) && !this.state.isLoading && this._imageryOpeningRequest == null && token === this.accessToken;
       if (!current()) throw new DOMException('Cancelled', 'AbortError');
-      const data = await this.fetchMapillaryJson(`${GRAPH_API.BASE}/${encodeURIComponent(id)}?fields=${IMAGE_INFORMATION_FIELDS}`, token, queuedSignal);
+      const data = await this.fetchMapillaryJson(`${GRAPH_API.BASE}/${encodeURIComponent(id)}?fields=${IMAGE_INFORMATION_FIELDS}`, token, queuedSignal, 'imageInfo');
       if (!current()) throw new DOMException('Cancelled', 'AbortError');
       if (String(data?.id) !== id) throw new Error('Image information identity mismatch.');
       return normalizeImageInformation(id, data);
@@ -1413,11 +1413,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     meter: this._sequencePerformance,
     view: () => this.state.jimuMapView?.view?.type,
     snapshot: () => this.sequenceDiagnosticsSnapshot(),
-    reset: () => { this._sequencePerformance.reset(); this._nearbyDiscovery?.resetStats(); },
+    resetSchedulerStats: () => this._sharedTileRequests?.resetReuseStats(),
+    reset: () => { this._sequencePerformance.reset(); resetGraphStats(); this._sharedTileRequests?.resetReuseStats(); this._nearbyDiscovery?.resetStats(); },
     recordLongTask: duration => this._sequencePerformance.recordLongTask(duration),
   });
   private _hoverSequenceTiming: { finish(): void; cancel(): void } | undefined;
-  private _imageSequenceTiming: { finish(): void; cancel(): void } | undefined;
+  private _imageSequenceTiming: { finish(): void; cancel(): void; mark?(phase: string): void } | undefined;
   private _hoverTimingAbort: AbortController | null = null;
   private _hoverTimingTarget: { sequenceId: string | null; view: unknown; work: Promise<void>; completion: Promise<void> } | null = null;
   private _viewerImageTiling: boolean | null = null;
@@ -1425,6 +1426,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     this._sequencePerformance.playbackFrame(false);
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
       this._hoverSequenceTiming?.cancel(); this._hoverTimingAbort?.abort();
+      this._imageSequenceTiming?.mark?.('hidden');
       this._imageSequenceTiming?.cancel();
     }
   };
@@ -1469,6 +1471,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private _turboTileCache = new TurboTileCache();
   private _turboIndexCache = new TurboIndexCache();
   private _turboIndexTask: Promise<void> = Promise.resolve();
+  private _clickIndexTask: Promise<void> = Promise.resolve();
+  private _indexBuildTask: Promise<void> = Promise.resolve();
   private _turboIndexPending = new Map<string, Promise<TurboSpatialIndex | null>>();
   private _turboIndexAbort = new AbortController();
   private _turboCoverageOriginalStyle: any = null;
@@ -1486,10 +1490,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private _hoverBearingHints = new HoverBearingHintCache();
   private _coverageFrameLookup: CoverageFrameLookup | null = null;
   private _coverageFrameHoverTarget: {
+    retryAfter?: number;
     key: string; sequenceId: string; location: { lon: number; lat: number }; lookup?: Promise<string | undefined>;
   } | null = null;
   private readonly _nearbyFrameImageLayers = new WeakMap<ArrayBuffer, VectorTile["layers"][string]>();
-  private _turboHoveredScreen: { x: number; y: number } | null = null;
+  private _turboHoveredScreen: { x: number; y: number; view?: __esri.MapView | __esri.SceneView; revision?: number; zoom?: number; sequence?: string } | null = null;
   private _representativePickCache: RepresentativePickCache | null = null;
   private _coverageHoverResume: CoverageHoverResume | null = null;
   private _coverageTouchHover: CoverageTouchHover | null = null;
@@ -1859,7 +1864,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private debouncedTurboFilter: (() => void) & { cancel?: () => void };
   private _debouncedBearingUrlUpdate: (() => void) & { cancel?: () => void } = Object.assign(() => { }, { cancel: () => { } });
   private _sequenceRequests = new SharedSequenceRequests((id, token, signal, progress) => this.fetchSequenceWithCoords(id, token, signal, progress));
-  private _sequenceDemand = new SequenceDemandData((url, signal) => this.runSequenceBackground(requestSignal => this.fetchMapillaryJson(url, this.accessToken, requestSignal), signal));
+  private _sequenceDemand = new SequenceDemandData((url, signal) => this.runSequenceBackground(requestSignal => this.fetchMapillaryJson(url, this.accessToken, requestSignal, 'sequenceDemand'), signal));
   private _localSequenceTask: { key: string; request: number; signal: AbortSignal; promise: Promise<void> } | null = null;
   private _pointCloudSequenceContext: { imageId: string; points: SequenceCoordinate[] } | null = null;
   private _localSequenceKey = '';
@@ -2192,7 +2197,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       get confirmedViewer() { return widget._profileConfirmedViewer; },
       set confirmedViewer(value) { widget._profileConfirmedViewer = value; },
       get confirmedImageId() { return widget._profileConfirmedImageId; },
-      set confirmedImageId(value) { widget._profileConfirmedImageId = value; },
+      set confirmedImageId(value) {
+        widget._profileConfirmedImageId = value;
+        if (value && widget._profileConfirmedViewer === widget.mapillaryViewer && value === String(widget._selectionRetry?.imageId))
+          widget._imageSequenceTiming?.mark?.('confirmedImage');
+      },
       get initialImage() { return widget._isInitialImageLoad; },
       get noteReview() { return widget._placeNoteReview; },
       get stopRoute() { return widget._stopRoutePreview; },
@@ -2342,7 +2351,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       clearMarker: () => this.clearDirectionHighlight(),
       drawMarker: image => this.drawDirectionHighlight(image),
       log: (...args) => this.log(...args),
-      fetch: (input, init) => fetch(input, init),
+      fetch: (input, init) => graphRequest('hover', String(input), init),
     });
   }
 
@@ -2529,6 +2538,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (!this.mapillaryViewer && this.viewerContainer.current) {
       this._isInitialImageLoad = true;
       this._viewerImageTiling = this.props.config.imageTiling !== false;
+      const report = this._sequenceDiagnostics?.reportRegionalTiming;
+      const started = report ? performance.now() : 0;
       this.mapillaryViewer = new Viewer({
         container: this.viewerContainer.current,
         accessToken: this.accessToken,
@@ -2551,7 +2562,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         },
       });
 
+      const constructed = report ? performance.now() : 0;
+      report?.('viewerConstruction', constructed - started);
       this.bindMapillaryEvents();
+      report?.('viewerEventBinding', performance.now() - constructed);
 
       // Attach custom renderers only when creating a viewer.
       if (this.state.pointCloudVisible && this._pointCloudAcquisition.result) {
@@ -2588,6 +2602,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       get cachedSequencePreview() { return widget._cachedSequencePreview; },
       get currentImageBearing() { return widget._currentImageBearing; },
       get detectionAbort() { return widget._detectionAbort; },
+      reportHiddenOpening: () => widget._sequenceDiagnostics?.reportHiddenOpening?.(),
       get imageSequenceTiming() { return widget._imageSequenceTiming; },
       set imageSequenceTiming(value) { widget._imageSequenceTiming = value; },
       get imageryOpeningRequest() { return widget._imageryOpeningRequest; },
@@ -2677,8 +2692,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   // - Uses sequence_id → image_ids → geometry batch fetch
   // - to get lat/lon for all frames in a sequence efficiently.
   /** Fetch and validate a Mapillary JSON response through the existing API helper; forward cancellation to transport. */
-  private async fetchMapillaryJson(url: string, accessToken: string, signal?: AbortSignal): Promise<any> {
-    return fetchGraphJson(url, accessToken, signal);
+  private async fetchMapillaryJson(url: string, accessToken: string, signal?: AbortSignal, source: Parameters<typeof fetchGraphJson>[3] = 'metadata'): Promise<any> {
+    return fetchGraphJson(url, accessToken, signal, source);
   }
 
   /** Cache reuse and local context never initiate complete coordinate downloads. */
@@ -2732,7 +2747,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     entry.promise = (async () => {
       try {
         const known = this._liveSequenceFrames.find(imageId); if (known) this._sequenceDemand.seed(sequenceId, [known]);
-        const points = await this._sequenceDemand.window(sequenceId, imageId, controller.signal);
+        const points = await this._sequenceDemand.window(sequenceId, imageId, controller.signal, 900, true);
         if (!current() || !points.length) return;
         timing?.finish();
         this._localSequenceBackoff = null;
@@ -2744,7 +2759,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           return active ? { sequenceImages: this._liveSequenceFrames.visible(active) } : null;
         }, () => { if (current()) void this.refreshSequenceMarkerWindow(); });
       } catch (error) {
-        if (current()) { this._localSequenceBackoff = { request, until: performance.now() + 5000 }; console.warn('[Mapillary sequence] Nearby context unavailable; current image tracking remains active:', error); }
+        if (current()) {
+          const failure = error as { status?: number; retryAt?: number };
+          const delay = failure?.status === 429 ? Math.max(0, (failure.retryAt ?? Date.now()) - Date.now()) : 5000;
+          this._localSequenceBackoff = { request, until: performance.now() + delay };
+          if (failure?.status !== 429) console.warn('[Mapillary sequence] Nearby context unavailable; current image tracking remains active:', error);
+        }
       } finally {
         timing?.cancel();
         if (this._localSequenceTask === entry) {
@@ -2900,7 +2920,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private async fetchSequenceWithCoords(sequenceId: string, accessToken: string, signal?: AbortSignal, onProgress?: SequenceProgress): Promise<SequenceCoordinate[]> {
     return fetchSequenceCoordinates({
       cache: this.sequenceCoordsCache,
-      fetchJson: (url, token, requestSignal) => this.runSequenceBackground(signal => this.fetchMapillaryJson(url, token, signal), requestSignal),
+      fetchJson: (url, token, requestSignal) => this.runSequenceBackground(signal => this.fetchMapillaryJson(url, token, signal, 'route'), requestSignal),
       getSelectedImageId: () => this.state.imageId,
       getIds: (id, signal) => this._sequenceDemand.ids(id, signal),
       getKnown: id => this._sequenceDemand.find(sequenceId, id),
@@ -2968,7 +2988,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * No Graph image search or partial sequence cache is created.
    * No match falls back to the line representative; playback never calls this.
    */
-  private async nearestCoverageImage(sequenceId: string, clickPoint: { lon: number; lat: number }, signal: AbortSignal, hover = false): Promise<string | undefined> {
+  private async nearestCoverageImage(sequenceId: string, clickPoint: { lon: number; lat: number }, signal: AbortSignal, hover = false, foreground?: AbortSignal): Promise<string | undefined> {
     const check = () => { if (signal.aborted) throw new DOMException("Cancelled", "AbortError"); };
     check();
     let nearest: string | undefined;
@@ -2991,23 +3011,83 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }
     const view = this.state.jimuMapView?.view;
     const revision = this._turboRequestCount;
+    const token = this.accessToken;
+    // Both tile workers share one dwell. A click or teardown wakes them immediately.
+    let dwell: Promise<void> | undefined;
+    const waitForHover = (promotion: AbortSignal, request: AbortSignal) => dwell ??= new Promise<void>(resolve => {
+      const report = this._sequenceDiagnostics?.reportPick;
+      report?.('hoverDeferred');
+      const finish = () => {
+        clearTimeout(timer);
+        request.removeEventListener('abort', finish);
+        promotion.removeEventListener('abort', finish);
+        report?.(request.aborted ? 'hoverDiscarded' : promotion.aborted ? 'hoverPromoted' : 'hoverSettled');
+        resolve();
+      };
+      const loading = this._nativeCoverageLoading?.();
+      if (loading) report?.('coldFrameDeferred');
+      const timer = setTimeout(finish, loading ? 140 : 50);
+      request.addEventListener('abort', finish, { once: true });
+      promotion.addEventListener('abort', finish, { once: true });
+    });
     const canHandoff = hover && view ? () => signal.aborted && this.state.turboModeActive &&
       this.state.jimuMapView?.view === view && view.stationary !== false && !view.destroyed &&
+      this.turboCoverageLayer?.visible !== false && token === this.accessToken &&
       this._turboRequestCount === revision : undefined;
     return findNearbySequenceFrame(sequenceId, clickPoint, signal, {
       boxes: turboFootprintBboxes,
       tiles: turboTiles,
       distance: distanceMeters,
       tileLowerBound: coverageTileDistanceLowerBound,
+      cached: ([x, y, z]) => this._tileRequestToken === token &&
+        !!(this._turboTileCache.get(`${z}/${x}/${y}`) || this._turboIndexCache.get(`${x}/${y}/${z}`)),
+      reportPick: this._sequenceDiagnostics?.reportPick,
+      reportTiming: this._sequenceDiagnostics?.reportRegionalTiming,
       matches: properties => turboPointMatches(properties, filters),
       load: async (tile, requestSignal) => {
         const index = this._turboIndexCache.get(tile.join("/"));
-        const buffer = index?.buffer || await this.getTurboTileBuffer(tile, requestSignal, false, canHandoff);
+        if (!index && foreground && !foreground.aborted && !signal.aborted) {
+          const key = `${tile[2]}/${tile[0]}/${tile[1]}`;
+          const cached = this._tileRequestToken === token && this._turboTileCache.get(key);
+          if (!cached && !this._sharedTileRequests.hasPending(`${token}:${key}`)) {
+            await waitForHover(foreground, requestSignal);
+            if (requestSignal.aborted || signal.aborted || this.accessToken !== token ||
+                this._turboRequestCount !== revision || this.state.jimuMapView?.view !== view ||
+                !this.state.turboModeActive || view?.destroyed || (!foreground.aborted && view?.stationary === false)) {
+              throw new DOMException("Cancelled", "AbortError");
+            }
+          }
+        }
+        const click = !hover || !!foreground?.aborted;
+        const report = this._sequenceDiagnostics?.reportRegionalTiming;
+        const started = report ? performance.now() : 0;
+        const tileKey = `${tile[2]}/${tile[0]}/${tile[1]}`;
+        const source = !report ? undefined : index || (this._tileRequestToken === token && this._turboTileCache.get(tileKey))
+          ? 'regionalCachedWait' : this._sharedTileRequests.hasPending(`${token}:${tileKey}`)
+            ? 'regionalSharedWait' : 'regionalNewWait';
+        let promotedAt: number | undefined;
+        const promote = () => {
+          if (report) promotedAt = performance.now();
+          this._sharedTileRequests.promote(`${token}:${tile[2]}/${tile[0]}/${tile[1]}`);
+        };
+        if (!index && !click) foreground?.addEventListener('abort', promote, { once: true });
+        let buffer: ArrayBuffer;
+        try { buffer = index?.buffer || await this.getTurboTileBuffer(tile, requestSignal, false, canHandoff, click); }
+        finally {
+          foreground?.removeEventListener('abort', promote);
+          if (source) report?.(source, performance.now() - started);
+        }
+        if (click) report?.('regionalClickLoad', performance.now() - started);
+        else if (promotedAt !== undefined) report?.('promotedTileWait', performance.now() - promotedAt);
         if (requestSignal.aborted) throw new DOMException("Cancelled", "AbortError");
         if (!buffer.byteLength) return null;
+        const retained = index && this._turboIndexCache.reader(index);
+        if (retained) return { layer: retained, index };
         let layer = this._nearbyFrameImageLayers.get(buffer);
         if (!layer) {
+          const decodeStart = report ? performance.now() : 0;
           layer = new VectorTile(new Pbf(new Uint8Array(buffer))).layers.image;
+          report?.('regionalDecode', performance.now() - decodeStart);
           if (layer) this._nearbyFrameImageLayers.set(buffer, layer);
         }
         return layer ? { layer, index } : null;
@@ -3017,7 +3097,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   /** Reuse nearby-frame work across hover and click without loading full routes. */
   private ensureCoverageFrameLookup(): CoverageFrameLookup {
-    return this._coverageFrameLookup ??= new CoverageFrameLookup((sequence, location, signal, hover) => this.nearestCoverageImage(sequence, location, signal, hover));
+    return this._coverageFrameLookup ??= new CoverageFrameLookup((...args) => this.nearestCoverageImage(...args));
   }
 
   /** Start local tile work as soon as a regional line is picked. The tooltip keeps its dwell. */
@@ -3030,7 +3110,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (!Number.isFinite(geographic?.longitude) || !Number.isFinite(geographic?.latitude)) return;
     const sequenceId = String(attrs.sequence_id), location = { lon: geographic.longitude, lat: geographic.latitude };
     const key = coverageFrameKey(sequenceId, location);
-    if (this._coverageFrameHoverTarget?.key === key) return;
+    const previous = this._coverageFrameHoverTarget;
+    if (previous?.key === key) {
+      if (previous.retryAfter === undefined || performance.now() < previous.retryAfter || view.stationary === false) return;
+      this._sequenceDiagnostics?.reportPick?.('hoverTimeoutRetry');
+    }
     const target: NonNullable<typeof this._coverageFrameHoverTarget> = { key, sequenceId, location };
     this._coverageFrameHoverTarget = target;
     if (view.stationary === false) return;
@@ -3044,6 +3128,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     target.lookup = this.ensureCoverageFrameLookup().warm(view, sequenceId, location);
     void target.lookup.then(() => timing?.finish(), error => {
       if (error instanceof Error && error.name === 'TimeoutError') {
+        // A new pointer event may retry this exact target. Never retry on a timer.
+        if (this._coverageFrameHoverTarget === target) target.retryAfter = performance.now() + 1000;
         this._sequencePerformance?.count('hoverFrameTimeouts');
         timing?.finish();
       } else timing?.cancel();
@@ -3417,6 +3503,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         this._currentImageBearing?.invalidate();
         this._hoverTimingAbort?.abort();
         this._hoverSequenceTiming?.cancel();
+        this._imageSequenceTiming?.mark?.('teardown');
         this._imageSequenceTiming?.cancel();
         this._imageSequenceTiming = undefined;
         this._hoverTimingTarget = null;
@@ -3495,7 +3582,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       container: () => this.viewerContainer.current,
       clearOwnedGraphics: view => this._ownedMapResources.clearGraphics(view),
       removeOwnedLayers: view => this._ownedMapResources.removeLayers(view.map),
-      clearHoverCard: () => clearImageryHoverCardCache(this.tooltipDiv, this._presentation),
+      clearHoverCard: () => {
+        this._sequenceDiagnostics?.reportPick?.('thumbnailsCleared');
+        clearImageryHoverCardCache(this.tooltipDiv, this._presentation);
+      },
       resetSelection: patch => this.setState(patch),
       resetDetectionState: () => this.setState({ trafficSignsActive: false, objectsActive: false, tilesActive: false }),
       setTurboInactive: () => this.setState({ turboModeActive: false }),
@@ -3871,7 +3961,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       const cached = this._detectionImageData?.imageId === String(imageId) && this._detectionImageData.viewer === viewer ? this._detectionImageData.data : null;
       if (!cached) this.setState({ detectionSummary: { total: 0, shown: 0, counts: {}, loading: true } });
       const data = cached || await this.runSequenceBackground(async signal => {
-        const resp = await fetch(url, { signal });
+        const resp = await graphRequest('detections', url, { signal });
         if (!resp.ok) throw new Error(`Detection request failed (${resp.status})`);
         return resp.json();
       }, controller.signal);
@@ -5012,7 +5102,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         const bearing = readNumber(SHARE_PARAMS.BEARING) ?? 0;
 
         try {
-          const response = await fetch(`${GRAPH_API.BASE}/${sharedId}?fields=sequence,geometry`, {
+          const response = await graphRequest('click', `${GRAPH_API.BASE}/${sharedId}?fields=sequence,geometry`, {
             headers: { Authorization: `OAuth ${this.accessToken}` },
           });
           if (!current()) return;
@@ -5263,8 +5353,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       for (const box of boxes) for (const tile of turboTiles(box, zoom)) {
         tiles.push(tile); if (tiles.length >= 64) break;
       }
-      const cached = new Set(this._turboTileCache.snapshot().map(([key]) => key));
-      return tiles.slice(0, 64).sort((a, b) => Number(cached.has(`${b[2]}/${b[0]}/${b[1]}`)) - Number(cached.has(`${a[2]}/${a[0]}/${a[1]}`)));
+      return tiles.slice(0, 64);
     };
     const native = view.type === '3d' ? new NativeTileHighlightCache<__esri.VectorTileLayer>({
       create: (style, id) => new this.ArcGISModules.VectorTileLayer({ style, id, listMode: 'hide' }),
@@ -5283,11 +5372,29 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (layers.selected) layers.selected.visible = visible;
       },
       native: native ? (role, id) => native.show(role, id) : undefined,
+      // Reuse resident indexes before a long scan evicts them. Keep cold tiles last.
+      orderTiles: tiles => {
+        const cached = new Map(this._turboTileCache.snapshot());
+        const rank = ([x, y, z]: [number, number, number]) => {
+          const buffer = cached.get(`${z}/${x}/${y}`);
+          return buffer ? (this._sequenceTileIndex.has(buffer) ? 2 : 1) : 0;
+        };
+        return tiles.slice().sort((a, b) => rank(b) - rank(a));
+      },
       tiles: visibleTiles, zoom: () => view.zoom, resolution: () => view.type === '2d' ? view.resolution : NaN,
       rotation: () => view.type === '2d' ? view.rotation : 0, styles,
-      load: (tile, signal) => this.getTurboTileBuffer(tile, signal),
+      load: (tile, signal) => {
+        const revision = this._turboRequestCount, token = this.accessToken;
+        const owner = this._turboAbortController;
+        // Share only raw bytes. An obsolete highlight never retains its graphics or index task.
+        return this.getTurboTileBuffer(tile, signal, false, () =>
+          view.type === '2d' && !view.destroyed && view.stationary !== false &&
+          this.state.jimuMapView?.view === view && this.state.turboModeActive &&
+          this.turboCoverageLayer?.visible === true && this.accessToken === token &&
+          this._turboRequestCount === revision && !owner?.signal.aborted);
+      },
       decode: buffer => new VectorTile(new Pbf(new Uint8Array(buffer))),
-      index: (buffer, signal) => this.getSequenceTileIndex(buffer, signal),
+      index: (buffer, signal) => this.getSequenceTileIndex(buffer, signal, true),
       create: properties => new this.ArcGISModules.Graphic(properties),
       symbol: ({ type, ...properties }) => this.ArcGISModules.SimpleMarkerSymbol ? new this.ArcGISModules.SimpleMarkerSymbol(properties) : { type, ...properties },
       replace: (role, graphics) => {
@@ -5345,7 +5452,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (this.state.organizationName) this.setState({ organizationName: null });
       return;
     }
-    this._organizationNames ??= new OrganizationNameLookup();
+    this._organizationNames ??= new OrganizationNameLookup((input, init) => graphRequest('metadata', String(input), init));
     const name = await this._organizationNames.resolve(String(id), this.accessToken);
     if (this._organizationNameDisposed || revision !== this._organizationNameRevision || this.getTurboOrganizationId() !== id) return;
     const next = name ? { id: String(id), name } : null;
@@ -5366,6 +5473,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private resetOrganizationSelection() {
     this._turboAbortController?.abort();
     ++this._turboRequestCount;
+    this._sharedTileRequests?.clearHandoffs();
     this._turboHoverPickAbort?.abort();
     this._turboClickPickAbort?.abort();
     this._coverageFrameLookup?.clear();
@@ -5456,8 +5564,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.updateNativeSequenceSelection();
     }
     // Native tiles can keep drawing while the decoded coverage picker is already usable.
+    const timing = this._sequenceDiagnostics?.reportRegionalTiming;
+    const attachStart = timing ? performance.now() : 0;
     await waitForCoverageReady(view, layer, controller.signal, 'attached', layerView => {
       if (!current()) return;
+      timing?.('nativeAttach', performance.now() - attachStart);
+      const loading = () => layerView.updating && layer.visible && current();
+      this._nativeCoverageLoading = loading;
       const introCoverageAttached = () => current() && !layer.destroyed &&
         map.findLayerById(LAYER_IDS.COVERAGE_VT) === layer && layer.visible;
       if (this.state.showIntro) {
@@ -5467,22 +5580,50 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           if (this._introCoverageAttached === introCoverageAttached) this._introCoverageAttached = undefined;
         }, { once: true });
       }
-      watchCoverageTileUpdates(layerView, controller.signal, coverageTilesUpdating => {
-        if (!this._sharedNotesDisposed && (!coverageTilesUpdating || current())) this.setState({ coverageTilesUpdating });
-      }, () => {
-        if (this.state.showIntro && introCoverageAttached()) this.checkFiltersLoaded();
-      });
       const schedulePrefetch = (stationary: boolean) => {
         if (!stationary || !current() || !layer.visible || view.zoom < 6 || view.zoom >= 14) {
           this._coverageTilePrefetch.clear();
           return;
         }
+        if (layerView.updating) {
+          this._coverageTilePrefetch.clear();
+          return;
+        }
         this._coverageTilePrefetch.schedule(() => {
-          if (!current() || view.stationary === false || !layer.visible || view.zoom < 6 || view.zoom >= 14 || this.state.isLoading) return [];
+          if (layerView.updating || !current() || view.stationary === false || !layer.visible || view.zoom < 6 || view.zoom >= 14 || this.state.isLoading || this._backgroundRequests.foregroundBusy) return [];
           const center = view.toMap({ x: view.width / 2, y: view.height / 2 });
           return center ? centralCoverageTiles(center.longitude, center.latitude) : [];
         }, (tile, signal) => this.getTurboTileBuffer(tile, signal, true));
       };
+      let updateStart = 0, visibleStart = 0;
+      let visibleClock = this._sequenceDiagnostics?.visibleClock;
+      let updateTiming = timing;
+      let report = this._sequenceDiagnostics?.reportPick;
+      watchCoverageTileUpdates(layerView, controller.signal, coverageTilesUpdating => {
+        if (!this._sharedNotesDisposed && (!coverageTilesUpdating || current())) this.setState({ coverageTilesUpdating });
+      }, () => {
+        if (this.state.showIntro && introCoverageAttached()) this.checkFiltersLoaded();
+      }, updating => {
+        if (!current()) return;
+        if (updating) {
+          this._coverageTilePrefetch.clear();
+          updateTiming = this._sequenceDiagnostics?.reportRegionalTiming ?? timing;
+          visibleClock = this._sequenceDiagnostics?.visibleClock;
+          report = this._sequenceDiagnostics?.reportPick;
+          if (updateTiming) {
+            updateStart = performance.now();
+            if (visibleClock) visibleStart = visibleClock();
+            report?.('nativeUpdates');
+            this._sequenceDiagnostics?.observeCoverageConcurrency?.(this._sharedTileRequests.scheduleStats.active);
+            if (layer.visible && view.stationary && view.zoom >= 6 && view.zoom < 14) report?.('prefetchDeferred');
+          }
+        } else {
+          updateTiming?.('nativeUpdate', performance.now() - updateStart);
+          if (visibleClock) updateTiming?.('nativeVisibleUpdate', visibleClock() - visibleStart);
+          report?.('nativeSettled');
+          schedulePrefetch(view.stationary);
+        }
+      });
       const movement = view.watch("stationary", (stationary: boolean) => {
         if (!stationary && current()) {
           this._coverageFrameLookup?.clearHover();
@@ -5492,8 +5633,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (stationary && this.state.showIntro && introCoverageAttached()) this.checkFiltersLoaded();
         schedulePrefetch(stationary);
       });
-      const visibility = layer.watch("visible", () => schedulePrefetch(view.stationary));
+      const visibility = layer.watch("visible", () => {
+        if (!layer.visible && current()) this._sharedTileRequests.clearHandoffs();
+        schedulePrefetch(view.stationary);
+      });
       controller.signal.addEventListener("abort", () => {
+        if (this._nativeCoverageLoading === loading) this._nativeCoverageLoading = undefined;
         movement.remove();
         visibility.remove();
         this._coverageTilePrefetch.clear();
@@ -5517,10 +5662,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     return this._backgroundRequests.run(work, signal, priority);
   }
 
-  private async getSequenceTileIndex(buffer: ArrayBuffer, signal: AbortSignal) {
+  private async getSequenceTileIndex(buffer: ArrayBuffer, signal: AbortSignal, highlight = false) {
     const before = this._sequenceTileIndex.stats;
     const timing = this._sequencePerformance?.begin('sequence-index');
-    const pending = this._sequenceTileIndex.get(buffer, bytes => new VectorTile(new Pbf(new Uint8Array(bytes))), signal);
+    const pending = this._sequenceTileIndex.get(buffer, bytes => new VectorTile(new Pbf(new Uint8Array(bytes))), signal, highlight);
     const built = this._sequenceTileIndex.stats.builds > before.builds;
     if (built) this._sequencePerformance?.count('indexBuilds');
     else if (this._sequenceTileIndex.stats.hits > before.hits) this._sequencePerformance?.count('indexHits');
@@ -5535,8 +5680,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private sequenceDiagnosticsSnapshot() {
     return {
       ...this._sequencePerformance.snapshot(),
+      graph: graphSnapshot(),
+      demand: this._sequenceDemand.diagnostics,
+      travel: this._timeTravelAvailability?.diagnostics,
+      tileReuse: this._sharedTileRequests.reuseStats,
+      tileSchedule: this._sharedTileRequests.scheduleStats,
+      sequenceIndex: this._sequenceTileIndex.diagnostics,
       tiles: { ...this._sharedTileRequests.stats, cachedBytes: this._turboTileCache.byteLength, cachedEntries: this._turboTileCache.size },
-      sequenceIndex: this._sequenceTileIndex.stats,
       background: { ...this._backgroundRequests.stats, limit: this._backgroundRequests.concurrency },
       routes: sequenceRouteMemoryStats(this.sequenceCoordsCache),
       nearby: this._sequenceDemand.memoryStats,
@@ -5556,7 +5706,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   }
 
   /** Reuse raw tile bytes or share an in-flight tile request; decoding and selection remain separate consumers. */
-  private async getTurboTileBuffer(tile: [number, number, number], signal: AbortSignal, prefetch = false, canHandoff?: () => boolean): Promise<ArrayBuffer> {
+  private async getTurboTileBuffer(tile: [number, number, number], signal: AbortSignal, prefetch = false, canHandoff?: () => boolean, click = false): Promise<ArrayBuffer> {
     if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
     const token = this.accessToken, [x, y, z] = tile, key = `${z}/${x}/${y}`;
     if (this._tileRequestToken !== token) {
@@ -5569,26 +5719,42 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }
     const cached = this._turboTileCache.get(key);
     if (cached) { this._sequencePerformance?.count('tileCacheHits'); return cached; }
+    const report = click ? this._sequenceDiagnostics?.reportRegionalTiming : undefined;
+    const started = report ? performance.now() : 0;
     const before = this._sharedTileRequests.stats;
     const result = this._sharedTileRequests.get(`${token}:${key}`, signal,
-      requestSignal => this.fetchTurboTileBuffer(tile, requestSignal, token, prefetch), canHandoff);
+      (requestSignal, foreground, speculative) => this.fetchTurboTileBuffer(tile, requestSignal, token, speculative, foreground),
+      canHandoff, click, prefetch);
     // Subscribe first so a foreground request for the same tile inherits the download.
     if (!prefetch) this._coverageTilePrefetch.clear();
-    if (this._sharedTileRequests.stats.shared > before.shared) this._sequencePerformance?.count('sharedTileRequests');
-    return result;
+    const joined = this._sharedTileRequests.stats.shared > before.shared;
+    if (joined) this._sequencePerformance?.count('sharedTileRequests');
+    if (!report) return result;
+    const bytes = await result;
+    report(joined ? 'clickSharedTileWait' : 'clickNewTileWait', performance.now() - started);
+    return bytes;
   }
+
+  private _nativeCoverageLoading?: () => boolean;
 
   /** Stable bindings avoid allocating a transport adapter for each tile request. */
   private readonly _coverageTileTransportHost = {
     getToken: () => this.accessToken,
     begin: () => this._sequencePerformance?.begin('tile-load'),
-    count: () => this._sequencePerformance?.count('tileRequests'),
+    resourceTiming: () => this._sequenceDiagnostics?.reportResourceTiming,
+    count: () => {
+      this._sequencePerformance?.count('tileRequests');
+      if (this._sequenceDiagnostics?.reportPick && this._nativeCoverageLoading?.()) {
+        this._sequenceDiagnostics.reportPick('tilesDuringUpdate');
+        this._sequenceDiagnostics.observeCoverageConcurrency(this._sharedTileRequests.scheduleStats.active);
+      }
+    },
     publish: (key: string, buffer: ArrayBuffer) => this._turboTileCache.set(key, buffer),
   };
 
   /** Shared-request ownership stays here; the coverage feature owns transport mechanics. */
-  private fetchTurboTileBuffer(tile: [number, number, number], signal: AbortSignal, token: string, prefetch = false): Promise<ArrayBuffer> {
-    return fetchCoverageTile(tile, signal, token, TILE_URLS.COVERAGE, this._coverageTileTransportHost, prefetch);
+  private fetchTurboTileBuffer(tile: [number, number, number], signal: AbortSignal, token: string, prefetch = false, click = false): Promise<ArrayBuffer> {
+    return fetchCoverageTile(tile, signal, token, TILE_URLS.COVERAGE, this._coverageTileTransportHost, prefetch, click);
   }
 
   private async visitTurboCoverage(bbox: TurboBbox, filters: TurboFilters, signal: AbortSignal, visit: (point: TurboPoint) => void) {
@@ -5640,35 +5806,100 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     for (const point of resolved) visit(point);
   }
 
-  private async visitTurboPickCoverage(bbox: TurboBbox, filters: TurboFilters, signal: AbortSignal, visit: (point: TurboPoint) => void, tileZoom = Math.min(ZOOM.TILE_FETCH, Math.max(0, Math.floor(this.state.jimuMapView?.view?.zoom ?? ZOOM.TILE_FETCH)))) {
+  // Wait outside shared producers so clicks never inherit a hover timer.
+  // A pointer crossing several tiles pays at most one dwell per pick.
+  private readonly _delayedPicks = new WeakSet<AbortSignal>();
+  private coldPickDelay([x, y, z]: [number, number, number], signal: AbortSignal, lifecycle: AbortSignal) {
+    if (!this._nativeCoverageLoading?.() || this._delayedPicks.has(signal)) return;
+    const key = `${z}/${x}/${y}`;
+    if ((this._tileRequestToken === this.accessToken && this._turboTileCache.get(key)) ||
+        this._sharedTileRequests.hasPending(`${this.accessToken}:${key}`)) return;
+    this._delayedPicks.add(signal);
+    const report = this._sequenceDiagnostics?.reportPick;
+    report?.('coldPickDeferred');
+    return new Promise<void>(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', finish);
+        lifecycle.removeEventListener('abort', finish);
+        if (signal.aborted || lifecycle.aborted) report?.('coldPickDiscarded');
+        resolve();
+      };
+      const timer = setTimeout(finish, 100);
+      signal.addEventListener('abort', finish, { once: true });
+      lifecycle.addEventListener('abort', finish, { once: true });
+      if (signal.aborted || lifecycle.aborted) finish();
+    });
+  }
+
+  private async visitTurboPickCoverage(bbox: TurboBbox, filters: TurboFilters, signal: AbortSignal, visit: (point: TurboPoint) => void, tileZoom = Math.min(ZOOM.TILE_FETCH, Math.max(0, Math.floor(this.state.jimuMapView?.view?.zoom ?? ZOOM.TILE_FETCH))), click = false, preview = false) {
+    const report = this._sequenceDiagnostics?.reportPointTiming;
     for (const coordinates of turboTiles(bbox, tileZoom)) {
       if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
       const key = coordinates.join("/");
+      const lifecycle = this._turboIndexAbort.signal;
+      const check = () => {
+        if (signal.aborted || lifecycle.aborted) throw new DOMException("Cancelled", "AbortError");
+      };
+      const started = report ? performance.now() : 0;
       let index = this._turboIndexCache.get(key);
       if (!index) {
-        let pending = this._turboIndexPending.get(key);
-        if (!pending) {
-          const lifecycleSignal = this._turboIndexAbort.signal;
-          pending = this._turboIndexTask.then(async () => {
-            if (signal.aborted || lifecycleSignal.aborted) return null;
-            // Once started, tiny pointer moves do not discard completed decode work.
-            const buffer = await this.getTurboTileBuffer(coordinates, lifecycleSignal);
-            if (lifecycleSignal.aborted) throw new DOMException("Cancelled", "AbortError");
+        if (preview && !click && !this._turboIndexPending.has(key)) {
+          const delay = this.coldPickDelay(coordinates, signal, lifecycle);
+          if (delay) { await delay; check(); }
+        }
+        const promotePoint = () => this._sharedTileRequests?.promote(`${this.accessToken}:${coordinates[2]}/${coordinates[0]}/${coordinates[1]}`);
+        // One download per lane. Publish only active work so a queued hover
+        // cannot keep a foreground click behind an unrelated download.
+        const acquire = async () => {
+          check();
+          const cached = this._turboIndexCache.get(key);
+          if (cached) return cached;
+          const active = this._turboIndexPending.get(key);
+          if (active) {
+            if (click) promotePoint();
+            return active;
+          }
+          const load = async () => {
+            const loadStart = report ? performance.now() : 0;
+            const buffer = await this.getTurboTileBuffer(coordinates, lifecycle, false, undefined, click);
+            report?.('pointTileLoad', performance.now() - loadStart);
+            if (lifecycle.aborted) throw new DOMException("Cancelled", "AbortError");
             if (!buffer.byteLength) return null;
-            const layer = new VectorTile(new Pbf(buffer)).layers.image;
-            if (!layer || !this._turboIndexCache.reserve(TurboSpatialIndex.bytes(buffer, layer.length))) return null;
-            const built = new TurboSpatialIndex(buffer, coordinates, layer.length);
-            await built.build(layer, lifecycleSignal);
-            this._turboIndexCache.set(key, built);
-            this._turboIndexCache.remember(key, built, layer);
-            return built;
-          });
+            // Reserve memory and build one spatial index at a time across both lanes.
+            const build = (this._indexBuildTask ?? Promise.resolve()).then(async () => {
+              if (lifecycle.aborted) throw new DOMException("Cancelled", "AbortError");
+              const buildStart = report ? performance.now() : 0;
+              const layer = new VectorTile(new Pbf(buffer)).layers.image;
+              if (!layer || !this._turboIndexCache.reserve(TurboSpatialIndex.bytes(buffer, layer.length))) return null;
+              const built = new TurboSpatialIndex(buffer, coordinates, layer.length);
+              await built.build(layer, lifecycle);
+              if (lifecycle.aborted) throw new DOMException("Cancelled", "AbortError");
+              this._turboIndexCache.set(key, built);
+              this._turboIndexCache.remember(key, built, layer);
+              report?.('pointIndexBuild', performance.now() - buildStart);
+              return built;
+            });
+            this._indexBuildTask = build.then(() => undefined, () => undefined);
+            return build;
+          };
+          const pending = load();
           this._turboIndexPending.set(key, pending);
-          this._turboIndexTask = pending.then(() => undefined, () => undefined);
-          const cleanup = () => { if (this._turboIndexPending.get(key) === pending) this._turboIndexPending.delete(key); };
-          pending.then(cleanup, cleanup);
+          try { return await pending; }
+          finally {
+            if (this._turboIndexPending.get(key) === pending) this._turboIndexPending.delete(key);
+          }
+        };
+        let pending = this._turboIndexPending.get(key);
+        if (pending && click) promotePoint();
+        if (!pending) {
+          const lane = click ? '_clickIndexTask' : '_turboIndexTask';
+          pending = (this[lane] ?? Promise.resolve()).then(acquire);
+          this[lane] = pending.then(() => undefined, () => undefined);
         }
         index = await pending || undefined;
+        check();
+        report?.(click ? 'pointClickWait' : 'pointHoverWait', performance.now() - started);
       }
       if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
       if (index) {
@@ -6139,13 +6370,31 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (signal.aborted) return null;
       const overview = zoom < 6;
       const cache = this._representativePickCache ??= new RepresentativePickCache();
-      const indexed = await cache.get(`${tileKey}/${overview ? "overview" : "sequence"}`, async () => {
-        const buffer = await this.getTurboTileBuffer(tileCoordinates, this._turboIndexAbort.signal);
+      const report = this._sequenceDiagnostics?.reportRegionalTiming;
+      // The representative cache can join a pending index without calling its loader.
+      const onJoin = preview ? undefined : () => this._sharedTileRequests?.promote(`${this.accessToken}:${tileCoordinates[2]}/${tileCoordinates[0]}/${tileCoordinates[1]}`);
+      const lookupStarted = report && !preview ? performance.now() : 0;
+      const cacheKey = `${tileKey}/${overview ? "overview" : "sequence"}`;
+      if (preview && this._nativeCoverageLoading?.() && !cache.hasOrPending(cacheKey)) {
+        const lifecycle = this._turboIndexAbort.signal;
+        const delay = this.coldPickDelay(tileCoordinates, signal, lifecycle);
+        if (delay) {
+          await delay;
+          if (signal.aborted || lifecycle.aborted || revision !== this._turboRequestCount || !view.stationary) return null;
+        }
+      }
+      const indexed = await cache.get(cacheKey, async () => {
+        const tileStarted = report ? performance.now() : 0;
+        const buffer = await this.getTurboTileBuffer(tileCoordinates, this._turboIndexAbort.signal, false, undefined, !preview);
+        report?.('representativeTileLoad', performance.now() - tileStarted);
         if (!buffer.byteLength) return null;
+        const started = report ? performance.now() : 0;
         const layer = new VectorTile(new Pbf(new Uint8Array(buffer))).layers[overview ? "overview" : "sequence"];
+        report?.('representativeDecode', performance.now() - started);
         return layer ? { length: layer.length, byteLength: buffer.byteLength, feature: (index: number) => layer.feature(index) } : null;
-      }, this._turboIndexAbort.signal);
+      }, this._turboIndexAbort.signal, report, onJoin);
       if (signal.aborted) return null;
+      if (!preview) report?.('representativeClickWait', performance.now() - lookupStarted);
       if (!indexed) continue;
       const source = indexed.query(boxes, tileCoordinates);
       const [tx, ty, tz] = tileCoordinates, n = 2 ** tz;
@@ -6162,7 +6411,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         for (const path of feature.loadGeometry()) {
           let previous: { x: number; y: number } | null = null;
           for (const vertex of path) {
-            if ((++vertexChecks & 255) === 0 && performance.now() >= pickDeadline) {
+            if ((++vertexChecks & 31) === 0 && performance.now() >= pickDeadline) {
               await new Promise(resolve => setTimeout(resolve, 0)); if (signal.aborted) return null; pickDeadline = performance.now() + 8;
             }
             const lon = (tx + vertex.x / extent) / n * 360 - 180;
@@ -6191,7 +6440,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     return new this.ArcGISModules.Graphic({ geometry: selected.geometry, attributes: { image_id: selected.id, sequence_id: selected.sequence, turbo_representative: true, turbo_nearest_sequence: !!selected.sequence, turbo_sequence_hover: preview && !!selected.sequence, turbo_screen_x: selected.pixel.x, turbo_screen_y: selected.pixel.y } });
   }
 
-  private async pickTurboGraphic(screen: { x: number; y: number }, view: __esri.MapView | __esri.SceneView, signal: AbortSignal, radius: number = TURBO_LIMITS.pickRadiusPx, announce = true): Promise<__esri.Graphic | null> {
+  private async pickTurboGraphic(screen: { x: number; y: number }, view: __esri.MapView | __esri.SceneView, signal: AbortSignal, radius: number = TURBO_LIMITS.pickRadiusPx, announce = true, click = false): Promise<__esri.Graphic | null> {
     if (!this.turboCoverageLayer || view.zoom < 14 || view.map.findLayerById(LAYER_IDS.COVERAGE_VT) !== this.turboCoverageLayer) return null;
     const corners = [[-radius, -radius], [radius, -radius], [radius, radius], [-radius, radius], [0, 0]]
       .map(([dx, dy]) => view.toMap({ x: screen.x + dx, y: screen.y + dy }) as __esri.Point | null)
@@ -6221,7 +6470,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (!pixel) return;
       const distance = (pixel.x - screen.x) ** 2 + (pixel.y - screen.y) ** 2;
       if (distance <= bestDistance) { nearest = point; nearestScreen = { x: pixel.x, y: pixel.y }; nearestGeometry = projection.clone(); bestDistance = distance; }
-    });
+    }, undefined, click, announce && !click);
     if (signal.aborted || revision !== this._turboRequestCount || !nearest || !nearestScreen) return null;
     if (announce) this.showTurboInteractionHelp();
     const selected = nearest as TurboPoint;
@@ -6265,7 +6514,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       cached: tile => {
         const key = tile.join("/");
         const index = this._turboIndexCache.get(key);
-        const buffer = index?.buffer || this._turboTileCache.get(key);
+        const [x, y, z] = tile;
+        const buffer = index?.buffer || this._turboTileCache.get(`${z}/${x}/${y}`);
         if (!buffer?.byteLength) return null;
         const layer = new VectorTile(new Pbf(new Uint8Array(buffer))).layers.image;
         return layer ? { layer, indexed: index ? i => ({ x: index.xs[i], y: index.ys[i] }) : undefined } : null;
@@ -6311,7 +6561,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     // sequence's styles while moving between its images.
     if (changed) this.clearTurboHoverDetails(true);
     this._currentHoveredFeatureId = imageId;
-    this._turboHoveredScreen = { x: attrs.turbo_screen_x, y: attrs.turbo_screen_y };
+    this._turboHoveredScreen = {
+      x: attrs.turbo_screen_x, y: attrs.turbo_screen_y, view, revision: this._turboRequestCount,
+      zoom: view?.zoom, sequence: attrs.sequence_id ? String(attrs.sequence_id) : undefined
+    };
     this.showTurboHover(graphic); // Visual feedback never waits for metadata or a tooltip.
     this.highlightSequenceOnVTL(attrs.sequence_id ? String(attrs.sequence_id) : null);
     if (!attrs.turbo_representative) this._coverageSelectionTargets.hover(
@@ -6356,17 +6609,26 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.state.turboModeActive && this.state.jimuMapView?.view === view && (!regionalHover || this._coverageFrameHoverTarget === ownedTarget) &&
       (!localRoute || (this.state.sequenceImages === frames && this.state.sequenceId === sequenceId)) && !!this.tooltipDiv;
     const started = performance.now();
-    const dwell = individualPoint && dwellMs !== undefined ? dwellMs
+    const normalDwell = individualPoint && dwellMs !== undefined ? dwellMs
       : regionalHover ? Math.max(150, TURBO_LIMITS.hoverDetailsDelayMs) : TURBO_LIMITS.hoverDetailsDelayMs;
+    // Only uncached preview timers use this grace period. Picking and click promotion stay live.
+    const dwell = this._nativeCoverageLoading?.() ? Math.max(250, normalDwell) : normalDwell;
     const totalTiming = this._sequencePerformance?.begin('hover-to-thumbnail', started);
     let thumbnailTiming: ReturnType<SequencePerformance['begin']> | undefined;
     const showCard = (data: any, fallbackDate: any, loading: boolean, settled?: () => void) => {
-      if (data?.thumb_256_url) thumbnailTiming ??= this._sequencePerformance?.begin('hover-thumbnail');
+      if (data?.thumb_256_url && !thumbnailTiming) {
+        if (data.id != null) this._sequenceDiagnostics?.previewVisit?.(String(data.id), data.thumb_256_url);
+        if (this._sequenceDiagnostics?.reportPick && data.id != null)
+          this._sequenceDiagnostics.reportPick(hasDecodedHoverImage(this.tooltipDiv, String(data.id), data.thumb_256_url)
+            ? 'thumbnailDecodedHit' : 'thumbnailDecodedMiss');
+        totalTiming?.mark?.('thumbnailStart');
+        thumbnailTiming = this._sequencePerformance?.begin('hover-thumbnail');
+      }
       renderImageryHoverCard(this.tooltipDiv, data, fallbackDate, loading, this._presentation, settled, undefined, () => {
         if (!isCurrent()) return;
         thumbnailTiming?.finish();
         totalTiming?.finish();
-      });
+      }, undefined, this._sequenceDiagnostics?.reportPick);
     };
     const present = (previewId: string, data: any, fallbackDate: any) => {
       if (!isCurrent()) return;
@@ -6393,12 +6655,21 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       renderImageryHoverCard(this.tooltipDiv, null, undefined, false, this._presentation, finishPreview, notice);
     };
     const logPreviewFailure = (stage: "nearby frame" | "image details", error: unknown) => {
+      if ((error as any)?.status === 429) return;
       const status = error instanceof Error ? /^Image details: HTTP (\d{3}(?: code=\d{1,10}(?: subcode=\d{1,10})?)?)$/.exec(error.message)?.[1] : undefined;
       const reason = status ? `HTTP ${status}` : error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request failed";
       console.warn(`[Mapillary] Hover preview: ${stage} ${reason}`);
     };
     const requestPreviewMetadata = (previewId: string, signal: AbortSignal) => this.runSequenceBackground(async requestSignal => {
-      const response = await fetch(`${GRAPH_API.BASE}/${previewId}?fields=id,sequence,geometry,creator,captured_at,thumb_256_url,computed_compass_angle,compass_angle,is_pano`, {
+      // Another preview may have completed while this job waited for a slot.
+      const ready = this._turboMetadataCache.get(previewId);
+      if (ready?.thumb_256_url && String(ready.id) === previewId && !needsHoverBearingMetadata(ready)) {
+        this._sequenceDiagnostics?.reportPick?.('previewMetadataHit');
+        return ready;
+      }
+      this._sequenceDiagnostics?.previewVisit?.(previewId);
+      this._sequenceDiagnostics?.reportPick?.('previewMetadataRequest');
+      const response = await graphRequest('hover', `${GRAPH_API.BASE}/${previewId}?fields=id,sequence,geometry,creator,captured_at,thumb_256_url,computed_compass_angle,compass_angle,is_pano`, {
         headers: { Authorization: `OAuth ${this.accessToken}` }, signal: requestSignal,
       });
       if (response.status === 400) {
@@ -6431,7 +6702,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const beginFallback = () => {
       if (!regionalHover || localRoute || cachedPreviewId || !/^[0-9]+$/.test(imageId)) return;
       // Give exact lookup a head start before issuing a second network request.
-      const fallbackDelay = this._turboMetadataCache.get(imageId)?.thumb_256_url ? 450 : 900;
+      const fallbackDelay = this._turboMetadataCache.get(imageId)?.thumb_256_url ? 450 : 1300;
       const timing = this._sequencePerformance?.begin('hover-sequence-thumbnail', started);
       controller.signal.addEventListener('abort', stopFallback, { once: true });
       fallbackTimer = setTimeout(async () => {
@@ -6448,7 +6719,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           sequencePreviewVisible = true;
           renderImageryHoverCard(this.tooltipDiv, data, undefined, false, this._presentation, undefined, undefined, () => {
             if (isCurrent() && sequencePreviewVisible) timing?.finish();
-          }, this._owned('Sequence preview'));
+          }, this._owned('Sequence preview'), this._sequenceDiagnostics?.reportPick);
         } catch {
           fallbackData = undefined;
           // The nearby lookup owns user-facing feedback.
@@ -6487,7 +6758,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (sequencePreviewVisible && !cached?.thumb_256_url) finishPreview?.();
         else if (cached?.creator?.username || cached?.captured_at || cached?.thumb_256_url || fallbackDate) {
           showCard(cached, fallbackDate, false, finishPreview);
-        } else showPreviewNotice(this._t('uiImageCouldNotLoad'));
+        } else showPreviewNotice((error as any)?.status === 429
+          ? this._t('appMapillaryBusy', { seconds: Math.max(1, Math.ceil(((error as any).retryAt - Date.now()) / 1000)) })
+          : this._t('uiImageCouldNotLoad'));
       } finally {
         if (this._regionalMetadata?.controller === controller) this._regionalMetadata = undefined;
         metadataTiming?.cancel();
@@ -6498,6 +6771,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (!isCurrent()) return;
       try {
         if (!cachedPreviewId) renderImageryHoverCard(this.tooltipDiv, null, undefined, true, this._presentation, finishPreview);
+        totalTiming?.mark?.('resolveStart');
         beginFallback();
         const previewId = cachedPreviewId || await hoverBearingImageId({
           imageId, sequenceId,
@@ -6513,15 +6787,21 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           else showPreviewNotice(this._t('appNoNearbyFrameWasFoundHereZoomCloserTo'));
           return;
         }
+        totalTiming?.mark?.('identityReady');
         // The regional hint and resolved frame may be the very same capture.
         // Keep its existing abort listener until the shared request settles.
         promoted = previewId === imageId && !!fallbackData;
+        if (promoted) this._sequenceDiagnostics?.reportPick?.('previewRequestReused');
         if (!promoted) stopFallback();
         if (localKey) this._hoverBearingHints.remember(view, frames, localKey, previewId);
         const fallbackDate = previewId === imageId ? attrs.captured_at : undefined;
         const entry = this._turboMetadataCache.get(previewId);
         const full = entry && String(entry.id) === previewId ? entry : undefined;
-        if (full && !needsHoverBearingMetadata(full)) { present(previewId, full, fallbackDate); return; }
+        if (full && !needsHoverBearingMetadata(full)) {
+          this._sequenceDiagnostics?.reportPick?.('previewMetadataHit');
+          present(previewId, full, fallbackDate); return;
+        }
+        this._sequenceDiagnostics?.reportPick?.(full ? 'metadataPartial' : 'metadataAbsent');
         // Nearby lacks panorama and sequence fields. Start the image while metadata
         // resolves, but never use partial data to decide the bearing or click target.
         const nearby = !full?.thumb_256_url && !sequencePreviewVisible
@@ -6549,8 +6829,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           : this._owned("Nearby imagery could not load. Check your connection and try again."));
       }
     };
+    // Only reuse existing pixels. A nearby record alone cannot start an early download.
+    const decodedNearby = (id: string) => {
+      const hint = this._nearbyDiscovery?.preview(id);
+      if (!hint?.thumb_256_url || String(hint.id) !== id ||
+          !hasDecodedHoverImage(this.tooltipDiv, id, hint.thumb_256_url)) return false;
+      this._sequenceDiagnostics?.reportPick?.('decodedNearby');
+      return true;
+    };
     // Use the TTL-aware cache contract; TurboMetadataCache is not a Map.
-    if (cachedPreviewId && this._turboMetadataCache.get(cachedPreviewId) !== undefined) void resolvePreview();
+    if (cachedPreviewId && (this._turboMetadataCache.get(cachedPreviewId) !== undefined || decodedNearby(cachedPreviewId))) void resolvePreview();
     else {
       const timer = this._hoverTimeout = setTimeout(resolvePreview, dwell);
       // The existing regional lookup may identify a warm capture during dwell.
@@ -6559,7 +6847,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         void frameTarget.lookup.then(id => {
           if (!id || this._hoverTimeout !== timer || !isCurrent()) return;
           const cached = this._turboMetadataCache.get(id);
-          if (!cached?.thumb_256_url || String(cached.id) !== id || needsHoverBearingMetadata(cached)) return;
+          if (cached && String(cached.id) !== id) return;
+          if (!cached?.thumb_256_url) {
+            if (!decodedNearby(id)) return;
+          } else if (needsHoverBearingMetadata(cached) && !hasDecodedHoverImage(this.tooltipDiv, id, cached.thumb_256_url)) return;
           clearTimeout(timer);
           cachedPreviewId = id;
           return resolvePreview();
@@ -6573,6 +6864,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     this._turboClickPickAbort?.abort(); this._coverageFrameLookup?.clear();
     this.setState({ coverageFrameResolving: false });
     this._nativeSequenceSelection.detach();
+    this._sequenceDiagnostics?.reportPick?.('metadataCleared');
     this._turboMetadataCache.clear();
     this._representativePickCache?.clear();
     this.clearTurboHoverDetails();
@@ -8892,6 +9184,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * Handle close/reopen, fullscreen resize observation and background-work priority without owning feature implementation details.
    */
   componentDidUpdate(prevProps: AllWidgetProps<any>, prevState: State) {
+    if (prevState.jimuMapView?.view !== this.state.jimuMapView?.view) this._sequenceDiagnostics?.viewChanged?.();
     if (prevState.widgetTheme !== this.state.widgetTheme ||
         prevProps.config.widgetTheme !== this.props.config.widgetTheme ||
         prevProps.config.allowUserThemeChoice !== this.props.config.allowUserThemeChoice) {
@@ -9309,6 +9602,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   /** Capture click identity and preview before any hit test or pointer movement. */
   private prepareMapClick(view: __esri.MapView | __esri.SceneView, evt: __esri.ViewClickEvent): PreparedMapClick | undefined {
 
+    this._coverageFrameLookup?.releaseHandoff?.();
     this._pendingCoverageHover?.clear();
     if (this.props.state === "CLOSED" || this.props.visible === false) return;
     if (this._isFlyInActive) (view as any).animation?.stop();
@@ -9364,7 +9658,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const displayedImageId = this._turboHoverInfoAbort && !this._turboHoverInfoAbort.signal.aborted &&
       this._renderedCoveragePreviewOwner === this._turboHoverInfoAbort
       ? visibleImageryHoverId(this.tooltipDiv) : undefined;
-    const coveragePreviewAtClick = pointPreviewAtClick || (this.state.turboModeActive && view.zoom < 14 && this.state.jimuMapView?.view === view &&
+    const hover = this._turboHoveredScreen;
+    const currentHover = view.type !== '2d' || hover?.revision === undefined || (hover.view === view &&
+      hover.revision === coverageRevisionAtClick && hover.zoom === view.zoom && view.stationary === true &&
+      !view.interacting && this.turboCoverageLayer?.visible === true);
+    const coveragePreviewAtClick = pointPreviewAtClick || (currentHover && this.state.turboModeActive && view.zoom < 14 && this.state.jimuMapView?.view === view &&
       this._turboHoveredScreen && hoverPixel && previewImageId && this._turboHoverGraphic?.geometry &&
       (evt.x - hoverPixel.x) ** 2 + (evt.y - hoverPixel.y) ** 2 <= TURBO_LIMITS.pickRadiusPx ** 2
       ? new this.ArcGISModules.Graphic({
@@ -9382,16 +9680,31 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const point = (view.toMap(evt) || coveragePreviewAtClick?.geometry) as PreparedMapClick['point'];
     if (!point) return;
 
-    return { point, pointPreviewAtClick, coveragePreviewAtClick, clickCurrent, coverageClickCurrent, clickStartedAt, panoramaBearing };
+    // A stable regional line still requires nearest-frame resolution below.
+    const regionalPreview = !!coveragePreviewAtClick && !pointPreviewAtClick && !displayedImageId &&
+      view.type === '2d' && view.zoom >= 6 && view.zoom < 14 && hover?.revision !== undefined &&
+      !!hover.sequence && hover.sequence === this._coverageFrameHoverTarget?.sequenceId &&
+      (evt.x - hover.x) ** 2 + (evt.y - hover.y) ** 2 <= TURBO_LIMITS.pickRadiusPx ** 2;
+    return { point, pointPreviewAtClick, coveragePreviewAtClick, regionalPreview, clickCurrent, coverageClickCurrent, clickStartedAt, panoramaBearing };
   }
 
   /** Bind only click-policy capabilities; live getters retain ownership checks after awaits. */
   private mapClickDispatchHost(view: __esri.MapView | __esri.SceneView): MapClickHost {
     const widget = this;
     return {
+      cachedSequence: id => {
+        const data = this._turboMetadataCache.get(String(id));
+        return data && String(data.id) === String(id) && typeof data.sequence === 'string' ? data.sequence : undefined;
+      },
+      notifyRateLimit: retryAt => this.showToast(this._t('appMapillaryBusy', {
+        seconds: Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))
+      }), 4000),
       view,
       prepare: evt => this.prepareMapClick(view, evt),
       beginPick: start => this._sequenceDiagnostics?.beginPick?.(start),
+      reportPick: this._sequenceDiagnostics?.reportPick,
+      holdFramePriority: signal => this._backgroundRequests?.holdForeground(signal),
+      retainFrame: (sequence, location) => this._coverageFrameLookup?.retainPending(view, sequence, location),
       get currentView() { return widget.state.jimuMapView?.view; },
       get routePickMode() { return widget.state.routePickMode; },
       get isAnnotationMode() { return widget.state.isAnnotationMode; },
@@ -9405,6 +9718,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       get places() { return widget._places; },
       get tilePlaces() { return widget._placesVectorLayer; },
       get sharedNotesLayer() { return widget._sharedNotesLayer; },
+      get activeRouteLayer() {
+        const overlay = widget._activeSequenceOverlay;
+        return overlay?.view === view ? overlay?.layer : undefined;
+      },
       get solarOverlayLayer() { return widget._solarMapOverlay?.layer; },
       get fieldNotes() { return widget._fieldNoteMap; },
       get pointCloudMapLayer() { return widget._pointCloudMapLayer; },
@@ -9445,7 +9762,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       loadSequenceById: (...args) => this.loadSequenceById(...args),
       pickMapFeature: (point, target, signal) => this.pickMapFeature(point, target, signal, true),
       openPickedMapDetection: (...args) => this.openPickedMapDetection(...args),
-      pickTurboGraphic: (...args) => this.pickTurboGraphic(...args),
+      pickTurboGraphic: (point, target, signal) => this.pickTurboGraphic(point, target, signal, TURBO_LIMITS.pickRadiusPx, true, true),
       pickTurboRepresentative: (...args) => this.pickTurboRepresentative(...args),
       getTurboOrganizationId: (...args) => this.getTurboOrganizationId(...args),
       drawClickRipple: (...args) => this.drawClickRipple(...args),
@@ -9496,8 +9813,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       clearTurboHoverDetails: (...args) => this.clearTurboHoverDetails(...args),
       clearTurboHover: (...args) => this.clearTurboHover(...args),
       highlightSequenceOnVTL: (...args) => this.highlightSequenceOnVTL(...args),
-      pickTurboRepresentative: (...args) => this.pickTurboRepresentative(...args),
-      pickTurboGraphic: (...args) => this.pickTurboGraphic(...args),
+      pickTurboRepresentative: (...args) => {
+        this._sequenceDiagnostics?.interaction?.();
+        if (this._nativeCoverageLoading?.()) this._sequenceDiagnostics?.reportPick?.('hoverDuringUpdate');
+        return this.pickTurboRepresentative(...args);
+      },
+      pickTurboGraphic: (...args) => {
+        this._sequenceDiagnostics?.interaction?.();
+        if (this._nativeCoverageLoading?.()) this._sequenceDiagnostics?.reportPick?.('hoverDuringUpdate');
+        return this.pickTurboGraphic(...args);
+      },
       updateTurboHover: (...args) => this.updateTurboHover(...args),
       get nerfHover() { return widget.nerfSiteLayer?.view === widget.state.jimuMapView?.view
         ? widget.nerfSiteLayer?.hoverPreview : undefined; },
@@ -10004,11 +10329,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private readonly _timeTravelPreviewLoader = createTimeTravelPreviewLoader();
   private loadTimeTravelPreview = (imageId: string, signal: AbortSignal, comparison?: SharedComparison) => this._timeTravelPreviewLoader(imageId, this.accessToken, signal, comparison);
 
-  private checkForTimeTravel = (currentImageId: string): Promise<void> => {
+  private checkForTimeTravel = (currentImageId: string, image?: TravelImage | null): Promise<void> => {
     this._timeTravelAvailability ??= new TimeTravelAvailability(() => this.accessToken, (imageId, hasTimeTravel) => {
       if (String(this.state.imageId) === imageId) this.setState({ hasTimeTravel });
-    }, (work, signal) => this.runSequenceBackground(work, signal));
-    return this._timeTravelAvailability.update(String(currentImageId));
+    }, (work, signal) => this.runSequenceBackground(work, signal), 2200, 8000);
+    return this._timeTravelAvailability.update(String(currentImageId), image);
   };
 
   /**
@@ -10077,6 +10402,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         id: "mapillary-panorama-heading",
         renderPass: RenderPass.Opaque,
         onAdd() {},
+        // Direction comes from each view matrix, independent of the local origin.
+        onReference() {},
         onRemove() {},
         render: (_context, matrix) => this.samplePanoramaHeading(viewer, matrix),
       });
@@ -10387,6 +10714,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           onEnd: this.handleLassoEnd, onCancel: this.handleLassoCancel
         }}
         loading={{
+          selectionKey: `${this._mapClickRevision}/${this._selectionRequestId}`,
           loading: this.state.isLoading || !!this.state.coverageFrameResolving,
           hasImage: !!this._lastSuccessfulSelection, representative: !!this.state.imageryRepresentative,
           resolving: !!this.state.coverageFrameResolving || !!this._selectionRetry?.nearestToClick,
@@ -10929,7 +11257,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           travelMethodFiltered={this.state.turboFilterOnFoot !== undefined} turboActive={!!this.state.turboModeActive}
           noticesHidden={coverageBarVisible && !!this.state.coverageHelpOpen && !this.shouldShowCoverageNotice()}
           warningVisible={coverageNoticeVisible && !this.state.turboWarningIsHelp} warningMessage={this.state.zoomWarningMessage}
-          selectionError={this.state.selectionError} canRetry={this.state.selectionCanRetry}
+          selectionError={this.state.selectionError} retryAt={this.state.selectionRetryAt} canRetry={this.state.selectionCanRetry}
           onAction={action => void this.handleTurboWarningAction(action)}
           onToggleHelp={() => this.state.coverageHelpOpen ? this.closeCoverageHelp() : this.setState({ coverageHelpOpen: true })}
           onCloseHelp={() => this.closeCoverageHelp()} onHideNotices={() => this.hideCoverageNotices()}
