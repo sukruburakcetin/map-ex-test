@@ -32,7 +32,7 @@ function summary(value: unknown) {
         .map(key => [key, numbers(data.graph.sources[key], ['started', 'limited', 'lastBackoffMs', 'retryAfterUsed', 'fallbackUsed', 'suppressed', 'joined', 'reorderedJoins'])])),
     },
     pageLongTasks: timing(data.longTasks),
-    demand: numbers(data.demand, ['indexStarts', 'indexHits', 'windows', 'cachedIds', 'joinedIds', 'requestedIds', 'batches']),
+    demand: numbers(data.demand, ['indexStarts', 'indexHits', 'staleWindowsSkipped', 'windows', 'cachedIds', 'joinedIds', 'requestedIds', 'batches']),
     travel: numbers(data.travel, ['viewerUsed', 'graphFallback']),
     sequenceIndex: numbers(data.sequenceIndex, ['builds', 'hits', 'entries', 'bytes', 'active', 'rebuilt', 'joined',
       'completed', 'cancelled', 'failed', 'entryEvictions', 'byteEvictions', 'oversized', 'invalidated',
@@ -90,7 +90,7 @@ function sessionSummary(snapshot: unknown, baseline?: ReturnType<typeof summary>
 }
 
 type Mode = '2d' | '3d' | 'unknown';
-type PickDetail = { sdk?: Span; frame?: Span; reason?: string; source?: string };
+type PickDetail = { sdk?: Span; representative?: Span; frame?: Span; reason?: string; source?: string };
 type Span = { start: number; end: number; kind: string; mode: Mode };
 const rounded = (n: number) => Math.round(n * 10) / 10;
 function keep<T>(items: T[], item: T, max = 128) {
@@ -117,15 +117,52 @@ function scriptSource(url?: string) {
 class ViewActivity {
   readonly picks = {
     coldPickDeferred: 0, coldPickDiscarded: 0, coldFrameDeferred: 0,
+    nativeInitial: 0, nativeFilterChange: 0, nativeNavigation: 0, nativeStationary: 0, nativeVisibility: 0,
+    stationaryNoticeSkipped: 0, prefetchCompleted: 0, prefetchFirstHover: 0, prefetchFirstClick: 0,
+    representativeSlowHeaders: 0, representativeRetry429: 0, representativeRetryServer: 0, representativeRetryTransport: 0,
     nativeUpdates: 0, nativeSettled: 0, hoverDuringUpdate: 0, tilesDuringUpdate: 0,
     peakActiveDuringUpdate: 0, prefetchDeferred: 0,
+    regionalGraceStarted: 0, regionalGraceRecovered: 0,
     regionalDeadlineWithCandidate: 0, regionalDeadlineMiss: 0,
     regionalWarmFirst: 0, regionalPruned: 0, resourceObserved: 0, resourceMissing: 0, resourceRestricted: 0,
-    fullNotes: 0, fullPlaces: 0, fullRouteGraphics: 0, fullUnresolved: 0, fullMissingLayer: 0,
+    bareRegionalSkipped: 0, fullNotes: 0, fullPlaces: 0, fullRouteGraphics: 0, fullUnresolved: 0, fullMissingLayer: 0,
     sdkFull: 0, sdkScoped: 0, sdkSkipped: 0, sdkFallback: 0,
     displayedFrame: 0, pointPreview: 0, representativePreview: 0,
     hoverTimeoutRetry: 0, hoverDeferred: 0, hoverDiscarded: 0, hoverPromoted: 0, hoverSettled: 0,
     frameHeld: 0, frameReleasedBeforeSelection: 0,
+    replayViewGone: 0, replayInactive: 0, replayRevisionChanged: 0, replayInteracting: 0, replayMoving: 0,
+    replayLayerUnavailable: 0, replayHidden: 0, replayOutside: 0, replayLayoutChanged: 0, replayOccluded: 0, replayControl: 0,
+    prefetchYieldDemand: 0, prefetchYieldNative: 0, prefetchOtherCancel: 0,
+    prefetchScheduled: 0, prefetchBusySkipped: 0, prefetchBusyDeferred: 0, prefetchEmpty: 0,
+    prefetchRepresentative: 0, prefetchFailed: 0, prefetchTimerCancelled: 0, prefetchInterrupted: 0,
+    prefetchWaitingNative: 0, stationaryDuringHover: 0, stationaryDuringLoad: 0, stationaryOther: 0,
+    nativePrefetchStarted: 0, nativePrefetchSkipped: 0, representativeRefetch: 0, representativeRebuild: 0,
+    occlusionNoElement: 0, occlusionControl: 0, occlusionEsri: 0, occlusionMedia: 0, occlusionOther: 0,
+    representativeLargeStored: 0, representativeLargeHit: 0, sameUrlOverlap: 0, sameUrlEarlier: 0,
+    prefetchRedrawProtected: 0, slowPreview: 0,
+    geoProbeCancelled: 0, geoProbeCandidate: 0, geoProbeDifferentSequence: 0,
+    geoProbeEarlier: 0, geoProbeEmpty: 0, geoProbeError: 0,
+    geoProbeLimited: 0, geoProbeNoReference: 0, geoProbeSameSequence: 0,
+    geoProbeStarted: 0, geoProbeTimeout: 0, nativeMissWithLine: 0,
+    nativeMissWithoutLine: 0, nativeProbeEmpty: 0, nativeProbeGround: 0,
+    nativeProbeLines: 0, nativeProbeRanked: 0, nativeProbeUnranked: 0,
+    nativeRankMatch: 0, nativeRankMismatch: 0,
+    nativeProbeAttributes: 0, nativeProbeComparisonStale: 0, nativeProbeEarlier: 0,
+    nativeProbeError: 0, nativeProbeFirstMatch: 0, nativeProbeHit: 0,
+    nativeProbeImage: 0, nativeProbeMismatch: 0, nativeProbeMiss: 0,
+    nativeProbeMultiple: 0, nativeProbeNoReference: 0, nativeProbeOtherMatch: 0,
+    nativeProbePair: 0, nativeProbeSequence: 0, nativeProbeStale: 0,
+    nativeProbeStarted: 0, nativeProbeUnattributed: 0, nativeProbeWaitingMatch: 0,
+    adaptiveBoundary: 0, adaptiveFrame: 0,
+    adaptiveWithin1px: 0, adaptiveWithin3px: 0, adaptiveWithin6px: 0,
+    adaptiveWithin100m: 0, adaptiveWithin400m: 0, adaptiveWithin1500m: 0,
+    representativeBufferReuse: 0, representativeHit: 0, representativeJoined: 0, representativeMiss: 0,
+    representativeEvicted: 0, representativeOversize: 0,
+    pointerPrefetch: 0, representativePair: 0, previewLargeFallback: 0, previewPreservedUrl: 0,
+    regionalNeighborCached: 0, fallbackCached: 0, fallbackNearby: 0, fallbackRequested: 0,
+    hoverReplayQueued: 0, hoverReplayBlocked: 0, hoverReplayDispatched: 0, hoverReplayCancelled: 0,
+    previewMissingUrl: 0, previewNoFrame: 0, previewDetailsFailed: 0, previewNearbyFailed: 0,
+    previewRateLimited: 0, previewTimedOut: 0, previewPendingMetadata: 0,
     previewMetadataRequest: 0, previewMetadataHit: 0, previewRequestReused: 0,
     thumbnailStored: 0, thumbnailWideStored: 0, thumbnailNotRetained: 0, thumbnailEvicted: 0,
     thumbnailLiveReuse: 0, thumbnailRestored: 0, thumbnailSourceSet: 0, thumbnailError: 0,
@@ -163,6 +200,10 @@ class ViewActivity {
   readonly sdkErrors: Record<string, number> = {};
   readonly failures = { beforeViewer: 0, moveTo: 0, getImage: 0, afterViewer: 0,
     abort: 0, timeout: 0, network: 0, server: 0, other: 0 };
+  readonly recovery = {
+    sdkProbeTimeout: 0, sdkTargetAbsent: 0, sdkNullPipeDetected: 0, sdkRecoveryAttempted: 0, sdkRecoverySucceeded: 0,
+    sdkRecoveryFailed: 0, sdkRecoveryCancelled: 0, sdkRecoveryAlreadyOpen: 0,
+  };
   readonly openings = {
     started: 0, pending: 0, completed: 0, hiddenAtStart: 0, hidden: 0, superseded: 0,
     teardown: 0, viewChanged: 0, viewerReplaced: 0, unavailable: 0, rateLimited: 0, failed: 0, cancelled: 0,
@@ -170,7 +211,7 @@ class ViewActivity {
   };
   readonly counters: Record<string, number> = {};
   snapshot() {
-    return { sdkErrors: { ...this.sdkErrors }, openings: { ...this.openings }, openingFailures: { ...this.failures },
+    return { recovery: { ...this.recovery }, sdkErrors: { ...this.sdkErrors }, openings: { ...this.openings }, openingFailures: { ...this.failures },
       pickCounts: { ...this.picks }, previewReuse: { ...this.reuse }, counters: { ...this.counters } };
   }
 }
@@ -179,6 +220,7 @@ function timingReport(samples: Map<string, number[]>) {
   return Object.fromEntries(Array.from(samples, ([key, values]) => [key, distribution(values)]));
 }
 
+type ProbePixel = { x: number; y: number };
 class ExplorationTrace {
   private current?: Mode;
   private transitions: { from: Mode; to: Mode; atMs: number }[] = [];
@@ -201,8 +243,198 @@ class ExplorationTrace {
     const counts = this.activity.counters;
     counts[name] = (counts[name] ?? 0) + delta;
   };
-  readonly reportTileTiming = (stage: 'regionalSpatialScan' | 'regionalCandidateSelection' | 'regionalCachedWait' | 'regionalNewWait' | 'regionalSharedWait' | 'nativeVisibleUpdate' | 'promotedTileWait' | 'nativeAttach' | 'nativeUpdate' | 'joinedFrameWait' | 'cachedFrameWait' | 'newFrameWait' | 'tilePreRequest' | 'tileConnect' | 'tileFirstByte' | 'tileTransfer' | 'sdkFull' | 'sdkFallback' | 'sdkScoped' | 'sdkSkipped' | 'clickFrameWait' | 'clickSharedTileWait' | 'clickNewTileWait' | 'representativeIndexBuild' | 'representativeDecode' | 'representativeTileLoad' | 'representativeClickWait' | 'viewerConstruction' | 'viewerEventBinding' | 'regionalDecode' | 'regionalClickLoad' | 'regionalTileLoad' | 'regionalTileScan' | 'pointTileLoad' | 'pointIndexBuild' | 'pointClickWait' | 'pointHoverWait', elapsed: number) => {
+  private readonly tileHistory = new Map<string, { id: number; mode: Mode; fetches: number; builds: number }>();
+  private nextTile = 0;
+  readonly tileEvent = (key: string, event: 'fetches' | 'builds') => {
+    if (this.stopped) return;
+    const mode = this.mode(), identity = mode + ':' + key;
+    const item = this.tileHistory.get(identity) ?? { id: ++this.nextTile, mode, fetches: 0, builds: 0 };
+    if (++item[event] > 1) this.reportPick(event === 'fetches' ? 'representativeRefetch' : 'representativeRebuild');
+    this.tileHistory.delete(identity);
+    this.tileHistory.set(identity, item);
+    if (this.tileHistory.size > 128) this.tileHistory.delete(this.tileHistory.keys().next().value!);
+  };
+  private readonly representativeSizes: { mode: Mode; sourceBytes: number; indexBytes: number; estimatedBytes: number; retainedBytes: number }[] = [];
+  readonly measureRepresentative = (sourceBytes: number, indexBytes: number, estimatedBytes: number, retainedBytes: number) => {
+    if (!this.stopped) keep(this.representativeSizes, { mode: this.mode(), sourceBytes, indexBytes, estimatedBytes, retainedBytes }, 32);
+  };
+  // Diagnostic only. One native request at a time, even if the pointer moves.
+  private geoFlight?: AbortController;
+  private geoNext = 0;
+  private geoRemaining = 5;
+  get geoProbeEnabled() { return this.geoEnabled; }
+  private readonly geoEnabled = typeof window !== 'undefined' &&
+    new URLSearchParams(window.location?.search ?? '').get('mlyGeoProbe') === '1';
+
+  // Shadow only slow hovers. Never update selection, caches or preview ownership.
+  readonly probeGeo = async (signal: AbortSignal, current: () => boolean,
+      pick: Promise<{ attributes: any } | null>, lookup: (signal: AbortSignal) => Promise<string | undefined>) => {
+    const start = performance.now();
+    if (!this.geoEnabled || this.stopped || this.geoFlight || !this.geoRemaining ||
+        start < this.geoNext || signal.aborted || !current()) return;
+    const mode = this.mode(), count = this.group(mode).activity.reportPick;
+    const controller = this.geoFlight = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener('abort', abort, { once: true });
+    const reference = pick.then(g => ({ sequence: g?.attributes?.sequence_id, ms: performance.now() - start }), () => null);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let sent = false;
+    try {
+      const ready = new Promise<boolean>(resolve => {
+        timer = setTimeout(() => resolve(true), 350);
+        controller.signal.addEventListener('abort', () => resolve(false), { once: true });
+      });
+      if (!await Promise.race([ready, reference.then(() => false)]) || !current() || controller.signal.aborted) return;
+      const requested = performance.now();
+      this.geoNext = requested + 10000;
+      this.geoRemaining--;
+      sent = true;
+      count('geoProbeStarted');
+      timer = setTimeout(abort, 3500);
+      const sequence = await lookup(controller.signal);
+      clearTimeout(timer);
+      if (!current() || controller.signal.aborted) { count('geoProbeCancelled'); return; }
+      const elapsed = performance.now() - start;
+      this.recordTiming('geoProbeLookup', start + elapsed - requested, mode);
+      if (!sequence) { count('geoProbeEmpty'); return; }
+      count('geoProbeCandidate');
+      const result = await reference;
+      if (!current() || controller.signal.aborted || !result?.sequence) { count('geoProbeNoReference'); return; }
+      if (String(result.sequence) !== sequence) { count('geoProbeDifferentSequence'); return; }
+      count('geoProbeSameSequence');
+      if (result.ms > elapsed) {
+        count('geoProbeEarlier');
+        this.recordTiming('geoProbeLead', result.ms - elapsed, mode);
+      }
+    } catch (error) {
+      if ((error as any)?.status === 429) { this.geoRemaining = 0; count('geoProbeLimited'); }
+      else if (sent) count(signal.aborted || this.stopped ? 'geoProbeCancelled' :
+        controller.signal.aborted ? 'geoProbeTimeout' : 'geoProbeError');
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+      this.geoFlight = undefined;
+    }
+  };
+
+  private probing = false;
+  private nextProbe = 0;
+  readonly probeCoverage = async (layer: object, zoom: number, current: () => boolean,
+      hitTest: () => Promise<{ results: readonly any[] }>,
+      pick: Promise<{ attributes: any } | null>, source: (graphic: object) => string | undefined,
+      screen?: ProbePixel, project?: (geometry: any, vertex: number[]) => ProbePixel | null) => {
+    const start = performance.now();
+    if (this.stopped || this.probing || start < this.nextProbe || !(zoom >= 6 && zoom < 14) || !current()) return;
+    const mode = this.mode(), activity = this.group(mode).activity;
+    const count = activity.reportPick;
+    if (activity.picks.nativeProbeStarted >= 60) return;
+    this.nextProbe = start + 600;
+    this.probing = true;
+    count('nativeProbeStarted');
+    const valid = () => !this.stopped && current() && this.mode() === mode;
+    const reference = pick.then(graphic => ({ graphic, ms: performance.now() - start }), () => null);
+    try {
+      const response = await hitTest();
+      if (!valid()) { count('nativeProbeStale'); return; }
+      const ms = performance.now() - start;
+      this.recordTiming('nativeCoverageHitTest', ms, mode);
+      const hits = response.results.filter(hit => hit.type !== 'ground' && hit.graphic &&
+        (hit.layer === layer || hit.graphic.layer === layer));
+      if (!hits.length) {
+        if (response.results.some(hit => hit.type === 'ground')) count('nativeProbeGround');
+        if (!response.results.length) count('nativeProbeEmpty');
+        void reference.then(result => {
+          if (!valid()) return;
+          if (result?.graphic?.attributes?.sequence_id) count('nativeMissWithLine');
+          else if (result) count('nativeMissWithoutLine');
+        });
+        count(response.results.some(hit => hit.type !== 'ground' && hit.graphic && !hit.layer && !hit.graphic.layer)
+          ? 'nativeProbeUnattributed' : 'nativeProbeMiss');
+        return;
+      }
+      count('nativeProbeHit');
+      if (hits.length > 1) count('nativeProbeMultiple');
+      // No IDs, attributes, screen positions or SDK objects enter the report.
+      const id = (v: unknown) => typeof v === 'string' ? v.trim() : Number.isSafeInteger(v) ? String(v) : '';
+      const rows = hits.map(hit => hit.graphic.attributes ?? {});
+      if (rows.some(a => Object.keys(a).length)) count('nativeProbeAttributes');
+      const candidates = rows.map(a => ({ sequence: id(a.sequence_id) || id(a.id), image: id(a.image_id) }));
+      if (candidates.some(a => a.sequence)) count('nativeProbeSequence');
+      if (candidates.some(a => a.image)) count('nativeProbeImage');
+      if (!candidates.some(a => a.sequence && a.image)) return;
+      count('nativeProbePair');
+      // Only rank complete geometry. Clipping the candidate list would bias the comparison.
+      const paths = hits.map(hit => hit.graphic.geometry?.paths);
+      const rankStart = performance.now();
+      let winner = -1, nearest = Infinity, tied = false;
+      if (paths.some(Array.isArray)) count('nativeProbeLines');
+      if (screen && project && hits.length <= 24 && paths.every(Array.isArray)) {
+        let remaining = 512, complete = true;
+        outer: for (let i = 0; i < hits.length; i++) {
+          let distance = Infinity;
+          for (const path of paths[i]) {
+            if (!Array.isArray(path) || path.length < 2 || path.length > remaining) { complete = false; break outer; }
+            remaining -= path.length;
+            let a: ProbePixel | null = null;
+            for (const vertex of path) {
+              if (performance.now() - rankStart > 4) { complete = false; break outer; }
+              const b = project(hits[i].graphic.geometry, vertex);
+              if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y)) { complete = false; break outer; }
+              if (a) {
+                const dx = b.x - a.x, dy = b.y - a.y;
+                const t = Math.max(0, Math.min(1, ((screen.x-a.x)*dx + (screen.y-a.y)*dy) / (dx*dx+dy*dy || 1)));
+                distance = Math.min(distance, Math.hypot(screen.x-a.x-t*dx, screen.y-a.y-t*dy));
+              }
+              a = b;
+            }
+          }
+          if (!Number.isFinite(distance)) { complete = false; break; }
+          if (distance < nearest - 0.01) { nearest = distance; winner = i; tied = false; }
+          else if (Math.abs(distance - nearest) <= 0.01 && (candidates[i].sequence !== candidates[winner].sequence ||
+            candidates[i].image !== candidates[winner].image)) tied = true;
+        }
+        if (!complete || tied || nearest > 8) winner = -1;
+      }
+      count(winner < 0 ? 'nativeProbeUnranked' : 'nativeProbeRanked');
+      this.recordTiming('nativeProbeRanking', performance.now() - rankStart, mode);
+
+      const result = await reference;
+      if (!valid()) { count('nativeProbeComparisonStale'); return; }
+      const attrs = result?.graphic?.attributes;
+      if (!result?.graphic || !id(attrs?.sequence_id) || !id(attrs?.image_id)) {
+        count('nativeProbeNoReference'); return;
+      }
+      if (winner >= 0) count(candidates[winner].sequence === id(attrs.sequence_id) &&
+        candidates[winner].image === id(attrs.image_id) ? 'nativeRankMatch' : 'nativeRankMismatch');
+      const index = candidates.findIndex(a => a.sequence === id(attrs.sequence_id) && a.image === id(attrs.image_id));
+      if (index < 0) { count('nativeProbeMismatch'); return; }
+      count(index === 0 ? 'nativeProbeFirstMatch' : 'nativeProbeOtherMatch');
+      const kind = source(result.graphic);
+      if (kind === 'cold' || kind === 'joined') {
+        count('nativeProbeWaitingMatch');
+        this.recordTiming('nativeMatchedPickerWait', result.ms, mode);
+        if (result.ms > ms) {
+          count('nativeProbeEarlier');
+          this.recordTiming('nativeMatchedLead', result.ms - ms, mode);
+        }
+      }
+    } catch {
+      if (!this.stopped) count(current() ? 'nativeProbeError' : 'nativeProbeStale');
+    } finally {
+      this.probing = false;
+    }
+  };
+  readonly pointerTiming = (stage: 'pick' | 'exact' | 'sequence' | 'adaptive', zoom: number, elapsed: number, source?: 'warm' | 'joined' | 'cold') => {
+    const band = zoom < 6 ? '0-5' : zoom < 10 ? '6-9' : zoom < 14 ? '10-13' : '14+';
+    this.recordTiming('pointer-' + stage + '-z' + band, elapsed, this.mode());
+    if (source) this.recordTiming('pointer-' + stage + '-' + source + '-z' + band, elapsed, this.mode());
+  };
+  readonly reportTileTiming = (stage: 'representativeHoverWait' | 'representativeJoinWait' | 'regionalSpatialScan' | 'regionalCandidateSelection' | 'regionalCachedWait' | 'regionalNewWait' | 'regionalSharedWait' | 'nativeVisibleUpdate' | 'promotedTileWait' | 'nativeAttach' | 'nativeUpdate' | 'joinedFrameWait' | 'cachedFrameWait' | 'newFrameWait' | 'tilePreRequest' | 'tileConnect' | 'tileFirstByte' | 'tileTransfer' | 'sdkFull' | 'sdkFallback' | 'sdkScoped' | 'sdkSkipped' | 'clickFrameWait' | 'clickSharedTileWait' | 'clickNewTileWait' | 'representativeIndexBuild' | 'representativeDecode' | 'representativeTileLoad' | 'representativeClickWait' | 'viewerConstruction' | 'viewerEventBinding' | 'regionalDecode' | 'regionalClickLoad' | 'regionalTileLoad' | 'regionalTileScan' | 'pointTileLoad' | 'pointIndexBuild' | 'pointClickWait' | 'pointHoverWait', elapsed: number) => {
     this.recordTiming(stage, elapsed, this.mode());
+    if (stage === 'representativeDecode' || stage === 'representativeIndexBuild') {
+      const end = performance.now();
+      keep(this.representativeWork, { start: end - elapsed, end, mode: this.mode(), kind: stage }, 512);
+    }
     if (stage === 'regionalTileScan' || stage === 'regionalDecode') {
       const end = performance.now();
       keep(this.processing, { start: end - elapsed, end, mode: this.mode(), kind: stage }, 512);
@@ -244,6 +476,12 @@ class ExplorationTrace {
     const entry = entries.filter(item => item.initiatorType === 'fetch' && item.startTime >= start &&
       item.responseEnd >= item.startTime).pop();
     const mode = this.mode();
+    // Same URL overlap is a lead only. Resource Timing cannot identify
+    // the other caller or prove two transfers passed through the network.
+    if (entry && entries.some(other => other !== entry && other.startTime < entry.responseEnd &&
+        other.responseEnd > entry.startTime)) this.group(mode).activity.reportPick('sameUrlOverlap');
+    if (entry && entries.some(other => other !== entry && other.responseEnd > 0 &&
+        other.responseEnd <= entry.startTime)) this.group(mode).activity.reportPick('sameUrlEarlier');
     if (entry) return this.recordResource(entry, mode);
     if (!this.resourceObserver || typeof window.setTimeout !== 'function' || this.resourceTimers.size >= 32) return this.group(mode).activity.reportPick('resourceMissing');
     this.retryResource(this.resourceKey(name), start, performance.now(), mode);
@@ -282,6 +520,18 @@ class ExplorationTrace {
   private checkpoints: { atMs: number; mode: Mode; heapBytes: number | null }[] = [];
   private tasks: Span[] = [];
   private work: Span[] = [];
+  // Attribute only the first direct interactive use of actual speculative downloads.
+  private unusedPrefetch = new WeakSet<ArrayBuffer>();
+  readonly prefetchBuffer = (bytes: ArrayBuffer, role: 'prefetch' | 'hover' | 'click') => {
+    if (this.stopped || !bytes.byteLength) return;
+    if (role === 'prefetch') {
+      this.unusedPrefetch.add(bytes);
+      this.reportPick('prefetchCompleted');
+    } else if (this.unusedPrefetch.delete(bytes)) {
+      this.reportPick(role === 'hover' ? 'prefetchFirstHover' : 'prefetchFirstClick');
+    }
+  };
+  private representativeWork: Span[] = [];
   private fetches: Span[] = [];
   private processing: Span[] = [];
   private pick?: { detail: PickDetail; start: number; phases: Record<string, number> };
@@ -302,6 +552,7 @@ class ExplorationTrace {
       }
       if (stage === 'sdkFull' || stage === 'sdkScoped' || stage === 'sdkSkipped' || stage === 'sdkFallback')
         this.recordTiming(stage, now-previous, mode);
+      if (stage === 'representative') detail.representative = { start: previous, end: now, mode, kind: stage };
       if (stage === 'frameLookup') {
         detail.frame = { start: previous, end: now, mode, kind: stage };
         if (source && ['frameCached','frameJoined','frameNew','frameExpired','frameImmediate'].includes(source)) detail.source = source;
@@ -428,6 +679,7 @@ class ExplorationTrace {
   };
   stop() {
     this.stopped = true;
+    this.geoFlight?.abort();
     if (this.host.meter?.observeCount === this.count) this.host.meter.observeCount = undefined;
     this.resourceObserver?.disconnect();
     this.resourceTimers.forEach(timer => window.clearTimeout(timer));
@@ -453,7 +705,8 @@ class ExplorationTrace {
     let phase = 'opening', previous = invoked, attempts = 0;
     const opening = kind === 'click-image' ? activity.openings : undefined;
     let closed = false, confirmed = false;
-    let sdkStart: number | undefined;
+    let sdkStart: number | undefined, sdkReturn: number | undefined, sdkEvent: number | undefined;
+    let tileType = 'unknown';
     let sdkMethod: 'getImage' | 'moveTo' | undefined;
     let outcome: 'hidden' | 'superseded' | 'teardown' | 'viewChanged' | 'viewerReplaced' |
       'unavailable' | 'rateLimited' | 'failed' | 'cancelled' = 'cancelled';
@@ -484,6 +737,11 @@ class ExplorationTrace {
         if (closed) return;
         if (opening) {
           switch (name) {
+            case 'sdkProbeTimeout': case 'sdkTargetAbsent':
+            case 'sdkNullPipeDetected': case 'sdkRecoveryAttempted': case 'sdkRecoverySucceeded':
+            case 'sdkRecoveryFailed': case 'sdkRecoveryCancelled': case 'sdkRecoveryAlreadyOpen':
+              activity.recovery[name]++;
+              return;
             case 'sdkCause':
             case 'sdkErrorName':
             case 'sdkStatus': {
@@ -507,6 +765,12 @@ class ExplorationTrace {
             case 'confirmedImage':
               if (!confirmed && sdkStart !== undefined) {
                 confirmed = true; opening.confirmedImage++;
+                sdkEvent = now;
+                stages.sdkToImageEvent = rounded(now-sdkStart);
+                if (sdkReturn !== undefined) {
+                  stages.returnToImageEvent = rounded(now-sdkReturn);
+                  record('returnToImageEvent', now-sdkReturn);
+                }
                 record('sdkToImageEvent', now-sdkStart);
               }
               return;
@@ -515,7 +779,15 @@ class ExplorationTrace {
               if (outcome === 'cancelled') outcome = name;
               return;
             case 'afterViewer':
-              if (sdkStart !== undefined && sdkMethod) record(sdkMethod, now-sdkStart);
+              if (sdkStart !== undefined && sdkMethod) {
+                sdkReturn = now;
+                stages.sdkCall = rounded(now-sdkStart);
+                record(sdkMethod, now-sdkStart);
+                if (sdkEvent !== undefined) {
+                  stages.imageEventToReturn = rounded(now-sdkEvent);
+                  record('imageEventToReturn', stages.imageEventToReturn);
+                }
+              }
               break;
           }
         }
@@ -530,10 +802,21 @@ class ExplorationTrace {
         }
         if (name === 'tile' && tile) {
           key = tile;
+          tileType = tile.startsWith('14/') ? 'image' : 'representative';
           tiles.started++;
           const last = this.aborted.get(tile);
           if (last !== undefined && now-last <= 5000) tiles.restartedWithin5s++;
           this.aborted.delete(tile);
+        }
+        // fetch() to response headers remains observable even without Timing-Allow-Origin.
+        if (kind === 'tile-load' && name === 'retryReason') {
+          if (tileType === 'representative') activity.reportPick(tile === '429' ? 'representativeRetry429' :
+            tile === 'server' ? 'representativeRetryServer' : 'representativeRetryTransport');
+          return;
+        }
+        if (kind === 'tile-load' && name === 'received' && phase === 'headers') {
+          if (tileType === 'representative' && now-previous >= 2000) activity.reportPick('representativeSlowHeaders');
+          record(tileType + 'HeaderWait', now-previous);
         }
         if (name === 'headers' && attempts++ > 0) tiles.retries++;
         if (name === 'aborted' && key) {
@@ -551,6 +834,10 @@ class ExplorationTrace {
         closed = true;
         if (opening) {
           opening.pending--;
+          if (completed && stages.sdkCall !== undefined) {
+            stages.outsideSdkCall = rounded(Math.max(0, end-start-stages.sdkCall));
+            record('outsideSdkCall', stages.outsideSdkCall);
+          }
           opening[completed ? 'completed' : outcome]++;
           if (completed) {
             for (const key of ['beforeOpening', 'prepare', 'commit', 'setup', 'viewer'])
@@ -592,14 +879,16 @@ class ExplorationTrace {
       const snapshot = activity.snapshot();
       for (const [key, value] of Object.entries(snapshot.sdkErrors))
         totals.sdkErrors[key] = (totals.sdkErrors[key] ?? 0) + value;
-      for (const name of ['openingFailures','previewReuse','openings','pickCounts'] as const) {
+      for (const name of ['recovery','openingFailures','previewReuse','openings','pickCounts'] as const) {
         const target: Record<string, number> = totals[name];
         for (const [key, value] of Object.entries(snapshot[name]))
           target[key] = key === 'peakActiveDuringUpdate' ? Math.max(target[key], value) : target[key] + value;
       }
     }
     return {
-      sdkErrors: totals.sdkErrors, openingFailures: totals.openingFailures, previewReuse: totals.previewReuse,
+      representativeHistory: Array.from(this.tileHistory.values(), item => ({ ...item })),
+      representativeSizes: this.representativeSizes.map(sample => ({ ...sample })),
+      recovery: totals.recovery, sdkErrors: totals.sdkErrors, openingFailures: totals.openingFailures, previewReuse: totals.previewReuse,
       openings: totals.openings, pickCounts: totals.pickCounts,
       viewTransitions: this.transitions.map(t => ({...t})),
       interactionStartMs: this.interactionAt === undefined ? null : rounded(this.interactionAt-this.start),
@@ -613,6 +902,9 @@ class ExplorationTrace {
       slowClicks: this.clicks.map(c => ({ ...time(c), paintWaitMs: c.paintWaitMs, pickMs: c.pickMs && { ...c.pickMs }, stagesMs: { ...c.stagesMs },
         sdkReason: c.detail?.reason, frameSource: c.detail?.source,
         sdkLongTaskOverlapMs: overlapMs(c.detail?.sdk, this.tasks),
+        representativeTileFetchOverlapMs: overlapMs(c.detail?.representative, this.fetches),
+        representativeProcessingOverlapMs: overlapMs(c.detail?.representative, this.representativeWork),
+        representativeLongTaskOverlapMs: overlapMs(c.detail?.representative, this.tasks),
         frameTileFetchOverlapMs: overlapMs(c.detail?.frame, this.fetches),
         frameRegionalProcessingOverlapMs: overlapMs(c.detail?.frame, this.processing),
         frameLongTaskOverlapMs: overlapMs(c.detail?.frame, this.tasks),
@@ -644,9 +936,15 @@ export class SequenceDiagnostics {
     if (counts) counts.peakActiveDuringUpdate = Math.max(counts.peakActiveDuringUpdate, active);
   }
   reportHiddenOpening() { if (this.trace) this.trace.activity.openings.hiddenAtStart++; }
+  get prefetchBuffer() { return this.trace?.prefetchBuffer; }
   get reportResourceTiming() { return this.trace?.reportResourceTiming; }
   get previewVisit() { return this.trace?.previewVisit; }
   get visibleClock() { return this.trace?.visibleClock; }
+  get tileEvent() { return this.trace?.tileEvent; }
+  get measureRepresentative() { return this.trace?.measureRepresentative; }
+  get probeGeo() { return this.trace?.geoProbeEnabled ? this.trace.probeGeo : undefined; }
+  get probeCoverage() { return this.trace?.probeCoverage; }
+  get pointerTiming() { return this.trace?.pointerTiming; }
   get reportRegionalTiming() { return this.trace?.reportTileTiming; }
   get reportPointTiming() { return this.trace?.reportTileTiming; }
   get reportPick() { return this.trace?.reportPick; }

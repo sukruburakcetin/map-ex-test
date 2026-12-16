@@ -312,6 +312,11 @@ export class TurboMetadataCache<T> {
   private limit: number; private ttl: number; private now: () => number;
   constructor(limit=32, ttl=5*60*1000, now=Date.now) {this.limit=limit;this.ttl=ttl;this.now=now;}
   get size(): number {return this.entries.size;}
+  /** Inspect live metadata without refreshing expiry or changing eviction order. */
+  forEachLive(visit: (value: T, id: string) => void): void {
+    const now = this.now();
+    for (const [id, entry] of this.entries) if (entry.expires > now) visit(entry.value, id);
+  }
   get(key:string): T | undefined {
     const entry=this.entries.get(key);
     if(!entry)return;

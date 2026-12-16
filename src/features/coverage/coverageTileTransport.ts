@@ -35,6 +35,7 @@ export async function fetchCoverageTile(tile: [number, number, number], signal: 
         }
         if (!response.ok) {
           if (attempt === 0 && (response.status === 429 || response.status >= 500)) {
+            timing?.mark?.('retryReason', response.status === 429 ? '429' : 'server');
             await new Promise(resolve => setTimeout(resolve, 200));
             continue;
           }
@@ -55,6 +56,7 @@ export async function fetchCoverageTile(tile: [number, number, number], signal: 
       } catch (err) {
         const status = (err as any)?.status;
         if (signal.aborted || (err as any)?.name === "AbortError" || attempt === 1 || (status && status !== 429 && status < 500)) throw err;
+        timing?.mark?.('retryReason', 'transport');
         await new Promise(resolve => setTimeout(resolve, 200));
       }
     }

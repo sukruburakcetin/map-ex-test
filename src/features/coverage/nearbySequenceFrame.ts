@@ -17,7 +17,8 @@ export interface NearbyFrameDependencies {
   load: (tile: Tile, signal: AbortSignal) => Promise<TileSource | null>;
   distance: (lat1: number, lon1: number, lat2: number, lon2: number) => number;
   cached?: (tile: Tile) => boolean;
-  reportPick?: (event: 'regionalDeadlineWithCandidate' | 'regionalDeadlineMiss' | 'regionalWarmFirst' | 'regionalPruned') => void;
+  allowLateHover?: () => boolean;
+  reportPick?: (event: 'regionalGraceStarted' | 'regionalGraceRecovered' | 'regionalDeadlineWithCandidate' | 'regionalDeadlineMiss' | 'regionalWarmFirst' | 'regionalNeighborCached' | 'regionalPruned') => void;
   tileLowerBound?: (location: { lon: number; lat: number }, tile: Tile) => number;
 }
 
@@ -70,7 +71,16 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
   const abort = () => controller.abort();
   signal.addEventListener('abort', abort, { once: true });
   let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; abort(); }, budgetMs);
+  let pending = 0, grace = false;
+  const expire = () => { timedOut = true; abort(); };
+  let timer = setTimeout(() => {
+    // Only finish existing loads. Never extend a click or delay a valid candidate.
+    if (!nearest && pending && !controller.signal.aborted && dependencies.allowLateHover?.()) {
+      grace = true;
+      dependencies.reportPick?.('regionalGraceStarted');
+      timer = setTimeout(expire, 600);
+    } else expire();
+  }, budgetMs);
   let tileError: unknown;
   let nearest: string | undefined, best = Infinity;
   const check = () => { if (controller.signal.aborted) throw new DOMException('Cancelled', 'AbortError'); };
@@ -92,13 +102,25 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
     // Give the second download slot to the closest possible neighbor.
     // Stable ties preserve the containing tile first, including on boundaries.
     ordered.sort((a, b) => remaining.get(a)! - remaining.get(b)!);
+    // While the containing tile loads, inspect cached neighbors before
+    // starting more downloads. Preserve distance order within each group.
+    if (ordered.length > 2 && dependencies.cached && !dependencies.cached(ordered[0])) {
+      const warm = new Set(ordered.slice(1).filter(dependencies.cached));
+      if (warm.size && !warm.has(ordered[1])) {
+        ordered.splice(1, ordered.length - 1, ...ordered.slice(1).sort((a,b) => Number(warm.has(b)) - Number(warm.has(a))));
+        dependencies.reportPick?.('regionalNeighborCached');
+      }
+    }
     // Leave a small margin for rounding. Equal-distance tiles retain their existing behavior.
     const canSkip = (lowerBound: number) => lowerBound > Math.min(radius, best) + 0.01;
     let next = 0;
     const inspect = async (tile: Tile) => {
       check();
       const started = dependencies.reportTiming ? performance.now() : 0;
-      const source = await cancellable(dependencies.load(tile, controller.signal), controller.signal);
+      let source: TileSource | null;
+      pending++;
+      try { source = await cancellable(dependencies.load(tile, controller.signal), controller.signal); }
+      finally { pending--; }
       check();
       const loaded = dependencies.reportTiming ? performance.now() : 0;
       dependencies.reportTiming?.('regionalTileLoad', loaded - started);
@@ -157,7 +179,7 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
       }
     };
     const worker = async () => {
-      while (next < ordered.length && !controller.signal.aborted) {
+      while (!grace && next < ordered.length && !controller.signal.aborted) {
         const tile = ordered[next++];
         if (!canSkip(remaining.get(tile) ?? 0)) {
           try { await inspect(tile); }
@@ -190,6 +212,8 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
   } finally {
     clearTimeout(timer); signal.removeEventListener('abort', abort); controller.abort();
   }
+  if (grace && nearest) dependencies.reportPick?.('regionalGraceRecovered');
+  if (grace && !nearest) timedOut = true;
   if (timedOut) dependencies.reportPick?.(nearest ? 'regionalDeadlineWithCandidate' : 'regionalDeadlineMiss');
   if (!nearest && timedOut) throw new DOMException("Nearby image tiles did not finish in time", "TimeoutError");
   if (!nearest && tileError) throw tileError;

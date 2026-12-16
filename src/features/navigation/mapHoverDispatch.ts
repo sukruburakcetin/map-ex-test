@@ -35,6 +35,9 @@ export interface MapHoverHost {
   readonly tooltip: HTMLElement | null;
   detailsTimer: ReturnType<typeof setTimeout> | null;
   hoveredId: string | null;
+  samplePointer?(x: number, y: number, at: number): void;
+  forgetPointer?(): void;
+  readonly reportHover?: (event: string) => void;
   readonly coverageRevision: number;
   readonly coverageLayer: __esri.VectorTileLayer | null;
   readonly previewStatus: Pick<DelayedHoverStatus, 'begin'> | null;
@@ -49,7 +52,7 @@ export interface MapHoverHost {
   highlightSequenceOnVTL(id: string | null): void;
   pickTurboRepresentative(point: { x: number; y: number }, view: HoverView, signal: AbortSignal, preview: boolean): Promise<__esri.Graphic | null>;
   pickTurboGraphic(point: { x: number; y: number }, view: HoverView, signal: AbortSignal, radius: number): Promise<__esri.Graphic | null>;
-  updateTurboHover(graphic: __esri.Graphic, x: number, y: number, dwellMs?: number): void;
+  updateTurboHover(graphic: __esri.Graphic, x: number, y: number, dwellMs?: number, pointerAt?: number): void;
   hitTestHoverLayers(view: HoverView, point: { x: number; y: number }): Promise<{ results: any[] }>;
   pickMapFeature(point: { x: number; y: number }, view: HoverView, signal: AbortSignal): Promise<unknown>;
   log(message: string): void;
@@ -162,24 +165,45 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
   host.leaveCleanup = null;
   const mapContainer = view.container as HTMLElement;
   const hoverResume = new CoverageHoverResume(view, (revision, pointer) => {
-    if (host.currentView !== view || view.destroyed || view.stationary === false || view.interacting || !mapContainer || mapContainer.isConnected === false ||
-      host.closed || !host.turboModeActive || revision !== host.coverageRevision ||
-      !host.coverageLayer || host.coverageLayer.visible === false || view.map?.findLayerById(LAYER_IDS.COVERAGE_VT) !== host.coverageLayer ||
-      mapContainer?.ownerDocument?.visibilityState === 'hidden' || pointer.x < 0 || pointer.y < 0 ||
-      pointer.x > view.width || pointer.y > view.height) return false;
+    const block = (reason: string) => { host.reportHover?.(reason); return false; };
+    if (host.currentView !== view || view.destroyed || !mapContainer || mapContainer.isConnected === false)
+      return block('replayViewGone');
+    if (host.closed || !host.turboModeActive || host.workspaceLocation?.active) return block('replayInactive');
+    if (revision !== host.coverageRevision) return block('replayRevisionChanged');
+    if (view.stationary === false || view.interacting) {
+      // Readiness may race the motion watcher. Let the final settle event
+      // consume the saved pointer, even when the start event was missed.
+      suspended = true;
+      return block(view.interacting ? 'replayInteracting' : 'replayMoving');
+    }
+    if (!host.coverageLayer || host.coverageLayer.visible === false ||
+        view.map?.findLayerById(LAYER_IDS.COVERAGE_VT) !== host.coverageLayer) return block('replayLayerUnavailable');
+    if (mapContainer.ownerDocument?.visibilityState === 'hidden') return block('replayHidden');
+    if (pointer.x < 0 || pointer.y < 0 || pointer.x > view.width || pointer.y > view.height)
+      return block('replayOutside');
     // Do not revive map hover under an overlaid form, popup or a different container.
     const x = pointer.native?.clientX, y = pointer.native?.clientY;
     if (Number.isFinite(x) && Number.isFinite(y) && typeof mapContainer.ownerDocument?.elementFromPoint === 'function') {
       const bounds = mapContainer.getBoundingClientRect();
-      if (Math.abs(x! - bounds.left - pointer.x) > 1 || Math.abs(y! - bounds.top - pointer.y) > 1) return false;
+      if (Math.abs(x! - bounds.left - pointer.x) > 1 || Math.abs(y! - bounds.top - pointer.y) > 1) return block('replayLayoutChanged');
       const element = mapContainer.ownerDocument.elementFromPoint(x!, y!);
-      return !!element && mapContainer.contains(element) && !element.closest('button,input,select,textarea,[role="dialog"],.esri-popup');
+      if (!element || !mapContainer.contains(element)) {
+        const kind = !element ? 'occlusionNoElement' :
+          element.closest?.('button,input,select,textarea,[role="dialog"],[role="menu"],.esri-popup') ? 'occlusionControl' :
+          element.closest?.('.esri-view,.esri-ui,.esri-widget') ? 'occlusionEsri' :
+          element.closest?.('iframe,canvas,video') ? 'occlusionMedia' : 'occlusionOther';
+        host.reportHover?.(kind);
+        return block('replayOccluded');
+      }
+      if (element.closest('button,input,select,textarea,[role="dialog"],.esri-popup')) return block('replayControl');
     }
     return true;
   }, pointer => host.hoverHandler?.(pointer));
+  hoverResume.report = event => host.reportHover?.(event);
   host.hoverResume = hoverResume;
   if (mapContainer) {
     const onMapLeave = () => {
+      host.forgetPointer?.();
       hoverResume.leave();
       host.places?.setHover(null);
       host.tilePlaces?.cancelHover();
@@ -207,18 +231,30 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
     const touchHover = new CoverageTouchHover(mapContainer, onMapLeave);
     host.touchHover = touchHover;
     mapContainer.addEventListener("mouseleave", onMapLeave);
+    // ArcGIS may release interaction after the stationary transition.
+    // Whichever clears last consumes the suspension once.
+    const interaction = view.watch?.('interacting', (active: boolean) => {
+      if (diagnostics?.baseline || host.currentView !== view) return;
+      if (active) suspend();
+      else if (suspended && view.stationary !== false) {
+        suspended = false;
+        hoverResume.settled(view, host.coverageRevision);
+      }
+    });
     const movement = view.watch?.('stationary', (stationary: boolean) => {
       diagnostics?.transition(stationary);
       if (diagnostics?.baseline || host.currentView !== view) return;
       if (!stationary) {
         suspend();
-      } else if (suspended) {
+      } else if (suspended && !view.interacting) {
         // A real pointer move clears suspension and cancels any queued replay.
         suspended = false;
         hoverResume.settled(view, host.coverageRevision);
       }
     });
     host.leaveCleanup = () => {
+      host.forgetPointer?.();
+      interaction?.remove();
       movement?.remove();
       diagnostics?.stop();
       touchHover.dispose();
@@ -233,7 +269,11 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
   return (evt) => {
     if (host.touchHover?.shouldIgnore(evt)) return;
     if (host.workspaceLocation?.active) return;
+    const pointerAt = performance.now();
     const pressed = !!evt.native?.buttons;
+    if (pressed) host.forgetPointer?.();
+    else if (host.turboModeActive && view.zoom >= 6 && view.zoom < 14 && evt.native?.pointerType === 'mouse')
+      host.samplePointer?.(evt.x, evt.y, pointerAt);
     const blocked = !diagnostics?.baseline && (pressed || view.interacting || view.stationary === false);
     diagnostics?.pointer(!!blocked);
     if (blocked) {
@@ -287,7 +327,7 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
           }
         }
         const finishCoveragePreview = host.turboModeActive && host.coverageLayer
-          ? host.previewStatus?.begin(hoverController.signal) : undefined;
+          ? host.previewStatus?.begin(hoverController.signal, view.zoom < 14 ? 100 : undefined) : undefined;
         const finishPending = host.turboModeActive && host.coverageLayer
           ? host.pendingHover?.begin(view, screenPoint, hoverController.signal) : undefined;
         const since = diagnostics ? performance.now() : 0;
@@ -301,7 +341,7 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
         const coverageFeedback = coverage.then(picked => {
           finishPending?.();
           if (hoverController.signal.aborted || featureOwnsHover || host.currentView !== view) return;
-          if (picked) host.updateTurboHover(picked, globalX, globalY, dwellMs);
+          if (picked) host.updateTurboHover(picked, globalX, globalY, dwellMs, pointerAt);
           else host.clearTurboHoverDetails();
         }).catch(() => { if (!hoverController.signal.aborted && !featureOwnsHover) host.clearTurboHoverDetails(); }).finally(() => { finishPending?.(); finishCoveragePreview?.(); });
         const check = host.hitTestHoverLayers(view, screenPoint);

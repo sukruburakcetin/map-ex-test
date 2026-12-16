@@ -2,11 +2,11 @@
 type Box = readonly [number, number, number, number];
 type Vertex = { x: number; y: number };
 interface Feature { properties: Record<string, any>; extent?: number; bbox?(): readonly number[]; loadGeometry(): Vertex[][] }
-interface Layer { length: number; byteLength?: number; feature(index: number): Feature }
+interface Layer { length: number; byteLength?: number; buffer?: ArrayBuffer; feature(index: number): Feature }
 export interface PickSource { query(boxes: readonly Box[], tile: readonly [number, number, number]): Layer }
 
 /**
- * Index every feature once into Float64 bounds and compact numeric grid buckets.
+ * Index every feature once into lossless bounds and compact numeric grid buckets.
  * Queries decode/project only intersecting candidates. Pointer cancellation does
  * not restart construction; coverage teardown invalidates pending work. The LRU
  * accounts for source bytes, index arrays and a small feature memo. If a tile is
@@ -14,28 +14,41 @@ export interface PickSource { query(boxes: readonly Box[], tile: readonly [numbe
  * geometry/projection scan. Filters remain caller-owned and run on every pick.
  */
 export class RepresentativePickCache {
-  private entries = new Map<string, { value: PickSource; bytes: number }>();
+  private entries = new Map<string, { value: PickSource; buffer?: ArrayBuffer; bytes: number; credit: number }>();
   private pending = new Map<string, Promise<PickSource | null>>();
   private bytes = 0;
   private generation = 0;
-  private limit: number;
-  constructor(limit = 16 * 1024 * 1024) { this.limit = limit; }
+  private readonly largeThreshold = 16 * 1024 * 1024;
+  private readonly ceiling: number;
+  constructor(limit?: number) {
+    // Explicit caller budgets stay hard limits.
+    this.ceiling = limit ?? 32 * 1024 * 1024;
+  }
   get byteLength(): number { return this.bytes; }
+  /** Borrow read-only source bytes without extending the index eviction lifetime. */
+  sourceBuffer(key: string): ArrayBuffer | undefined {
+    return this.entries.get(key)?.buffer;
+  }
+  status(key: string): 'warm' | 'joined' | 'cold' {
+    return this.entries.has(key) ? 'warm' : this.pending.has(key) ? 'joined' : 'cold';
+  }
   hasOrPending(key: string): boolean { return this.entries.has(key) || this.pending.has(key); }
   get size(): number { return this.entries.size; }
-  async get(key: string, load: () => Promise<Layer | null>, signal: AbortSignal, report?: (stage: "representativeIndexBuild", ms: number) => void, onJoin?: () => void): Promise<PickSource | null> {
+  async get(key: string, load: () => Promise<Layer | null>, signal: AbortSignal, report?: (stage: "representativeIndexBuild", ms: number) => void, onJoin?: () => void, reportEvent?: (event: string) => void,
+      measure?: (source: number, arrays: number, estimated: number, retained: number) => void): Promise<PickSource | null> {
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
     const cached = this.entries.get(key);
-    if (cached) { this.entries.delete(key); this.entries.set(key, cached); return cached.value; }
+    if (cached) { if (cached.bytes > this.largeThreshold) reportEvent?.('representativeLargeHit'); reportEvent?.("representativeHit"); cached.credit = Math.min(2, cached.credit + 1); this.entries.delete(key); this.entries.set(key, cached); return cached.value; }
     const pending = this.pending.get(key);
-    if (pending) { onJoin?.(); return pending; }
+    if (pending) { reportEvent?.("representativeJoined"); onJoin?.(); return pending; }
+    reportEvent?.("representativeMiss");
     const generation = this.generation;
     const check = () => { if (signal.aborted || generation !== this.generation) throw new DOMException('Cancelled', 'AbortError'); };
     const task = (async () => {
       check(); const layer = await load(); check(); if (!layer) return null;
       const started = report ? performance.now() : 0;
       const cells = 32, count = layer.length;
-      const bounds = new Float64Array(count * 4);
+      let bounds: Float32Array | Float64Array = new Float32Array(count * 4);
       const counts = new Uint32Array(cells * cells);
       const wide: number[] = [];
       const clamp = (v: number) => Math.max(0, Math.min(cells - 1, Math.floor(v * cells)));
@@ -56,6 +69,10 @@ export class RepresentativePickCache {
             top = Math.min(top, p.y / extent); bottom = Math.max(bottom, p.y / extent);
           }
         }
+        // Native power-of-two extents usually normalize exactly. Promote
+        // once before writing any coordinate that would round a boundary.
+        if (bounds instanceof Float32Array && (Math.fround(left) !== left || Math.fround(right) !== right ||
+            Math.fround(top) !== top || Math.fround(bottom) !== bottom)) bounds = new Float64Array(bounds);
         const offset = i * 4; bounds[offset] = left; bounds[offset + 1] = top; bounds[offset + 2] = right; bounds[offset + 3] = bottom;
         if (!Number.isFinite(left)) continue;
         const x0 = clamp(left), x1 = clamp(right), y0 = clamp(top), y1 = clamp(bottom);
@@ -64,8 +81,9 @@ export class RepresentativePickCache {
       }
       const offsets = new Uint32Array(cells * cells + 1);
       for (let i = 0; i < counts.length; i++) offsets[i + 1] = offsets[i] + counts[i];
-      const ids = new Uint32Array(offsets[offsets.length - 1]), positions = offsets.slice(0, -1);
-      const wideIds = Uint32Array.from(wide); const wideSet = new Set(wide);
+      const Ids = count <= 65536 ? Uint16Array : Uint32Array;
+      const ids = new Ids(offsets[offsets.length - 1]), positions = offsets.slice(0, -1);
+      const wideIds = new Ids(wide); const wideSet = new Set(wide);
       for (let i = 0; i < count; i++) {
         if ((i & 511) === 0 && performance.now() >= deadline) { await new Promise(resolve => setTimeout(resolve, 0)); deadline = performance.now() + 8; }
         check(); const b = i * 4;
@@ -98,11 +116,28 @@ export class RepresentativePickCache {
           return feature;
         } };
       } };
-      const bytes = bounds.byteLength + offsets.byteLength + ids.byteLength + wideIds.byteLength + (layer.byteLength || 0) + 65536;
-      if (bytes <= this.limit) {
-        while (this.entries.size && (this.bytes + bytes > this.limit || this.entries.size >= 8)) { const oldest = this.entries.keys().next().value!; this.bytes -= this.entries.get(oldest)!.bytes; this.entries.delete(oldest); }
-        this.entries.set(key, { value, bytes }); this.bytes += bytes;
-      }
+      const arrays = bounds.byteLength + offsets.byteLength + ids.byteLength + wideIds.byteLength;
+      const source = layer.buffer?.byteLength ?? layer.byteLength ?? 0;
+      const bytes = source + arrays + 65536;
+      if (bytes <= this.ceiling) {
+        // A hit earns one extra pass, capped at two so old hot tiles age out.
+        while (this.entries.size >= 8 || this.bytes + bytes > this.ceiling) {
+          const oldest = this.entries.keys().next().value!;
+          const entry = this.entries.get(oldest)!;
+          this.entries.delete(oldest);
+          if (entry.credit > 0) {
+            entry.credit--;
+            this.entries.set(oldest, entry);
+            continue;
+          }
+          this.bytes -= entry.bytes;
+          reportEvent?.('representativeEvicted');
+        }
+        this.entries.set(key, { value, buffer: layer.buffer, bytes, credit: 0 });
+        this.bytes += bytes;
+        if (bytes > this.largeThreshold) reportEvent?.('representativeLargeStored');
+      } else reportEvent?.('representativeOversize');
+      measure?.(source, arrays, bytes, this.bytes);
       report?.("representativeIndexBuild", performance.now() - started);
       return value;
     })();

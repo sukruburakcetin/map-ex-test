@@ -68,6 +68,7 @@ export interface SequenceOpeningHost<Viewer extends SequenceOpeningViewer, View 
   readonly sequencePerformance: Pick<SequencePerformance, 'begin' | 'count'> | null;
   imageSequenceTiming: Timing | undefined;
   reportHiddenOpening?(): void;
+  recoveryBlocked(): boolean;
   imageryOpeningRequest: number | null;
   readonly placesExploreAbort: AbortController | null;
   readonly places: { controller: { sync(): void } } | null;
@@ -104,6 +105,33 @@ export interface SequenceOpeningHost<Viewer extends SequenceOpeningViewer, View 
   clearActiveSequenceLayer(): void;
   prepareDemandSequence(sequence: string, request: number, controller: AbortController, view: View): Promise<unknown>;
   translate(message: string): string;
+}
+
+// Match the observed SDK failure narrowly. Never log the exception text.
+function isNullPipe(error: unknown): boolean {
+  const e = error as { name?: string; message?: string; code?: unknown; status?: unknown;
+    response?: unknown; cause?: unknown } | null;
+  return e?.name === 'TypeError' && e.message === "Cannot read properties of null (reading 'pipe')" &&
+    e.status == null && e.code == null && e.response == null && e.cause == null;
+}
+
+// SDK promises do not take an AbortSignal. Release this selection immediately
+// on abort and ignore any later SDK settlement. Bound the current-image probe.
+async function recoveryWait<T>(signal: AbortSignal, work?: () => Promise<T>, delay?: number): Promise<T | undefined> {
+  if (signal.aborted) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stop!: () => void;
+  const cancelled = new Promise<undefined>(resolve => {
+    stop = () => resolve(undefined);
+    signal.addEventListener('abort', stop, { once: true });
+    if (delay !== undefined) timer = setTimeout(stop, delay);
+  });
+  try {
+    return await (work ? Promise.race([work(), cancelled]) : cancelled);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+  }
 }
 
 /** Open one capture before optional route/metadata work, rejecting superseded selection and view results.
@@ -231,7 +259,49 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
       viewerTiming = host.sequencePerformance?.begin('viewer-open');
       const sameImage = previous?.imageId === startImageId;
       imageTiming?.mark?.(sameImage ? 'getImage' : 'moveTo');
-      const openedImage = sameImage ? await viewer.getImage() : await viewer.moveTo(startImageId);
+      const token = host.accessToken;
+      let openedImage: OpeningImage | null;
+      try {
+        openedImage = sameImage ? await viewer.getImage() : await viewer.moveTo(startImageId);
+      } catch (error) {
+        if (sameImage || !isNullPipe(error)) throw error;
+        imageTiming?.mark?.('sdkNullPipeDetected');
+        const eligible = () => current() && host.viewer === viewer && host.accessToken === token &&
+          !host.recoveryBlocked() && (typeof document === 'undefined' || document.visibilityState === 'visible');
+        const signal = controller.signal;
+        let cancelled = false;
+        const guard = () => {
+          if (eligible()) return;
+          cancelled = true;
+          throw error;
+        };
+        try {
+          guard();
+          await recoveryWait(signal, undefined, 350);
+          guard();
+          // A synchronous SDK asset error can clear its observable before
+          // cacheAssets$ returns. Reopening that same node repeats the error.
+          imageTiming?.mark?.('sdkRecoveryAttempted');
+          const showing = await recoveryWait(signal, () => viewer.getImage(), 400);
+          guard();
+          if (!showing || String(showing.id) !== startImageId) {
+            imageTiming?.mark?.(showing === undefined ? 'sdkProbeTimeout' : 'sdkTargetAbsent');
+            throw error;
+          }
+          openedImage = showing;
+          imageTiming?.mark?.('sdkRecoveryAlreadyOpen');
+          imageTiming?.mark?.('sdkRecoverySucceeded');
+        } catch (failure) {
+          imageTiming?.mark?.(cancelled || !current() || host.viewer !== viewer ? 'sdkRecoveryCancelled' : 'sdkRecoveryFailed');
+          if (!current()) return;
+          if (host.viewer !== viewer || host.accessToken !== token) {
+            imageTiming?.mark?.('viewerReplaced');
+            return;
+          }
+          // Keep the normal failure/rollback path, including status-specific messages.
+          throw failure;
+        }
+      }
       if (!current() || host.viewer !== viewer) {
         if (current()) imageTiming?.mark?.('viewerReplaced');
         return;

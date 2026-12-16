@@ -27,6 +27,7 @@ export interface PreparedMapClick {
   point: ClickPoint;
   pointPreviewAtClick: __esri.Graphic | null;
   regionalPreview?: boolean;
+  bareRegionalClick?: boolean;
   panoramaBearing?: number;
   coveragePreviewAtClick: __esri.Graphic | null;
   clickCurrent(): boolean;
@@ -161,9 +162,10 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
     }
     // Standalone route graphics cannot be covered by a layer-only include list.
     const regional = !!prepared.regionalPreview && coverageClickCurrent();
-    const looseRoute = regional && (!view.graphics || view.graphics.some((g: any) =>
+    const bare = !!prepared.bareRegionalClick && coverageClickCurrent();
+    const looseRoute = (regional || bare) && (!view.graphics || view.graphics.some((g: any) =>
       (g.__isSequenceOverlay || g.__isActiveSequencePoint) && g.attributes?.sequenceId));
-    const route = regional ? host.activeRouteLayer : undefined;
+    const route = regional || bare ? host.activeRouteLayer : undefined;
     const reusable = resolved || (regional && !looseRoute);
     const priority = {
       sharedNotes: !!host.sharedNotesLayer || host.fieldNotes.hasPickTargets,
@@ -196,7 +198,11 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
       } catch { sdkStage = 'sdkFallback'; return hitTest(); }
     };
     mark?.('prepare');
-    const responsePromise = coverageClickHitTest(reusable, priority, pickCompetitors);
+    // In turbo mode the local picker replaces SDK coverage results. Without
+    // a hover, skip only when there are no competing hit owners whatsoever.
+    const skipBare = bare && !looseRoute && !Object.values(priority).some(Boolean);
+    if (skipBare) host.reportPick?.('bareRegionalSkipped');
+    const responsePromise = coverageClickHitTest(reusable || skipBare, priority, pickCompetitors);
     if (typeof (evt as any).defer === 'function' && (host.trafficSignsActive || host.objectsActive) && (host.sharedNotesLayer || host.fieldNotes.hasPickTargets)) {
       deferNoteObjectPopup(evt as any, responsePromise, hit => hit.results.some((result: any) =>
         (!!host.sharedNotesLayer && (result.layer || result.graphic?.layer) === host.sharedNotesLayer) ||

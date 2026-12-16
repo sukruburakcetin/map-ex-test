@@ -9,6 +9,10 @@ function cardIcon(doc: Document, kind: 'creator' | 'calendar'): SVGSVGElement | 
   path.setAttribute('d', kind === 'creator' ? 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 8 0 0 1 16 0v2' : 'M4 5h16v16H4ZM8 2v6M16 2v6M4 10h16');
   svg.appendChild(path); svg.style.flexShrink = '0'; return svg;
 }
+type HoverBounds = { left: number; right: number; top: number; bottom: number };
+// A notice may arrive after the last pointer event.
+const anchors = new WeakMap<HTMLElement, { bounds: HoverBounds; x: number; y: number }>();
+const notices = new WeakMap<HTMLElement, string>();
 interface RetainedHoverImage { id: string; url: string; image: HTMLImageElement; preview: HTMLElement }
 // One current thumbnail per tooltip host. Detached/changed cards cannot reuse it.
 const retainedHoverImages = new WeakMap<HTMLElement, RetainedHoverImage>();
@@ -63,6 +67,8 @@ function retireThumbnail(host: HTMLElement): void {
 export function hideImageryHoverCard(host: HTMLElement, l10n: Presentation): void {
   retireThumbnail(host);
   if (host.firstChild || host.style.display !== 'none') l10n.release(host);
+  notices.delete(host);
+  anchors.delete(host);
   host.style.display = 'none';
   host.textContent = '';
 }
@@ -95,13 +101,23 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
   const portal = doc.fullscreenElement || doc.body;
   if (portal && host.parentNode !== portal) portal.appendChild(host);
   if (notice) {
-    host.textContent = notice;
+    notices.set(host, notice);
+    const anchor = anchors.get(host);
+    if (anchor) renderMapFeatureHoverLabel(host, notice, anchor.bounds, anchor.x, anchor.y);
+    else {
+      host.style.width = 'max-content';
+      host.textContent = notice;
+    }
     onSettled?.();
     return;
   }
+  if (notices.delete(host)) {
+    const anchor = anchors.get(host);
+    if (anchor) positionImageryHoverCard(host, anchor.bounds, anchor.x, anchor.y);
+  }
   const user = doc.createElement('div'); Object.assign(user.style, styles.creator);
   const userIcon = cardIcon(doc, 'creator'); userIcon.setAttribute('aria-hidden', 'true'); userIcon.style.color = 'var(--mly-theme-accent, #83c9a5)';
-  const name = doc.createElement('b'); Object.assign(name.style, styles.name); l10n.bind(name,"textContent",()=>loading ? l10n.text("Loading image details…") : data?.creator?.username || l10n.text("Creator unavailable"));
+  const name = doc.createElement('b'); Object.assign(name.style, styles.name); l10n.bind(name,"textContent",()=>data?.creator?.username || (loading ? l10n.text("Loading image details…") : l10n.text("Creator unavailable")));
   user.appendChild(userIcon);
   user.appendChild(name);
   if (data?.is_pano === true) {
@@ -122,6 +138,7 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
   const captured = new Date(typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw as any);
   l10n.bind(label,"textContent",()=>raw && Number.isFinite(captured.getTime()) ? l10n.date(captured,{ year: 'numeric', month: 'short', day: 'numeric' }) : loading ? l10n.text("Preparing preview") : l10n.text("Capture date unavailable"));
   date.appendChild(icon); date.appendChild(label); host.appendChild(date);
+  if (!url) report?.(loading ? 'previewPendingMetadata' : 'previewMissingUrl');
   const preview = doc.createElement('div'); Object.assign(preview.style, styles.preview); l10n.bind(preview,"textContent",()=>loading || data?.thumb_256_url ? l10n.text("Loading preview…") : l10n.text("Preview unavailable")); host.appendChild(preview);
   if (data?.thumb_256_url) {
     report?.(reuse ? 'thumbnailLiveReuse' : recalled ? 'thumbnailRestored' : 'thumbnailSourceSet');
@@ -159,6 +176,8 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
       if (!current()) return;
       report?.('thumbnailError');
       retireThumbnail(host);
+      // The final metadata render owns the definitive URL and settlement.
+      if (loading) return;
       l10n.bind(preview, "textContent", () => l10n.text("Preview unavailable"));
       onSettled?.();
     };
@@ -174,7 +193,12 @@ export function visibleImageryHoverId(host: HTMLElement | null | undefined): str
 }
 
 /** Anchor once beside the hover target, clamped to the widget/viewport and its available width. */
-export function positionImageryHoverCard(host: HTMLElement, bounds: { left: number; right: number; top: number; bottom: number }, x: number, y: number): void {
+export function positionImageryHoverCard(host: HTMLElement, bounds: HoverBounds, x: number, y: number): void {
+  anchors.set(host, { bounds, x, y });
+  const notice = notices.get(host);
+  if (notice && host.style.display !== 'none' && host.textContent === notice) {
+    return renderMapFeatureHoverLabel(host, notice, bounds, x, y);
+  }
   const viewport = host.ownerDocument.defaultView || { innerWidth: bounds.right, innerHeight: bounds.bottom };
   const left = Math.max(8, bounds.left), top = Math.max(8, bounds.top);
   const right = Math.max(left, Math.min(viewport.innerWidth - 8, bounds.right)), bottom = Math.max(top, Math.min(viewport.innerHeight - 8, bounds.bottom));

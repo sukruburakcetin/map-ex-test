@@ -8,6 +8,9 @@ function stats(source: Source) {
 
 // Shared across widget instances using the same credential. Never export request keys.
 const cooldowns = new Map<string, number>();
+export function graphCooldownActive(token: string): boolean {
+  return (cooldowns.get(token) ?? 0) > Date.now();
+}
 export function graphSnapshot() {
   const now = Date.now();
   let cooldownMs = 0;

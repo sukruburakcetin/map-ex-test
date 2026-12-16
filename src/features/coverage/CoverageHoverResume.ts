@@ -2,6 +2,7 @@
 export interface HoverPointerSnapshot { x:number; y:number; native?:{clientX?:number;clientY?:number;buttons?:number;pointerType?:string;timeStamp?:number} }
 type Timer=ReturnType<typeof setTimeout>;
 export class CoverageHoverResume {
+ report?: (event: string) => void;
  private point:HoverPointerSnapshot|null=null;
  private sampleTime = NaN;
  private slowMs = 0;
@@ -48,16 +49,21 @@ export class CoverageHoverResume {
   this.schedule(revision);
  }
  private schedule(revision:number):void {
-  if(this.timer!==null)this.clock.cancel(this.timer);
+  if(this.timer!==null){this.clock.cancel(this.timer);this.report?.('hoverReplayCancelled');}
   this.timer=null;
   const point=this.point,version=this.version;
   if(!point)return;
+  this.report?.('hoverReplayQueued');
   this.timer=this.clock.request(()=>{
    this.timer=null;
-   if(this.disposed||version!==this.version||!this.canReplay(revision,point))return;
+   if(this.disposed||version!==this.version||!this.canReplay(revision,point)){
+    this.report?.('hoverReplayBlocked');
+    return;
+   }
+   this.report?.('hoverReplayDispatched');
    this.replay(point);
   });
  }
- leave():void {this.sampleTime=NaN;this.slowMs=0;++this.version;this.point=null;if(this.timer!==null)this.clock.cancel(this.timer);this.timer=null;}
+ leave():void {this.sampleTime=NaN;this.slowMs=0;++this.version;this.point=null;if(this.timer!==null){this.clock.cancel(this.timer);this.report?.('hoverReplayCancelled');}this.timer=null;}
  dispose():void {this.leave();this.disposed=true;}
 }

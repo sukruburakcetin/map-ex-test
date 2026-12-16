@@ -21,7 +21,7 @@ export class SequenceDemandData {
   private generation = 0;
   private pendingIds = new Map<string, Pending<Index>>();
   private pendingCoordinates = new Map<string, Pending<SequenceCoordinate[]> & { sequenceId: string; ids: string[] }>();
-  readonly diagnostics = { indexHits: 0, indexStarts: 0, windows: 0, cachedIds: 0, joinedIds: 0, requestedIds: 0, batches: 0 };
+  readonly diagnostics = { indexHits: 0, indexStarts: 0, staleWindowsSkipped: 0, windows: 0, cachedIds: 0, joinedIds: 0, requestedIds: 0, batches: 0 };
   constructor(private readonly fetchJson: (url: string, signal: AbortSignal) => Promise<any>,
     limits: SequenceMemoryLimits = SEQUENCE_MEMORY_LIMITS.indices) {
     this.indices = new SequenceMemoryCache(limits, index => sequenceIndexWeight(index.ids), key => this.points.delete(key));
@@ -178,7 +178,7 @@ export class SequenceDemandData {
     const at = this.indices.get(sequenceId)?.positions.get(imageId);
     return `${sequenceId}:${at === undefined ? imageId : Math.floor(at / SEQUENCE_DEMAND_LIMITS.step)}`;
   }
-  async window(sequenceId: string, imageId: string, signal: AbortSignal, dwellMs = 0, browsing = false): Promise<SequenceCoordinate[]> {
+  async window(sequenceId: string, imageId: string, signal: AbortSignal, dwellMs = 0, browsing = false, stillNeeded?: () => boolean): Promise<SequenceCoordinate[]> {
     check(signal);
     // Delay only cold automatic discovery. Explicit tools and warm indices bypass this.
     if (dwellMs > 0 && !this.indices.get(sequenceId) && !this.pendingIds.has(sequenceId)) {
@@ -189,7 +189,11 @@ export class SequenceDemandData {
       });
       check(signal);
     }
+    // Playback may advance while the selection signal remains valid.
+    // The runtime schedules the newest window after this task returns.
+    if (stillNeeded && !stillNeeded()) { this.diagnostics.staleWindowsSkipped++; return []; }
     const index = await this.index(sequenceId, signal); check(signal);
+    if (stillNeeded && !stillNeeded()) { this.diagnostics.staleWindowsSkipped++; return []; }
     const position = index.positions.get(imageId); if (position === undefined) return [];
     const center = Math.floor(position / SEQUENCE_DEMAND_LIMITS.step) * SEQUENCE_DEMAND_LIMITS.step;
     const lower = Math.max(0, center - SEQUENCE_DEMAND_LIMITS.radius);
