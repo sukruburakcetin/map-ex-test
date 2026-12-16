@@ -32,3 +32,107 @@ test('unconfirmed SDK image never publishes confirmed bearing from moveTo alone'
 test('new selection during presentation wait retires the old route publication',async()=>{await compare(async f=>{const first=f.open();await f.complete();const second=f.open('B','2');await f.complete('2');f.paint.resolve();await Promise.all([first,second]);assert.equal(f.events.filter(e=>e[0]==='route').length,1);assert.equal(f.w.state.imageId,'2');},{visible:true});});
 test('an abort releases the pending state-commit wait without SDK dispatch',async()=>{await compare(async f=>{const original=f.w.setState;f.w.setState=(patch,after)=>{if(typeof patch==='function'){original(patch);return}return original(patch,after)};const p=f.open();f.w._selectionAbort.abort();await p;assert(!names(f).includes('move'));assert.equal(f.w.state.isLoading,false);});});
 test('background route preparation remains fire-and-forget',async()=>{await compare(async f=>{f.w.prepareDemandSequence=()=>{f.log('route-pending');return new Promise(()=>{})};const p=f.open();await f.complete();await p;assert(names(f).includes('route-pending'));assert.equal(f.w.state.isLoading,false);});});
+
+for(const result of ['opened','absent','404','other ID','429','network'])test('preview availability and exact selection '+result,async()=>{
+ const f=fixture(),events=[];
+ f.w._turboMetadataCache={get:()=>({id:result==='other ID'?'2':'1',__hoverBearingLoaded:true})};
+ f.w._sequenceDiagnostics={reportPick:event=>events.push(event)};
+ f.w._t=key=>key;
+ const host=f.w.sequenceOpeningHost();
+ f.w.sequenceOpeningHost=()=>Object.assign(host,{recoveryBlocked:()=>false});
+ f.viewer.getImage=async()=>({id:'2'});
+ const p=f.open();await flush();
+ const retryAt=Date.now()+30000;
+ if(result==='opened')await f.complete();
+ else f.moves.get('1').reject(result==='absent'?new TypeError("Cannot read properties of null (reading 'pipe')"):
+   {cause:{response:{status:result==='429'?429:result==='network'?503:404},retryAt}});
+ await p;
+ assert.deepEqual(f.events.filter(e=>e[0]==='move'),[['move','1']]);
+ assert.deepEqual(events,({opened:['missingPreviewOpened'],absent:['missingPreviewTargetAbsent'],404:['missingPreview404']})[result]||[]);
+ if(result==='429')assert.equal(f.w.state.selectionRetryAt,retryAt);
+ if(result==='absent')assert.equal(f.w.state.selectionError,'This image is unavailable. Choose another point.');
+ if(result!=='opened')assert.equal(f.w.state.selectionCanRetry,['absent','429','network'].includes(result));
+});
+
+const compiler=require(process.env.MAPILLARY_TYPESCRIPT||'typescript');
+const compiled={};
+new Function('exports',compiler.transpileModule(require('./helpers/sequenceOpeningSource.cjs').source,
+ {compilerOptions:{module:compiler.ModuleKind.CommonJS,target:compiler.ScriptTarget.ES2020}}).outputText)(compiled);
+const {CaptureAvailability}=compiled;
+const missing={id:'1',is_pano:false,thumb_256_url:null,thumb_1024_url:null};
+
+test('availability requires explicit evidence for the exact standard capture, expires and stays bounded',()=>{
+ let now=0;
+ const a=new CaptureAvailability(()=>now);
+ for(const patch of [{id:'2'},{error:{}},{is_pano:true},{is_pano:undefined},{thumb_256_url:'ok'},{thumb_1024_url:'full'},{thumb_1024_url:undefined}]){
+   a.observe('1',{...missing,...patch});assert.equal(a.reason('1'),undefined);
+ }
+ a.observe('1',missing);assert.equal(a.reason('1'),'metadata');
+ now=29999;assert.equal(a.reason('1'),'metadata');
+ now++;assert.equal(a.reason('1'),undefined);
+ for(let i=0;i<65;i++)a.remember(String(i),'sdk');
+ assert.equal(a.reason('0'),undefined);assert.equal(a.reason('1'),'sdk');
+ a.observe('1',{...missing,thumb_1024_url:'restored'});assert.equal(a.reason('1'),undefined);
+ a.clear();assert.equal(a.reason('64'),undefined);
+});
+
+test('known unavailable image preserves the displayed selection and never opens a substitute',async()=>{
+ const f=fixture(),a=f.w._captureAvailability=new CaptureAvailability();
+ f.warm();a.observe('1',missing);
+ const old=f.w.state.imageId;
+ await f.open('B','1');
+ assert.equal(f.w.state.imageId,old);assert.equal(f.w.state.sequenceId,'A');
+ assert.equal(f.w._selectionRetry.imageId,'1');assert.equal(f.w.state.selectionCanRetry,true);
+ assert(!names(f).includes('move'));assert(!names(f).includes('metadata'));
+ const p=f.open('B','2');await f.complete('2');await p;
+ assert.equal(f.w.state.imageId,'2');assert.equal(f.w.state.selectionError,undefined);
+});
+
+test('only confirmed absent SDK targets suppress repeats and expiry allows recovery',async()=>{
+ let now=1;
+ const f=fixture(),a=f.w._captureAvailability=new CaptureAvailability(()=>now);
+ f.w._t=k=>k;
+ const host=f.w.sequenceOpeningHost();
+ f.w.sequenceOpeningHost=()=>Object.assign(host,{recoveryBlocked:()=>false});
+ f.viewer.getImage=async()=>({id:'other'});
+ const p=f.open();await flush();
+ f.moves.get('1').reject(new TypeError("Cannot read properties of null (reading 'pipe')"));await p;
+ assert.equal(a.reason('1'),'sdk');await f.open();
+ assert.equal(names(f).filter(x=>x==='move').length,1);
+ now+=30001;
+ const next=f.open();await f.complete();await next;
+ assert.equal(f.w.state.imageId,'1');assert.equal(a.reason('1'),undefined);
+});
+
+test('nearest lookup checks the resolved image, preserving the exact retry target',async()=>{
+ const f=fixture(),a=f.w._captureAvailability=new CaptureAvailability();
+ a.remember('resolved','sdk');
+ await f.open('A','rep',{lon:1,lat:2},true,true);
+ assert(!names(f).includes('move'));assert.equal(f.w._selectionRetry.imageId,'resolved');
+ assert.equal(f.w.state.isLoading,false);assert.equal(f.w.state.selectionCanRetry,true);
+});
+
+test('a failed opening never masks a rate limit or transport error as missing artwork',async()=>{
+ for(const status of [401,403,429,503]){
+  const f=fixture(),a=f.w._captureAvailability=new CaptureAvailability();
+  const p=f.open();await flush();f.moves.get('1').reject({status});await p;
+  assert.equal(a.reason('1'),undefined);
+  if(status===429)assert(f.w.state.selectionRetryAt>Date.now());
+ }
+});
+
+test('Retry image bypasses only the selected hint and dispatches the original ID',async()=>{
+ const f=fixture(),a=f.w._captureAvailability=new CaptureAvailability();
+ a.observe('1',missing);a.remember('2','sdk');
+ await f.open('A','1');
+ const source=require('node:fs').readFileSync(__dirname+'/../src/runtime/widget.tsx','utf8');
+ const sf=compiler.createSourceFile('widget.tsx',source,99,true,4);
+ const member=sf.statements.find(n=>compiler.isClassDeclaration(n)&&n.name?.text==='Widget')
+   .members.find(n=>n.name?.getText(sf)==='retrySelectedImage');
+ const code=compiler.transpileModule('class Handler{'+member.getText(sf)+'}',{compilerOptions:{target:compiler.ScriptTarget.ES2020}}).outputText;
+ const retry=new Function(code+';return Handler.prototype.retrySelectedImage')();
+ const p=retry.call(f.w);await f.complete('1');await p;
+ assert.deepEqual(f.events.filter(e=>e[0]==='move'),[['move','1']]);
+ assert.equal(a.reason('1'),undefined);assert.equal(a.reason('2'),'sdk');
+ assert.equal(f.w.state.selectionError,undefined);
+});

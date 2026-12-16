@@ -19,3 +19,61 @@ test('GPU cache is bounded independently per role, with exact cleanup on evictio
 test('failed attachment disposes the unowned renderer and permits retry',()=>{
  let fail=true,destroyed=0;const cache=new NativeTileHighlightCache({create:()=>({visible:true,destroy:()=>destroyed++}),attach:()=>{if(fail)throw Error('attach')},remove:()=>{}},turboTileStyle('tiles',{},false,[],[]));assert.throws(()=>cache.show('selected','A'),/attach/);assert.equal(destroyed,1);fail=false;cache.show('selected','A');cache.dispose();assert.equal(destroyed,2);
 });
+
+test('stationary hover shares one timer and cancelled work can be requested again',async()=>{
+ const ids=[];
+ const cache=new NativeTileHighlightCache({
+   create:(_,id)=>({id,visible:true,destroy(){}}),attach:l=>ids.push(l.id),remove(){}
+ },{layers:[]},5);
+ const first=cache.show('hover','A');
+ assert.equal(cache.show('hover','A'),first);
+ assert.equal(cache.hasPendingHover,true);
+ cache.show('selected','B');
+ cache.show('hover',null);
+ await first;
+ assert.equal(cache.hasPendingHover,false);
+ await cache.show('hover','A');
+ assert.deepEqual(ids,['mapillary-cached-selected-B','mapillary-cached-hover-A']);
+ const late=cache.show('hover','C');
+ cache.dispose();await late;
+ await new Promise(resolve=>setTimeout(resolve,10));
+ assert.equal(ids.length,2);
+});
+
+test('hidden selections attach hidden and only visibility transitions reach the SDK',()=>{
+ const writes=[],attached=[];
+ const cache=new NativeTileHighlightCache({
+   create:(_,id)=>{let state=true;return {get visible(){return state},set visible(v){writes.push(v);state=v},destroy(){}};},
+   attach:l=>attached.push(l.visible),remove(){}
+ },{layers:[]});
+ cache.setSelectedVisible(false);
+ cache.show('selected','A');cache.show('selected','A');
+ cache.setSelectedVisible(false);cache.setSelectedVisible(true);cache.setSelectedVisible(true);
+ cache.show('selected','A');cache.show('hover','A');
+ assert.deepEqual(attached,[false,true]);assert.deepEqual(writes,[false,true]);
+});
+
+test('3D highlights insert in display order with zero redundant moves and repair external changes',()=>{
+ const {nativeHighlightIndex,orderCoverageLayers}=load('features/coverage/nativeCoverageLayers');
+ const {LAYER_IDS}=load('utils/constants');
+ const base={id:LAYER_IDS.COVERAGE_VT}, signs={id:LAYER_IDS.TRAFFIC_SIGNS_VT},active={id:'active'};
+ const list=[{id:'basemap'},base,signs,active],moves=[];
+ const map={layers:{indexOf:l=>list.indexOf(l),includes:l=>list.includes(l),getItemAt:i=>list[i],
+   toArray:()=>list.slice(),get length(){return list.length}},findLayerById:id=>list.find(l=>l.id===id),
+   reorder(l,i){assert.notEqual(list.indexOf(l),i);moves.push(l.id);list.splice(list.indexOf(l),1);list.splice(i,0,l)}};
+ let reports=0;
+ const check=()=>orderCoverageLayers(map,()=>active,()=>reports++);
+ const cache=new NativeTileHighlightCache({
+   create:(_,id)=>({id,visible:true,destroy(){}}),
+   attach:l=>{list.splice(nativeHighlightIndex(map,base,l.id.startsWith('mapillary-cached-selected-')),0,l);check()},
+   remove:l=>list.splice(list.indexOf(l),1)
+ },{layers:[]});
+ for(let i=0;i<38;i++){cache.show('hover',String(i));cache.show('selected',String(i))}
+ assert.equal(moves.length,0);assert.equal(list.length,8);
+ assert.deepEqual(list.slice(2,6).map(l=>l.id.split('-')[2]),['hover','hover','selected','selected']);
+ const desired=list.slice();
+ list.splice(1,0,list.pop());list.splice(2,0,list.splice(list.indexOf(signs),1)[0]);
+ check();assert.deepEqual(list,desired);assert.ok(moves.length>0);
+ assert.equal(reports,moves.length);check();assert.equal(reports,moves.length);
+ assert.equal(nativeHighlightIndex(map,null,true),undefined);
+});

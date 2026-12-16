@@ -91,6 +91,14 @@ function sessionSummary(snapshot: unknown, baseline?: ReturnType<typeof summary>
 
 type Mode = '2d' | '3d' | 'unknown';
 type PickDetail = { sdk?: Span; representative?: Span; frame?: Span; reason?: string; source?: string };
+const frameActions = ['navigationStart', 'navigationEnd', 'coverageBusy', 'coverageReady', 'indexRequest', 'indexBuild', 'indexReady',
+  'hoverGraphics', 'selectedGraphics', 'routeGraphics', 'nativeAttach', 'nativeRemove', 'nativeHoverCancelled', 'layerOrder', 'layerReorder', 'viewerMove', 'viewerReturn',
+  'clickHitTestDone', 'hoverHitTest', 'symbolHitTest', 'viewGoTo'] as const;
+type FrameAction = typeof frameActions[number];
+type FrameContext = {
+  truncated: boolean;
+  actions: { action: FrameAction; mode: Mode; before: number; during: number; lastOffsetMs: number; graphics?: number }[];
+};
 type Span = { start: number; end: number; kind: string; mode: Mode };
 const rounded = (n: number) => Math.round(n * 10) / 10;
 function keep<T>(items: T[], item: T, max = 128) {
@@ -112,6 +120,33 @@ function scriptSource(url?: string) {
   if (path.includes('/@arcgis/core/') || path.includes('/esri/') || /^https?:[/][/]js[.]arcgis[.]com[/]/.test(path)) return 'arcgis';
   return 'unknown';
 }
+
+// Stable comparison hints, never identifiers for user data. Restrict input to SDK
+// paths below a known package root. Omit the host, credentials, query and fragment.
+function sdkFingerprint(value: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < value.length; i++) h = Math.imul(h ^ value.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+const sdkModules = ['MapView', 'SceneView', 'Map', 'LayerView', 'GraphicsLayer', 'VectorTileLayer',
+  'VectorTileLayerView2D', 'VectorTileLayerView3D', 'FeatureLayer', 'FeatureLayerView2D', 'FeatureLayerView3D',
+  'MapView2D', 'TileLayer', 'Collection', 'Accessor', 'reactiveUtils', 'geometryEngine', 'projection', 'Graphic'];
+function sdkIdentity(url?: string, name?: string) {
+  if (scriptSource(url) !== 'arcgis' || !url) return;
+  const path = url.split(/[?#]/, 1)[0].replace(/^https?:\/\/[^/]+/i, '');
+  const relative = path.split(/\/(?:@arcgis\/core|esri)\//i).pop()!;
+  if (!relative || relative.length > 1024 || !/\.m?js$/i.test(relative)) return;
+  const file = relative.split('/').pop()!.replace(/(?:\.min)?\.m?js$/i, '');
+  const moduleName = sdkModules.find(m => m === file);
+  const scriptKey = sdkFingerprint(relative);
+  return { moduleName: moduleName ?? 'other', scriptKey,
+    functionKey: name && /^[\w$.]{1,128}$/.test(name) ? sdkFingerprint(scriptKey + ':' + name) : undefined };
+}
+
+const sdkCalls = ['clickHitTest', 'scopedHitTest', 'hoverHitTest', 'symbolHitTest', 'viewGoTo',
+  'orderLayers', 'attachHighlight', 'removeHighlight', 'addGraphics', 'removeGraphics', 'coverageStyle'] as const;
+type SdkCall = typeof sdkCalls[number];
+type CallSpan = { action: SdkCall; start: number; end: number; mode: Mode };
 
 /** Created only for mlyPerf=1. All histories and tile identities are bounded. */
 class ViewActivity {
@@ -161,6 +196,8 @@ class ViewActivity {
     pointerPrefetch: 0, representativePair: 0, previewLargeFallback: 0, previewPreservedUrl: 0,
     regionalNeighborCached: 0, fallbackCached: 0, fallbackNearby: 0, fallbackRequested: 0,
     hoverReplayQueued: 0, hoverReplayBlocked: 0, hoverReplayDispatched: 0, hoverReplayCancelled: 0,
+    avoidedMissingAsset: 0, avoidedRepeatedFailure: 0, sdkFailureRemembered: 0,
+    missingPreviewOpened: 0, missingPreviewTargetAbsent: 0, missingPreview404: 0,
     previewMissingUrl: 0, previewNoFrame: 0, previewDetailsFailed: 0, previewNearbyFailed: 0,
     previewRateLimited: 0, previewTimedOut: 0, previewPendingMetadata: 0,
     previewMetadataRequest: 0, previewMetadataHit: 0, previewRequestReused: 0,
@@ -514,11 +551,63 @@ class ExplorationTrace {
   private timer?: number;
   private lastFrame?: number;
   private frameMode?: Mode;
-  private gaps: Span[] = [];
+  // Save context at observer delivery. Later activity must not erase an early stall.
+  private marks: { at: number; action: FrameAction; mode: Mode; graphics: number }[] = [];
+  private droppedAt = -Infinity;
+  private actionCounts: Partial<Record<FrameAction, number>> = {};
+  readonly frameAction = (action: FrameAction, graphics = 0) => {
+    if (this.stopped || !frameActions.includes(action)) return;
+    const at = performance.now();
+    if (this.marks.length >= 512) this.droppedAt = this.marks.shift()!.at;
+    this.marks.push({ at, action, mode: this.mode(), graphics: Number.isSafeInteger(graphics) && graphics > 0 ? graphics : 0 });
+    this.actionCounts[action] = (this.actionCounts[action] ?? 0) + 1;
+  };
+  private frameContext(start: number, end: number): FrameContext {
+    const actions: FrameContext['actions'] = [];
+    // Relative to the beginning of the interval. Exclude later observer activity.
+    for (let i = this.marks.length - 1; i >= 0; i--) {
+      const mark = this.marks[i];
+      if (mark.at < start - 500) break;
+      if (mark.at >= end) continue;
+      let row = actions.find(a => a.action === mark.action && a.mode === mark.mode);
+      if (!row) {
+        row = { action: mark.action, mode: mark.mode, before: 0, during: 0, lastOffsetMs: rounded(mark.at - start) };
+        actions.push(row);
+      }
+      if (mark.at < start) row.before++; else row.during++;
+      if (mark.graphics) row.graphics = (row.graphics ?? 0) + mark.graphics;
+    }
+    return { truncated: this.droppedAt >= start - 500, actions };
+  }
+  private calls: CallSpan[] = [];
+  private callStats: Partial<Record<SdkCall, { count: number; over16ms: number; maxMs: number }>> = {};
+  // Stop immediately on return, including a Promise return. Network and render
+  // waits belong to the existing asynchronous measurements.
+  readonly measureSync = <T>(action: SdkCall, run: () => T): T => {
+    if (this.stopped || !sdkCalls.includes(action)) return run();
+    const mode = this.mode(), start = performance.now();
+    try { return run(); }
+    finally {
+      const end = performance.now(), ms = end - start;
+      const stat = this.callStats[action] ??= { count: 0, over16ms: 0, maxMs: 0 };
+      stat.count++;
+      if (ms > 16) stat.over16ms++;
+      stat.maxMs = Math.max(stat.maxMs, rounded(ms));
+      if (ms >= 1) keep(this.calls, { action, start, end, mode }, 256);
+    }
+  };
+  private callsDuring(start: number, end: number) {
+    return this.calls.filter(c => c.start < end && c.end > start)
+      .map(c => ({ action: c.action, mode: c.mode, offsetMs: rounded(c.start - start),
+        durationMs: rounded(c.end - c.start), overlapMs: rounded(Math.min(end,c.end) - Math.max(start,c.start)) }))
+      .sort((a,b) => b.overlapMs - a.overlapMs).slice(0, 8);
+  }
+  private gaps: (Span & { widgetContext: FrameContext })[] = [];
   private animationObserver?: PerformanceObserver;
-  private animationFrames: {atMs: number; durationMs: number; blockingMs: number; renderMs: number; longestScriptMs: number; longestScriptSource: string; scriptOffset?: number; layoutMs: number; compileMs: number}[] = [];
+  private animationFrames: { sdk?: ReturnType<typeof sdkIdentity>; scriptStartMs?: number; invokerType?: string;
+    syncCalls: ReturnType<ExplorationTrace['callsDuring']>; widgetContext: FrameContext; atMs: number; durationMs: number; blockingMs: number; renderMs: number; longestScriptMs: number; longestScriptSource: string; scriptOffset?: number; layoutMs: number; compileMs: number}[] = [];
   private checkpoints: { atMs: number; mode: Mode; heapBytes: number | null }[] = [];
-  private tasks: Span[] = [];
+  private tasks: (Span & { widgetContext: FrameContext })[] = [];
   private work: Span[] = [];
   // Attribute only the first direct interactive use of actual speculative downloads.
   private unusedPrefetch = new WeakSet<ArrayBuffer>();
@@ -547,6 +636,7 @@ class ExplorationTrace {
       const now = performance.now();
       phases[stage] = rounded(now-previous);
       if (stage === 'sdkFull' || stage === 'sdkFallback' || stage === 'sdkScoped') {
+        this.frameAction('clickHitTestDone');
         detail.sdk = { start: previous, end: now, mode, kind: stage };
         if (source && ['fullNotes','fullPlaces','fullRouteGraphics','fullUnresolved','fullMissingLayer'].includes(source)) detail.reason = source;
       }
@@ -594,13 +684,24 @@ class ExplorationTrace {
           if (this.stopped) return;
           for (const entry of list.getEntries()) {
             const frame = entry as PerformanceEntry & {
-              blockingDuration: number; renderStart: number; scripts: readonly (PerformanceEntry & { sourceURL?: string; sourceCharPosition?: number; forcedStyleAndLayoutDuration?: number; executionStart?: number })[];
+              blockingDuration: number; renderStart: number; scripts: readonly (PerformanceEntry & { sourceURL?: string; sourceFunctionName?: string; invokerType?: string; sourceCharPosition?: number; forcedStyleAndLayoutDuration?: number; executionStart?: number })[];
             };
             if (frame.duration < 100 || frame.startTime < this.start) continue;
             const longest = frame.scripts.reduce<typeof frame.scripts[number] | undefined>(
               (best, script) => !best || script.duration > best.duration ? script : best, undefined);
-            // Retain numeric details and a fixed source category only. Script URLs and function names may contain user data.
+            // Keep the worst frames even during long sessions with frequent smaller stalls.
+            if (this.animationFrames.length >= 128) {
+              const shortest = this.animationFrames.reduce((a,b) => a.durationMs < b.durationMs ? a : b);
+              if (frame.duration <= shortest.durationMs) continue;
+              this.animationFrames.splice(this.animationFrames.indexOf(shortest), 1);
+            }
+            const invoker = longest?.invokerType;
             keep(this.animationFrames, {
+              sdk: sdkIdentity(longest?.sourceURL, longest?.sourceFunctionName),
+              invokerType: invoker && ['classic-script','module-script','event-listener','user-callback','resolve-promise','reject-promise'].includes(invoker) ? invoker : undefined,
+              scriptStartMs: longest ? rounded(longest.startTime - frame.startTime) : undefined,
+              syncCalls: this.callsDuring(frame.startTime, frame.startTime + frame.duration),
+              widgetContext: this.frameContext(frame.startTime, frame.startTime + frame.duration),
               atMs: rounded(frame.startTime - this.start), durationMs: rounded(frame.duration),
               blockingMs: rounded(frame.blockingDuration),
               renderMs: frame.renderStart ? rounded(frame.startTime + frame.duration - frame.renderStart) : 0,
@@ -669,7 +770,7 @@ class ExplorationTrace {
       if (gap > 50) f.over50ms++;
       if (gap > 100) {
         f.over100ms++;
-        keep(this.gaps, {start:this.lastFrame, end:time, mode, kind:'frame-gap'}, 128);
+        keep(this.gaps, {start:this.lastFrame, end:time, mode, kind:'frame-gap', widgetContext:this.frameContext(this.lastFrame,time)}, 128);
       }
       f.maxGapMs = Math.max(f.maxGapMs, rounded(gap));
     }
@@ -694,7 +795,7 @@ class ExplorationTrace {
   }
   task(start: number, duration: number) {
     if (Number.isFinite(start) && start >= this.start)
-      keep(this.tasks, { start, end: start+duration, kind: 'longtask', mode: this.mode() });
+      keep(this.tasks, { start, end: start+duration, kind: 'longtask', mode: this.mode(), widgetContext: this.frameContext(start,start+duration) });
   }
   private begin = (kind: string, start: number, invoked: number) => {
     const mode = this.mode(), { activity, tiles } = this.group(mode);
@@ -733,6 +834,8 @@ class ExplorationTrace {
     return {
       mark: (name: string, tile?: string) => {
         if (this.stopped) return;
+        if (kind === 'click-image' && name === 'moveTo') this.frameAction('viewerMove');
+        if (kind === 'click-image' && name === 'afterViewer') this.frameAction('viewerReturn');
         const now = performance.now();
         if (closed) return;
         if (opening) {
@@ -886,6 +989,9 @@ class ExplorationTrace {
       }
     }
     return {
+      sdkDiagnostics: { version: 1, minimumSpanMs: 1, syncCalls: Object.fromEntries(
+        Object.entries(this.callStats).map(([action, stats]) => [action, { ...stats }])) },
+      frameDiagnostics: { lookbackMs: 500, actionCounts: { ...this.actionCounts } },
       representativeHistory: Array.from(this.tileHistory.values(), item => ({ ...item })),
       representativeSizes: this.representativeSizes.map(sample => ({ ...sample })),
       recovery: totals.recovery, sdkErrors: totals.sdkErrors, openingFailures: totals.openingFailures, previewReuse: totals.previewReuse,
@@ -917,10 +1023,10 @@ class ExplorationTrace {
           return { ...frame, overlappingOperations: [...new Set(operations.map(span => span.kind))] };
         }),
       longestFrameGaps: this.gaps.slice().sort((a,b) => (b.end-b.start)-(a.end-a.start)).slice(0,12)
-        .map(g => ({ ...time(g), retainedLongTasksOverlapping: this.tasks.filter(t => overlaps(t,g)).length,
+        .map(g => ({ ...time(g), widgetContext: g.widgetContext, retainedLongTasksOverlapping: this.tasks.filter(t => overlaps(t,g)).length,
           overlappingOperations: [...new Set(this.work.filter(w => overlaps(w,g)).map(w => w.kind))] })),
       longestPageTasks: this.tasks.slice().sort((a,b) => (b.end-b.start)-(a.end-a.start)).slice(0,12)
-        .map(t => ({ ...time(t), overlappingOperations: [...new Set(this.work.filter(w=>overlaps(w,t)).map(w=>w.kind))] })),
+        .map(t => ({ ...time(t), widgetContext: t.widgetContext, overlappingOperations: [...new Set(this.work.filter(w=>overlaps(w,t)).map(w=>w.kind))] })),
       heapCheckpoints: this.checkpoints.map(c => ({ ...c })),
     };
   }
@@ -947,6 +1053,8 @@ export class SequenceDiagnostics {
   get pointerTiming() { return this.trace?.pointerTiming; }
   get reportRegionalTiming() { return this.trace?.reportTileTiming; }
   get reportPointTiming() { return this.trace?.reportTileTiming; }
+  get measureSync() { return this.trace?.measureSync; }
+  get frameAction() { return this.trace?.frameAction; }
   get reportPick() { return this.trace?.reportPick; }
   beginPick(start: number) { return this.trace?.beginPick(start); }
   private entry: object | null = null;

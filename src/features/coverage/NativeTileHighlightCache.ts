@@ -17,11 +17,17 @@ export class NativeTileHighlightCache<L extends NativeHighlightLayer> {
   setSelectedVisible(visible: boolean): void {
     this.selectedVisible = visible;
     for (const [key, entry] of this.entries) {
-      if (entry.role === 'selected') entry.layer.visible = visible && key === this.selectedKey;
+      if (entry.role === 'selected') this.setVisibility(entry.layer, visible && key === this.selectedKey);
     }
   }
 
-  private pendingHover: { timer: ReturnType<typeof setTimeout>; resolve: () => void } | null = null;
+  private setVisibility(layer: L, visible: boolean): void {
+    if (layer.visible !== visible) layer.visible = visible;
+  }
+
+  get hasPendingHover(): boolean { return this.pendingHover !== null; }
+
+  private pendingHover: { key: string; work: Promise<void>; timer: ReturnType<typeof setTimeout>; resolve: () => void } | null = null;
 
   constructor(private host: NativeHighlightHost<L>, private style: any, private coldHoverDelay = 0) {}
 
@@ -34,21 +40,25 @@ export class NativeTileHighlightCache<L extends NativeHighlightLayer> {
 
   show(role: 'selected' | 'hover', sequenceId: string | null): void | Promise<void> {
     const key = sequenceId ? `${role}:${sequenceId}` : null;
+    if (role === 'hover' && this.pendingHover?.key === key) return this.pendingHover.work;
     if (role === 'selected') this.selectedKey = key;
     const visible = role === 'hover' || this.selectedVisible;
-    for (const [entryKey, entry] of this.entries) if (entry.role === role) entry.layer.visible = visible && entryKey === key;
+    for (const [entryKey, entry] of this.entries) if (entry.role === role) this.setVisibility(entry.layer, visible && entryKey === key);
     if (role === 'hover') {
       this.cancelPendingHover();
       // Avoid attaching native layers for sequences briefly crossed by the pointer.
       if (key && sequenceId && this.coldHoverDelay > 0 && !this.entries.has(key)) {
-        return new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            this.pendingHover = null;
-            try { this.showNow(role, key, sequenceId, visible); resolve(); }
-            catch (error) { reject(error); }
-          }, this.coldHoverDelay);
-          this.pendingHover = { timer, resolve };
-        });
+        let resolve!: () => void;
+        let reject!: (error: unknown) => void;
+        const work = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
+        const timer = setTimeout(() => {
+          if (this.pendingHover?.work !== work) return;
+          this.pendingHover = null;
+          try { this.showNow(role, key, sequenceId, visible); resolve(); }
+          catch (error) { reject(error); }
+        }, this.coldHoverDelay);
+        this.pendingHover = { key, work, timer, resolve };
+        return work;
       }
     }
     if (key && sequenceId) this.showNow(role, key, sequenceId, visible);
@@ -68,10 +78,10 @@ export class NativeTileHighlightCache<L extends NativeHighlightLayer> {
             : { [layer.type === 'line' ? 'line-color' : 'circle-color']: '#0000ff' }) },
         }));
       const layer = this.host.create({ ...this.style, layers }, `mapillary-cached-${role}-${sequenceId}`);
-      try { this.host.attach(layer); } catch (error) { layer.destroy(); throw error; }
+      try { this.setVisibility(layer, visible); this.host.attach(layer); } catch (error) { layer.destroy(); throw error; }
       entry = { layer, role };
     }
-    this.entries.set(key, entry); entry.layer.visible = visible;
+    this.entries.set(key, entry);
     const roleKeys = [...this.entries].filter(([, entry]) => entry.role === role).map(([key]) => key);
     while (roleKeys.length > 2) {
       const oldest = roleKeys.shift()!, retired = this.entries.get(oldest)!;

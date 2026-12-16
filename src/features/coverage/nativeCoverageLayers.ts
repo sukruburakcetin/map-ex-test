@@ -39,18 +39,37 @@ export function replaceNativeCoverage(
   host.refreshTurbo();
 }
 
+/** Insert in the same order used by orderCoverageLayers so existing highlights stay put. */
+export function nativeHighlightIndex(map: __esri.Map, base: __esri.Layer | null | undefined, selected: boolean): number | undefined {
+  const index = base ? map.layers.indexOf(base) : -1;
+  if (index < 0) return undefined;
+  let next = index + 1;
+  if (selected) {
+    while (next < map.layers.length && map.layers.getItemAt(next).id.startsWith('mapillary-cached-hover-')) next++;
+  }
+  return next;
+}
+
 /** Keep the Mapillary stack near its existing map position and active sequence markers above it. */
-export function orderCoverageLayers(map: __esri.Map, activeSequenceLayer: () => __esri.Layer | undefined): void {
+export function orderCoverageLayers(map: __esri.Map, activeSequenceLayer: () => __esri.Layer | undefined,
+  onReorder?: () => void): void {
+  const move = (layer: __esri.Layer, index: number) => {
+    // Consult the live collection because each prior move can shift other slots.
+    if (map.layers.indexOf(layer) === index) return;
+    onReorder?.();
+    map.reorder(layer, index);
+  };
   const raiseSequence = () => {
     const layer = activeSequenceLayer();
-    if (layer && map.layers.includes(layer)) map.reorder(layer, map.layers.length - 1);
+    if (layer && map.layers.includes(layer)) move(layer, map.layers.length - 1);
   };
   raiseSequence();
 
+  const currentLayers = map.layers.toArray();
   const desiredIds = [
     LAYER_IDS.COVERAGE_VT,
-    ...map.layers.toArray().filter(layer => layer.id.startsWith("mapillary-cached-hover-")).map(layer => layer.id),
-    ...map.layers.toArray().filter(layer => layer.id.startsWith("mapillary-cached-selected-")).map(layer => layer.id),
+    ...currentLayers.filter(layer => layer.id.startsWith("mapillary-cached-hover-")).map(layer => layer.id),
+    ...currentLayers.filter(layer => layer.id.startsWith("mapillary-cached-selected-")).map(layer => layer.id),
     "mapillary-tile-hover",
     "mapillary-tile-selected",
     LAYER_IDS.TRAFFIC_SIGNS_VT,
@@ -64,11 +83,10 @@ export function orderCoverageLayers(map: __esri.Map, activeSequenceLayer: () => 
     .filter((layer): layer is __esri.Layer => !!layer && map.layers.includes(layer));
   if (desiredLayers.length < 2) return;
 
-  const currentLayers = map.layers.toArray();
   const currentIndices = desiredLayers.map(layer => currentLayers.indexOf(layer)).filter(index => index >= 0);
   if (currentIndices.length === 0) return;
 
   const baseIndex = Math.min(...currentIndices);
-  desiredLayers.forEach((layer, offset) => map.reorder(layer, baseIndex + offset));
+  desiredLayers.forEach((layer, offset) => move(layer, baseIndex + offset));
   raiseSequence();
 }

@@ -87,7 +87,7 @@ export function clearImageryHoverCardCache(host: HTMLElement | null | undefined,
  * Same-image enrichment keeps the existing loading/decoded image; target changes
  * never borrow another target's pixels. A pixel-budgeted host-owned decoded-image cache makes exact revisits immediate.
  */
-export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDate?: unknown, loading = false, l10n: Presentation = englishPresentation, onSettled?: () => void, notice?: string, onThumbnailShown?: () => void, thumbnailLabel?: string, report?: (event: string) => void): void {
+export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDate?: unknown, loading = false, l10n: Presentation = englishPresentation, onSettled?: () => void, notice?: string, onThumbnailShown?: () => void, thumbnailLabel?: string, report?: (event: string) => void, unavailable = false): void {
   const id = data?.id == null ? '' : String(data.id);
   const url = typeof data?.thumb_256_url === 'string' ? data.thumb_256_url : '';
   const previous = retainedHoverImages.get(host);
@@ -139,7 +139,7 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
   l10n.bind(label,"textContent",()=>raw && Number.isFinite(captured.getTime()) ? l10n.date(captured,{ year: 'numeric', month: 'short', day: 'numeric' }) : loading ? l10n.text("Preparing preview") : l10n.text("Capture date unavailable"));
   date.appendChild(icon); date.appendChild(label); host.appendChild(date);
   if (!url) report?.(loading ? 'previewPendingMetadata' : 'previewMissingUrl');
-  const preview = doc.createElement('div'); Object.assign(preview.style, styles.preview); l10n.bind(preview,"textContent",()=>loading || data?.thumb_256_url ? l10n.text("Loading preview…") : l10n.text("Preview unavailable")); host.appendChild(preview);
+  const preview = doc.createElement('div'); Object.assign(preview.style, styles.preview); l10n.bind(preview,"textContent",()=>loading || data?.thumb_256_url ? l10n.text("Loading preview…") : unavailable ? l10n.text("This image is unavailable. Choose another point.") : l10n.text("Preview unavailable")); host.appendChild(preview);
   if (data?.thumb_256_url) {
     report?.(reuse ? 'thumbnailLiveReuse' : recalled ? 'thumbnailRestored' : 'thumbnailSourceSet');
     const image = reuse ? previous!.image : recalled || doc.createElement('img');

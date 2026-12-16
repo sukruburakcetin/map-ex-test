@@ -10,7 +10,7 @@ import { transitionFullscreen } from '../features/lifecycle/fullscreenTransition
 import { cleanupWidgetEnvironment, unmountWidget, type WidgetTeardownHost } from '../features/lifecycle/widgetTeardown';
 import { reconcileWidgetUpdate, type WidgetUpdateHost } from '../features/lifecycle/widgetUpdate';
 import { mountWidget, disposeWidgetStartup, type WidgetStartupHost } from '../features/lifecycle/widgetStartup';
-import { openSequence, type SequenceOpeningHost, type OpeningState } from '../features/imagery/sequenceOpening';
+import { CaptureAvailability, openSequence, type SequenceOpeningHost, type OpeningState } from '../features/imagery/sequenceOpening';
 import { bindViewerEvents, type ViewerEventsHost } from '../features/imagery/viewerEventBinding';
 import { briefPanoramaTilt, panoramaOrbitOffset, panoramaSceneHeading, sceneHeadingChanged } from '../features/imagery/panoramaSceneOrientation';
 import type { ViewerImageTrackingHost } from '../features/imagery/viewerImageTracking';
@@ -143,7 +143,7 @@ import {
   lonLatToWebMercator,
 } from "../utils/geoUtils";
 import { nativeCoverageStyle, type CoverageQualityBand } from "../features/coverage/nativeCoverageStyle";
-import { orderCoverageLayers, replaceNativeCoverage } from "../features/coverage/nativeCoverageLayers";
+import { nativeHighlightIndex, orderCoverageLayers, replaceNativeCoverage } from "../features/coverage/nativeCoverageLayers";
 import { organizationFilterId } from "../utils/organizationFilter";
 import { OrganizationNameLookup } from "../features/coverage/organizationNameLookup";
 import { enuToWgs84, discoverPointCloudCatalog, clusterKey, loadPointCloud, PointCloudClusterCache, diffPointCloudFeatures, summarizePointCloud, pointCloudDisplayExpression, buildPointCloudPly, buildPointCloudLas } from "../utils/pointCloudUtils";
@@ -1467,6 +1467,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     });
   }
   private _cameraCone: CameraConeGraphics<__esri.Graphic, __esri.GraphicsLayer, __esri.MapView | __esri.SceneView> | null = null;
+  private readonly _captureAvailability = new CaptureAvailability();
   private _turboMetadataCache = new TurboMetadataCache<any>();
   private _turboTileCache = new TurboTileCache();
   private _turboIndexCache = new TurboIndexCache();
@@ -1922,6 +1923,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private _turboHoverAnchor: HTMLDivElement | null = null;
   private _turboHoverBearing: HoverBearingSector | null = null;
   private _coverageAlignmentDiagnostic: NativeCoverageAlignmentDiagnostic | null = null;
+  private _nativeHighlightCache: NativeTileHighlightCache<__esri.VectorTileLayer> | null = null;
   private readonly _nativeSequenceSelection = new TileSequenceHighlights();
   private _activeSequenceOverlay: ActiveSequenceOverlay<__esri.GraphicsLayer, __esri.Graphic, __esri.MapView | __esri.SceneView> | null = null;
   private _lastHoveredTurboOid: string | number | null = null;
@@ -2608,6 +2610,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       get currentImageBearing() { return widget._currentImageBearing; },
       get detectionAbort() { return widget._detectionAbort; },
       reportHiddenOpening: () => widget._sequenceDiagnostics?.reportHiddenOpening?.(),
+      retryImageMessage: () => widget._t('appNearbyImageryCouldNotOpenChooseAnotherImagePoint'),
+      availability: widget._captureAvailability,
+      missingPreview: id => {
+        const entry = widget._turboMetadataCache?.get(id);
+        return entry?.__hoverBearingLoaded === true && String(entry.id) === id && !entry.thumb_256_url;
+      },
+      reportAvailability: event => widget._sequenceDiagnostics?.reportPick?.(event),
       recoveryBlocked: () => graphCooldownActive(widget.accessToken) || widget._sharedNotesDisposed,
       get imageSequenceTiming() { return widget._imageSequenceTiming; },
       set imageSequenceTiming(value) { widget._imageSequenceTiming = value; },
@@ -2910,11 +2919,22 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         const p = this.getCoverageDisplayPosition(String(image.id), image.lon, image.lat);
         this.drawPointWithoutRemoving(p.lon, p.lat, [0, 0, 255, 1], sequenceId, image.id, batch);
         if (batch.length >= 16 || performance.now() >= deadline) {
-          if (batch.length) this.ensureActiveSequenceLayer(view).addMany(batch); batch = [];
+          if (batch.length) {
+            this._sequenceDiagnostics?.frameAction?.('routeGraphics', batch.length);
+            const measure = this._sequenceDiagnostics?.measureSync;
+            if (measure) measure('addGraphics', () => this.ensureActiveSequenceLayer(view).addMany(batch));
+            else this.ensureActiveSequenceLayer(view).addMany(batch);
+          }
+          batch = [];
           await yieldSequenceWork(controller.signal); deadline = performance.now() + 3;
         }
       }
-      if (current() && batch.length) this.ensureActiveSequenceLayer(view).addMany(batch);
+      if (current() && batch.length) {
+        this._sequenceDiagnostics?.frameAction?.('routeGraphics', batch.length);
+        const measure = this._sequenceDiagnostics?.measureSync;
+        if (measure) measure('addGraphics', () => this.ensureActiveSequenceLayer(view).addMany(batch));
+        else this.ensureActiveSequenceLayer(view).addMany(batch);
+      }
       if (current()) this.announceNearbyFrames();
     } catch (error) { if (current()) console.warn('[Mapillary sequence] Could not draw nearby route markers:', error); }
   }
@@ -3212,7 +3232,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   /** Retry the saved selection target using the normal selection pipeline and its current ownership checks. */
   private async retrySelectedImage() {
     const target = this._selectionRetry;
-    if (target) await this.loadSequenceById(target.sequenceId, target.imageId, target.clickPoint, !!target.nearestToClick, !!target.nearestToClick);
+    if (!target) return;
+    // Explicit retry bypasses only this capture's short-lived hint.
+    this._captureAvailability?.forget(String(target.imageId));
+    await this.loadSequenceById(target.sequenceId, target.imageId, target.clickPoint, !!target.nearestToClick, !!target.nearestToClick);
   }
 
   /**
@@ -3335,6 +3358,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     this._backgroundRequests?.clear(); this._backgroundRequests?.setPaused(false);
     this._sequenceDemand.clear(); this._userPaused = true;
     this._sequencePerformance?.playbackFrame(false);
+    this._captureAvailability?.clear();
     this._sequenceRequests?.dispose(); this.sequenceCoordsCache = {}; this._selectionRetry = null;
     this._liveSequenceFrames.clear(); this._liveFrameDetails.clear(); this.clearActiveSequenceLayer();
     this._timeTravelAvailability?.clear(); this._cachedSequencePreview?.clear();
@@ -4545,7 +4569,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       settled?.(false);
     };
     try {
-      void Promise.resolve(view.goTo(target, options)).then(() => settled?.(current())).catch(failed);
+      this._sequenceDiagnostics?.frameAction?.('viewGoTo');
+      const measure = this._sequenceDiagnostics?.measureSync;
+      const navigation = measure ? measure('viewGoTo', () => view.goTo(target, options)) : view.goTo(target, options);
+      void Promise.resolve(navigation).then(() => settled?.(current())).catch(failed);
     } catch (error) { failed(error); }
   }
 
@@ -4770,7 +4797,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         await this._symbolPick.done;
         if (!current()) return null;
       }
-      const work = view.hitTest(screen, { include }).catch(() => null);
+      this._sequenceDiagnostics?.frameAction?.('symbolHitTest');
+      const measure = this._sequenceDiagnostics?.measureSync;
+      const work = (measure ? measure('symbolHitTest', () => view.hitTest(screen, { include })) : view.hitTest(screen, { include })).catch(() => null);
       const request = { view, done: work.then(() => undefined) };
       this._symbolPick = request;
       const response = await work;
@@ -5001,10 +5030,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private enforceMapillaryLayerOrder(view?: __esri.MapView | __esri.SceneView) {
     const targetView = view ?? this.state.jimuMapView?.view;
     if (!targetView?.map) return;
-    orderCoverageLayers(targetView.map, () => {
+    const report = this._sequenceDiagnostics?.frameAction;
+    report?.('layerOrder');
+    const order = () => orderCoverageLayers(targetView.map, () => {
       const overlay = this._activeSequenceOverlay;
       return overlay?.view === targetView ? overlay.layer : undefined;
-    });
+    }, report ? () => report('layerReorder') : undefined);
+    const measure = this._sequenceDiagnostics?.measureSync;
+    if (measure) measure('orderLayers', order);
+    else order();
   }
 
   // #endregion COVERAGE LAYERS
@@ -5409,14 +5443,25 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const native = view.type === '3d' ? new NativeTileHighlightCache<__esri.VectorTileLayer>({
       create: (style, id) => new this.ArcGISModules.VectorTileLayer({ style, id, listMode: 'hide' }),
       attach: layer => {
-        const baseIndex = this.turboCoverageLayer ? view.map.layers.indexOf(this.turboCoverageLayer) : -1;
-        view.map.add(layer, baseIndex < 0 ? undefined : baseIndex + 1);
+        const index = nativeHighlightIndex(view.map, this.turboCoverageLayer, layer.id.startsWith('mapillary-cached-selected-'));
+        this._sequenceDiagnostics?.frameAction?.('nativeAttach');
+        const measure = this._sequenceDiagnostics?.measureSync;
+        if (measure) measure('attachHighlight', () => view.map.add(layer, index));
+        else view.map.add(layer, index);
         this.enforceMapillaryLayerOrder(view);
       },
-      remove: layer => { if (view.map?.layers.includes(layer)) view.map.remove(layer); },
+      remove: layer => {
+        if (view.map?.layers.includes(layer)) {
+          this._sequenceDiagnostics?.frameAction?.('nativeRemove');
+          const measure = this._sequenceDiagnostics?.measureSync;
+          if (measure) measure('removeHighlight', () => view.map.remove(layer));
+          else view.map.remove(layer);
+        }
+      },
     }, { version: 8, sources: { turbo: { type: 'vector', tiles: [`${TILE_URLS.COVERAGE}?access_token=${this.accessToken}`], minzoom: 0, maxzoom: 14 } }, layers: styles }, 80) : null;
     const selectedVisible = () => this.explorerLayerVisible('sequence');
     native?.setSelectedVisible(selectedVisible());
+    this._nativeHighlightCache = native;
     this._nativeSequenceSelection.bind({
       setSelectedVisible: visible => {
         native?.setSelectedVisible(visible);
@@ -5467,10 +5512,22 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         const previous = layer.graphics.toArray(), existing = new Set(previous);
         const removed = previous.filter(graphic => !wanted.has(graphic));
         const added = graphics.filter(graphic => !existing.has(graphic));
-        if (removed.length) layer.removeMany(removed);
-        if (added.length) layer.addMany(added);
+        if (removed.length || added.length) this._sequenceDiagnostics?.frameAction?.(role === 'hover' ? 'hoverGraphics' : 'selectedGraphics', removed.length + added.length);
+        const measure = this._sequenceDiagnostics?.measureSync;
+        if (removed.length) {
+          if (measure) measure('removeGraphics', () => layer.removeMany(removed));
+          else layer.removeMany(removed);
+        }
+        if (added.length) {
+          if (measure) measure('addGraphics', () => layer.addMany(added));
+          else layer.addMany(added);
+        }
       },
-      dispose: () => { native?.dispose(); for (const layer of Object.values(layers)) if (layer) { view.map?.remove(layer); layer.destroy(); } },
+      dispose: () => {
+        if (this._nativeHighlightCache === native) this._nativeHighlightCache = null;
+        native?.dispose();
+        for (const layer of Object.values(layers)) if (layer) { view.map?.remove(layer); layer.destroy(); }
+      },
       warn: error => console.warn('[Mapillary] Tile highlight failed:', error),
     });
   }
@@ -5611,7 +5668,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       // the next request cannot mistake the previous committed style for this one.
       this._loadedTurboFiltersKey = "";
       this._nativeSequenceSelection.detach();
-      await layer.loadStyle(style as any);
+      const measure = this._sequenceDiagnostics?.measureSync;
+      const coverageLayer = layer;
+      if (measure) await measure('coverageStyle', () => coverageLayer.loadStyle(style as any));
+      else await coverageLayer.loadStyle(style as any);
       if (!current()) return;
       this.bindTileSequenceHighlights(view, style.layers);
       this.updateNativeSequenceSelection();
@@ -5713,6 +5773,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (this.state.showIntro && introCoverageAttached()) this.checkFiltersLoaded();
       }, updating => {
         if (!current()) return;
+        this._sequenceDiagnostics?.frameAction?.(updating ? 'coverageBusy' : 'coverageReady');
         if (updating) {
           cause = firstCause ?? (navigation() ? 'nativeNavigation' : 'nativeStationary');
           if (cause !== 'nativeStationary' || !layer.visible || !this._coverageTilePrefetch.protectRedraw?.())
@@ -5745,7 +5806,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         }
       });
       const movement = view.watch("stationary", (stationary: boolean) => {
+        this._sequenceDiagnostics?.frameAction?.(stationary ? 'navigationEnd' : 'navigationStart');
         if (!stationary && current()) {
+          // Clear the owner's target too, so returning to the same sequence can schedule it again.
+          if (view.type === '3d' && this._nativeHighlightCache?.hasPendingHover) {
+            this._sequenceDiagnostics?.frameAction?.('nativeHoverCancelled');
+            void this.highlightSequenceOnVTL(null);
+          }
           if (layerView.updating && cause === 'nativeStationary') {
             cause = 'nativeNavigation';
             publishCoverageStatus();
@@ -5791,13 +5858,20 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private async getSequenceTileIndex(buffer: ArrayBuffer, signal: AbortSignal, highlight = false) {
     const before = this._sequenceTileIndex.stats;
     const timing = this._sequencePerformance?.begin('sequence-index');
+    this._sequenceDiagnostics?.frameAction?.('indexRequest');
     const pending = this._sequenceTileIndex.get(buffer, bytes => new VectorTile(new Pbf(new Uint8Array(bytes))), signal, highlight);
     const built = this._sequenceTileIndex.stats.builds > before.builds;
-    if (built) this._sequencePerformance?.count('indexBuilds');
+    if (built) {
+      this._sequenceDiagnostics?.frameAction?.('indexBuild');
+      this._sequencePerformance?.count('indexBuilds');
+    }
     else if (this._sequenceTileIndex.stats.hits > before.hits) this._sequencePerformance?.count('indexHits');
     try {
       const index = await pending;
-      if (built) timing?.finish();
+      if (built) {
+        this._sequenceDiagnostics?.frameAction?.('indexReady');
+        timing?.finish();
+      }
       return index;
     } finally { timing?.cancel(); }
   }
@@ -6692,7 +6766,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const layers = [this._pointCloudMapLayer?.layer, this.mapillaryObjectsFeatureLayer, this.mapillaryTrafficSignsFeatureLayer, ...(this._places?.hoverLayers || [])].filter(Boolean) as __esri.Layer[];
     if (!layers.length) return { results: [] };
     try {
-      return await view.hitTest(screen, { include: layers });
+      this._sequenceDiagnostics?.frameAction?.('hoverHitTest');
+      const measure = this._sequenceDiagnostics?.measureSync;
+      return await (measure ? measure('hoverHitTest', () => view.hitTest(screen, { include: layers })) : view.hitTest(screen, { include: layers }));
     } catch (err) {
       this.log("[Hover] Feature hit test failed", err);
       return { results: [] }; // A different layer's failure must not disable Turbo hover.
@@ -6843,7 +6919,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (!exactRecorded) { recordPointer(frameTarget?.adaptiveId ? 'adaptive' : 'exact'); exactRecorded = true; }
         thumbnailTiming?.finish();
         totalTiming?.finish();
-      }, undefined, this._sequenceDiagnostics?.reportPick);
+      }, undefined, this._sequenceDiagnostics?.reportPick,
+      !loading && !data?.thumb_256_url && !!this._captureAvailability?.reason(String(data?.id)));
     };
     const present = (previewId: string, data: any, fallbackDate: any) => {
       if (!isCurrent()) return;
@@ -6988,8 +7065,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         const responseData = await (promoted && fallbackData ? fallbackData : requestPreviewMetadata(previewId, controller.signal));
         if (!isCurrent()) return;
         const data = mergeHoverBearingMetadata(cached, responseData, previewId);
+        this._captureAvailability?.observe(previewId, responseData);
         metadataTiming?.finish();
-        this._turboMetadataCache.set(previewId, data);
+        // A valid Graph response without artwork can still supply the bearing.
+        // Recheck on a later hover without polling or blocking an explicit open.
+        this._turboMetadataCache.set(previewId, data, data.thumb_256_url ? undefined : 30000);
         present(previewId, data, fallbackDate);
       } catch (error) {
         if (!isCurrent()) return;
@@ -7105,6 +7185,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     this.setState({ coverageFrameResolving: false });
     this._nativeSequenceSelection.detach();
     this._sequenceDiagnostics?.reportPick?.('metadataCleared');
+    this._captureAvailability?.clear();
     this._turboMetadataCache.clear();
     this._representativePickCache?.clear();
     this.clearTurboHoverDetails();
@@ -9944,6 +10025,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       }), 4000),
       view,
       prepare: evt => this.prepareMapClick(view, evt),
+      measureSync: this._sequenceDiagnostics?.measureSync,
       beginPick: start => this._sequenceDiagnostics?.beginPick?.(start),
       reportPick: this._sequenceDiagnostics?.reportPick,
       holdFramePriority: signal => this._backgroundRequests?.holdForeground(signal),

@@ -9,7 +9,7 @@ function setup(cached,status=200){
  const cache=new TurboMetadataCache(32,300000,()=>time);if(cached)cache.set('A',cached);
  const schedule=(fn,delay)=>{const id=++nextTimer;timers.push({id,fn,delay});return id;};
  const cancel=id=>{const timer=timers.find(t=>t.id===id);if(timer)timer.cancelled=true;};
- const Runtime=new Function('performance','clearTimeout','hoverBearingImageId','distanceMeters','needsHoverBearingMetadata','mergeHoverBearingMetadata','hoverPreviewBearing','HoverBearingSector','setTimeout','fetch','renderImageryHoverCard','positionImageryHoverCard','GRAPH_API','TURBO_LIMITS','ZOOM',compile('class Runtime{'+method+'}')+';return Runtime')({now:()=>time},cancel,targetModule.exports.hoverBearingImageId,()=>0,...Object.values(helpers.exports),class{show(...args){shows.push(args)}clear(){}},schedule,async url=>{urls.push(url);calls++;return{ok:status===200,status,json:()=>respond()}},(...args)=>cards.push(args),()=>{},{BASE:'https://example.com'},{hoverDetailsDelayMs:1},{TILE_FETCH:14});
+ const Runtime=new Function('performance','clearTimeout','hoverBearingImageId','distanceMeters','needsHoverBearingMetadata','mergeHoverBearingMetadata','hoverPreviewBearing','HoverBearingSector','setTimeout','graphRequest','hasDecodedHoverImage','renderImageryHoverCard','positionImageryHoverCard','GRAPH_API','TURBO_LIMITS','ZOOM',compile('class Runtime{'+method+'}')+';return Runtime')({now:()=>time},cancel,targetModule.exports.hoverBearingImageId,()=>0,...Object.values(helpers.exports),class{show(...args){shows.push(args)}clear(){}},schedule,async (_,url)=>{urls.push(url);calls++;return{ok:status===200,status,json:()=>respond()}},()=>false,(...args)=>cards.push(args),()=>{},{BASE:'https://example.com'},{hoverDetailsDelayMs:1},{TILE_FETCH:14});
  const w=new Runtime();w._owned=value=>value;w.state={turboModeActive:true,jimuMapView:{view:{container:{getBoundingClientRect:()=>({})}}}};w.accessToken='test';w._liveSequenceFrames={complete:null};w._hoverBearingHints=new targetModule.exports.HoverBearingHintCache();w.getTurboOrganizationId=()=>undefined;w.runSequenceBackground=(fn,signal)=>fn(signal);w.tooltipDiv={};w._turboMetadataCache=cache;w._turboHoverAnchor={};w._lastBearing=287;
  w.clearTurboHoverDetails=()=>{w._turboHoverInfoAbort?.abort();cancel(w._hoverTimeout);w._coverageFrameHoverTarget=null};w.showTurboHover=()=>pulses++;w.highlightSequenceOnVTL=()=>{};w.prepareCoverageFrameHover=()=>{};w._coverageSelectionTargets={hover(){}};w.coverageSelectionContext=()=>({});
  const graphic={attributes:{image_id:'A',turbo_representative:true},geometry:{}};
@@ -159,7 +159,7 @@ for(const order of ['pending','complete','cancelled'])test('regional fallback sh
  const flush=()=>new Promise(r=>setImmediate(r));
  x.w.updateTurboHover(x.graphic,0,0);
  const main=x.run();await flush();
- assert.equal(x.timers[0].delay,750);
+ assert.equal(x.timers[0].delay,1150);
  const fallback=x.run();await flush();
  assert.equal(x.calls(),1);
  const data={id:'123',thumb_256_url:'https://example.test/a',sequence:'sequence',computed_compass_angle:13};
@@ -247,15 +247,35 @@ test('HTTP 400 retains numeric Graph codes only',async()=>{
  assert.equal(x.calls(),1);
 });
 
-test('cached regional fallback keeps its 450 ms deadline without fetching',async()=>{
+test('cached regional fallback keeps its 250 ms deadline without fetching',async()=>{
  const x=setup();regional(x);x.graphic.attributes.image_id='123';
  x.cache.set('123',{id:'123',thumb_256_url:'cached'});
  let frame;
  x.w.ensureCoverageFrameLookup=()=>({resolve:()=>new Promise(r=>{frame=r})});
  x.w.updateTurboHover(x.graphic,0,0);
  const main=x.run();await new Promise(r=>setImmediate(r));
- assert.equal(x.timers[0].delay,300);
+ assert.equal(x.timers[0].delay,100);
  await x.run();assert.equal(x.calls(),0);
  assert.equal(x.cards.at(-1)[1].id,'123');
  x.w.clearTurboHoverDetails();frame('B');await main;
+});
+
+test('missing artwork expires independently and rechecks only on another hover',async()=>{
+ const x=setup();
+ const visit=async()=>{x.w._currentHoveredFeatureId=null;x.w.updateTurboHover(x.graphic,0,0);await x.run()};
+ await visit();assert.equal(x.calls(),1);
+ x.advance(29000);await visit();assert.equal(x.calls(),1);
+ x.advance(2000);assert.equal(x.calls(),1);
+ x.response(async()=>({id:'A',thumb_1024_url:'restored'}));
+ await visit();assert.equal(x.calls(),2);assert.equal(x.cache.get('A').thumb_256_url,'restored');
+ x.advance(31000);await visit();assert.equal(x.calls(),2);
+});
+
+test('a current missing standard preview forwards exact evidence with no extra Graph request',async()=>{
+ const x=setup(),observations=[];
+ x.w._captureAvailability={observe:(...args)=>observations.push(args),reason:()=> 'metadata'};
+ const data={id:'A',is_pano:false,thumb_256_url:null,thumb_1024_url:null};
+ x.response(async()=>data);x.w.updateTurboHover(x.graphic,0,0);await x.run();
+ assert.equal(x.calls(),1);assert.deepEqual(observations,[['A',data]]);
+ assert.equal(x.cards.at(-1)[10],true);
 });

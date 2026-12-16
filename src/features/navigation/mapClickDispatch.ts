@@ -41,6 +41,7 @@ export interface MapClickHost {
   holdFramePriority?(signal: AbortSignal): () => void;
   retainFrame?(sequence: string, location: { lon: number; lat: number }): (() => void) | undefined;
   reportPick?(event: string): void;
+  measureSync?<T>(action: 'clickHitTest' | 'scopedHitTest', run: () => T): T;
   beginPick?(start: number): ((stage: string, source?: string) => void) | undefined;
   prepare(event: __esri.ViewClickEvent): PreparedMapClick | undefined;
   readonly currentView: ClickView | undefined;
@@ -123,9 +124,11 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
   // Solar arrows and text labels are decorative. Exclude the layer from SDK
   // picking so SceneView does not calculate CIM text glyph bounds for them.
   const solarOverlayLayer = host.solarOverlayLayer;
-  const hitTest = () => solarOverlayLayer
+  const fullHitTest = () => solarOverlayLayer
     ? view.hitTest(evt, { exclude: [solarOverlayLayer] })
     : view.hitTest(evt);
+  const measure = host.measureSync;
+  const hitTest = measure ? () => measure('clickHitTest', fullHitTest) : fullHitTest;
 
   // FIELD NOTES: annotation mode intercepts the click before anything else
   if (host.isAnnotationMode) {
@@ -190,7 +193,8 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
       sdkStage = 'sdkScoped';
       // Keep SDK ordering among competing layers. Fall back for older SDKs.
       try {
-        return view.hitTest(evt, { include }).catch(error => {
+        const result = measure ? measure('scopedHitTest', () => view.hitTest(evt, { include })) : view.hitTest(evt, { include });
+        return result.catch(error => {
           if (!clickCurrent() || !coverageClickCurrent()) throw error;
           sdkStage = 'sdkFallback';
           return hitTest();

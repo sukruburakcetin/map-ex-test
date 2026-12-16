@@ -35,6 +35,35 @@ type Timing = ReturnType<SequencePerformance['begin']>;
 type Retry = { sequenceId: string; imageId: string; clickPoint?: { lon: number; lat: number }; nearestToClick?: boolean };
 type Cancellable = { cancel(): void };
 
+/** Session-only hints. A preview by itself cannot establish viewer availability.
+ * The SDK uses 2048 for panoramas, which the hover query deliberately omits. */
+export class CaptureAvailability {
+  private entries = new Map<string, { until: number; reason: 'metadata' | 'sdk' }>();
+  constructor(private readonly now = Date.now) {}
+  clear(): void { this.entries.clear(); }
+  forget(id: string): void { this.entries.delete(id); }
+  reason(id: string) {
+    const entry = this.entries.get(id);
+    if (!entry) return;
+    if (entry.until > this.now()) return entry.reason;
+    this.entries.delete(id);
+  }
+  remember(id: string, reason: 'metadata' | 'sdk'): void {
+    this.entries.delete(id);
+    this.entries.set(id, { reason, until: this.now() + 30000 });
+    if (this.entries.size > 64) this.entries.delete(this.entries.keys().next().value!);
+  }
+  observe(id: string, data: { id?: unknown; error?: unknown; is_pano?: unknown;
+    thumb_256_url?: unknown; thumb_1024_url?: unknown } | null): void {
+    if (!data || data.error || String(data.id) !== id) return;
+    if (data.is_pano === false && data.thumb_256_url === null && data.thumb_1024_url === null) {
+      this.remember(id, 'metadata');
+    } else if (data.is_pano === false && typeof data.thumb_1024_url === 'string' && data.thumb_1024_url.trim()) {
+      this.forget(id);
+    }
+  }
+}
+
 /** Live capabilities for one foreground selection. Existing owners retain data, cancellation and presentation lifetimes. */
 export interface SequenceOpeningHost<Viewer extends SequenceOpeningViewer, View extends object, Graphic extends { attributes?: { image_id?: unknown } }> {
   alignOpeningPanorama?(viewer: Viewer, image: OpeningImage, bearing: number): void;
@@ -68,6 +97,10 @@ export interface SequenceOpeningHost<Viewer extends SequenceOpeningViewer, View 
   readonly sequencePerformance: Pick<SequencePerformance, 'begin' | 'count'> | null;
   imageSequenceTiming: Timing | undefined;
   reportHiddenOpening?(): void;
+  retryImageMessage?(): string;
+  missingPreview?(id: string): boolean;
+  readonly availability?: CaptureAvailability;
+  reportAvailability?(event: 'avoidedMissingAsset' | 'avoidedRepeatedFailure' | 'sdkFailureRemembered' | 'missingPreviewOpened' | 'missingPreviewTargetAbsent' | 'missingPreview404'): void;
   recoveryBlocked(): boolean;
   imageryOpeningRequest: number | null;
   readonly placesExploreAbort: AbortController | null;
@@ -149,6 +182,23 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
   sequenceId: string, startImageId: string, clickPoint: { lon: number; lat: number } | undefined,
   representative: boolean, nearestToClick: boolean, clickStartedAt: number | undefined,
   host: SequenceOpeningHost<Viewer, View, Graphic>, panoramaBearing?: number): Promise<void> {
+    const shouldSkip = (id: string) => {
+      if (!host.availability || (host.viewer && host.lastSuccessfulSelection?.imageId === id)) return false;
+      const reason = host.availability.reason(id);
+      if (!reason) return false;
+      host.reportAvailability?.(reason === 'metadata' ? 'avoidedMissingAsset' : 'avoidedRepeatedFailure');
+      return true;
+    };
+    const unavailableMessage = () => host.translate("This image is unavailable. Choose another point.");
+    // Do not disturb the current image, marker, route or camera for a known miss.
+    // In-flight selections still go through cancellation and rollback below.
+    if (!nearestToClick && host.imageryOpeningRequest == null && host.state.jimuMapView &&
+        shouldSkip(String(startImageId))) {
+      host.selectionRetry = { sequenceId, imageId: startImageId, clickPoint };
+      host.commit({ selectionImageOpen: false, selectionError: unavailableMessage(),
+        selectionCanRetry: true, selectionRetryAt: undefined });
+      return;
+    }
     host.nearbyDiscovery?.cancel();
     host.highlightNearbyPin?.(null);
     host.stopRoutePreview?.();
@@ -210,6 +260,9 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
 
     if (host.state.isElevationProfileActive && !reuseLoadedRoute) host.clearElevationProfile();
 
+    let missingPreview = false;
+    let targetAbsent = false;
+    let guarded = false;
     let imageOpened = false;
     let viewerTiming: ReturnType<SequencePerformance['begin']> | undefined;
     try {
@@ -231,6 +284,10 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
         if (!nearest) throw new Error("No image coordinates are available for this sequence");
         startImageId = nearest;
         host.selectionRetry = { sequenceId, imageId: startImageId };
+      }
+      if (shouldSkip(String(startImageId))) {
+        guarded = true;
+        throw new Error('Capture temporarily unavailable');
       }
       imageTiming?.mark?.('prepare');
       // Seed tracking cheaply so the viewer's image event belongs to this request.
@@ -260,6 +317,7 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
       const sameImage = previous?.imageId === startImageId;
       imageTiming?.mark?.(sameImage ? 'getImage' : 'moveTo');
       const token = host.accessToken;
+      missingPreview = !!host.missingPreview?.(String(startImageId));
       let openedImage: OpeningImage | null;
       try {
         openedImage = sameImage ? await viewer.getImage() : await viewer.moveTo(startImageId);
@@ -285,6 +343,8 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
           const showing = await recoveryWait(signal, () => viewer.getImage(), 400);
           guard();
           if (!showing || String(showing.id) !== startImageId) {
+            targetAbsent = showing !== undefined;
+            if (targetAbsent && missingPreview) host.reportAvailability?.('missingPreviewTargetAbsent');
             imageTiming?.mark?.(showing === undefined ? 'sdkProbeTimeout' : 'sdkTargetAbsent');
             throw error;
           }
@@ -309,6 +369,8 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
       imageTiming?.mark?.('afterViewer');
       viewerTiming?.finish();
       imageOpened = true;
+      if (String(openedImage?.id) === String(startImageId)) host.availability?.forget(String(startImageId));
+      if (missingPreview && String(openedImage?.id) === String(startImageId)) host.reportAvailability?.('missingPreviewOpened');
       if (panoramaBearing !== undefined && openedImage?.cameraType === 'spherical' && String(openedImage.id) === String(startImageId)) {
         try { host.alignOpeningPanorama?.(viewer, openedImage, panoramaBearing); }
         catch { /* The successfully opened capture remains usable at its SDK heading. */ }
@@ -370,8 +432,17 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
       void host.prepareDemandSequence(sequenceId, requestId, controller, jimuMapView.view);
     } catch (err) {
       if (!current()) return;
-      const code = (err as { status?: number } | null)?.status;
-      if (imageTiming?.mark && !imageOpened) {
+      const failure = err as { status?: number; retryAt?: number; response?: { status?: number };
+        cause?: { status?: number; retryAt?: number; response?: { status?: number } } } | null;
+      // Only HTTP statuses control retry policy. SDK numeric error codes can overlap.
+      const code = [failure?.status, failure?.response?.status, failure?.cause?.status, failure?.cause?.response?.status]
+        .find((v): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 400 && v <= 599);
+      if (!imageOpened && missingPreview && code === 404) host.reportAvailability?.('missingPreview404');
+      if (targetAbsent && host.availability) {
+        host.availability.remember(String(startImageId), 'sdk');
+        host.reportAvailability?.('sdkFailureRemembered');
+      }
+      if (!guarded && imageTiming?.mark && !imageOpened) {
         const name = (err as { name?: string } | null)?.name;
         // Never forward exception messages, URLs, arbitrary names or opaque identifiers.
         const known = ['CancelMapillaryError', 'MapillaryError', 'GraphMapillaryError', 'OAuthMapillaryError',
@@ -390,11 +461,11 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
         if (![401, 403, 404, 429].includes(code ?? -1)) imageTiming.mark('failureDetail', kind === 'AbortError' ? 'abort' : kind === 'TimeoutError' ? 'timeout'
           : kind === 'NetworkError' ? 'network' : status && status >= 500 ? 'server' : 'other');
       }
-      imageTiming?.mark?.(code === 429 ? 'rateLimited' : code === 401 || code === 403 || code === 404 ? 'unavailable' : 'failed');
+      imageTiming?.mark?.(guarded ? 'unavailable' : code === 429 ? 'rateLimited' : code === 401 || code === 403 || code === 404 ? 'unavailable' : 'failed');
       host.localSequenceDeferredRequest = null;
-      const failure = err as { status?: number; retryAt?: number } | null;
-      const cooldown = failure?.status === 429 && failure.retryAt && failure.retryAt > Date.now()
-        ? { selectionRetryAt: failure.retryAt } : {};
+      const retryAt = failure?.retryAt ?? failure?.cause?.retryAt;
+      const cooldown = code === 429
+        ? { selectionRetryAt: retryAt && Number.isFinite(retryAt) && retryAt > Date.now() ? retryAt : Date.now() + 60000 } : {};
       if (imageOpened) {
         host.commit({ ...cooldown, sequenceRouteLoading: false, selectionImageOpen: true, selectionError: host.translate("Image is open, but map tracking could not load. Retry to refresh its location."), selectionCanRetry: true });
         return;
@@ -416,9 +487,12 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
         });
       }
       if (!previous) { host.lastSuccessfulSelection = null; host.commit({ imageId: null, sequenceImages: [], sequenceId: null, selectedSequenceId: null }); }
-      const status = (err as { status?: number } | null)?.status;
-      const unavailable = status === 401 || status === 403 || status === 404;
-      host.commit({ ...cooldown, selectionImageOpen: false, selectionError: unavailable ? host.translate("This image is unavailable. Choose another point.") : host.translate("Image could not load. Check your connection, retry, or choose another point."), selectionCanRetry: !unavailable });
+      const unavailable = code === 401 || code === 403 || code === 404;
+      const selectionError = guarded || unavailable || (targetAbsent && missingPreview)
+        ? unavailableMessage()
+        : targetAbsent && host.retryImageMessage ? host.retryImageMessage()
+        : host.translate("Image could not load. Check your connection, retry, or choose another point.");
+      host.commit({ ...cooldown, selectionImageOpen: false, selectionError, selectionCanRetry: !unavailable });
     } finally {
       viewerTiming?.cancel();
       if (requestId !== host.selectionRequestId) imageTiming?.mark?.('superseded');

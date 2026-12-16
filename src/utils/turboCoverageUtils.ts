@@ -324,10 +324,10 @@ export class TurboMetadataCache<T> {
     if(entry.expires<=this.now())return;
     this.entries.set(key,entry);return entry.value;
   }
-  set(key:string,value:T):void {
+  set(key:string,value:T,ttl=this.ttl):void {
     this.entries.delete(key);
     while(this.entries.size>=this.limit && this.entries.size)this.entries.delete(this.entries.keys().next().value!);
-    if(this.limit>0)this.entries.set(key,{value,expires:this.now()+this.ttl});
+    if(this.limit>0)this.entries.set(key,{value,expires:this.now()+ttl});
   }
   clear():void {this.entries.clear();}
 }
