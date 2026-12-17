@@ -1,5 +1,7 @@
 export interface NativeHighlightLayer { visible: boolean; destroy(): void }
 export interface NativeHighlightHost<L> {
+  readonly measureHighlight?: <T>(role: 'hover' | 'selected', stage: string, run: () => T) => T;
+  readonly deferHoverDestroy?: boolean;
   openingImage?(): boolean;
   deferredHover?(): void;
   shown?(role: 'hover' | 'selected'): void;
@@ -24,10 +26,12 @@ export class NativeTileHighlightCache<L extends NativeHighlightLayer> {
     }
   }
 
-  private setVisibility(layer: L, visible: boolean, role?: 'hover' | 'selected'): void {
+  private setVisibility(layer: L, visible: boolean, role?: 'hover' | 'selected', timingRole = role): void {
     if (layer.visible !== visible) {
       if (visible && role) this.host.shown?.(role);
-      layer.visible = visible;
+      const measure = this.host.measureHighlight;
+      if (timingRole && measure) measure(timingRole, 'visibility', () => { layer.visible = visible; });
+      else layer.visible = visible;
     }
   }
 
@@ -84,35 +88,68 @@ export class NativeTileHighlightCache<L extends NativeHighlightLayer> {
     if (key && sequenceId) this.showNow(role, key, sequenceId, visible);
   }
 
+  private retired?: { layer: L; timer: ReturnType<typeof setTimeout> };
+
+  private flushRetired(): void {
+    const item = this.retired;
+    if (!item) return;
+    this.retired = undefined;
+    clearTimeout(item.timer);
+    const measure = this.host.measureHighlight;
+    try {
+      if (measure) measure('hover', 'deferredDestroy', () => item.layer.destroy());
+      else item.layer.destroy();
+    } catch { console.warn('[Mapillary] Detached hover layer cleanup failed'); }
+  }
+
   private showNow(role: 'selected' | 'hover', key: string, sequenceId: string, visible: boolean): void {
     let entry = this.entries.get(key);
     if (entry) this.entries.delete(key);
     else {
-      const layers = this.style.layers.filter((layer: any) => layer['source-layer'] === 'sequence'
-        || (role === 'selected' && layer['source-layer'] === 'image')).map((layer: any) => ({
-          ...layer,
-          id: `${layer.id}-${role}`,
-          filter: ['all', ...(layer.filter ? [layer.filter] : []),
-            ['==', layer['source-layer'] === 'image' ? 'sequence_id' : 'id', sequenceId]],
-          paint: { ...layer.paint, ...(role === 'hover' ? { 'line-color': '#00ff88', 'line-width': 6, 'line-opacity': 1 }
-            : { [layer.type === 'line' ? 'line-color' : 'circle-color']: '#0000ff' }) },
-        }));
-      const layer = this.host.create({ ...this.style, layers }, `mapillary-cached-${role}-${sequenceId}`);
+      const measure = this.host.measureHighlight;
+      const split = role === 'hover' && this.host.deferHoverDestroy === true;
+      const started = split ? performance.now() : 0;
+      const buildStyle = () => {
+        const layers = this.style.layers.filter((layer: any) => layer['source-layer'] === 'sequence'
+          || (role === 'selected' && layer['source-layer'] === 'image')).map((layer: any) => ({
+            ...layer,
+            id: `${layer.id}-${role}`,
+            filter: ['all', ...(layer.filter ? [layer.filter] : []),
+              ['==', layer['source-layer'] === 'image' ? 'sequence_id' : 'id', sequenceId]],
+            paint: { ...layer.paint, ...(role === 'hover' ? { 'line-color': '#00ff88', 'line-width': 6, 'line-opacity': 1 }
+              : { [layer.type === 'line' ? 'line-color' : 'circle-color']: '#0000ff' }) },
+          }));
+        return { ...this.style, layers };
+      };
+      const style = measure ? measure(role, 'style', buildStyle) : buildStyle();
+      const id = `mapillary-cached-${role}-${sequenceId}`;
+      const layer = measure ? measure(role, 'create', () => this.host.create(style, id)) : this.host.create(style, id);
       try {
-        this.setVisibility(layer, visible);
+        this.setVisibility(layer, visible, undefined, role);
         if (visible) this.host.shown?.(role);
-        this.host.attach(layer);
+        if (measure) measure(role, 'attach', () => this.host.attach(layer));
+        else this.host.attach(layer);
       } catch (error) { layer.destroy(); throw error; }
       entry = { layer, role };
+      this.entries.set(key, entry);
+      const roleKeys = [...this.entries].filter(([, item]) => item.role === role).map(([id]) => id);
+      if (roleKeys.length > 2) {
+        const oldest = roleKeys[0], retired = this.entries.get(oldest)!;
+        this.entries.delete(oldest);
+        if (measure) measure(role, 'remove', () => this.host.remove(retired.layer));
+        else this.host.remove(retired.layer);
+        // Only detached hover layers qualify. Bound extra retention to one layer.
+        if (split && !this.retired && performance.now() - started >= 8) {
+          this.retired = { layer: retired.layer, timer: setTimeout(() => this.flushRetired(), 0) };
+        } else if (measure) measure(role, 'destroy', () => retired.layer.destroy());
+        else retired.layer.destroy();
+      }
+      return;
     }
     this.entries.set(key, entry);
-    const roleKeys = [...this.entries].filter(([, entry]) => entry.role === role).map(([key]) => key);
-    while (roleKeys.length > 2) {
-      const oldest = roleKeys.shift()!, retired = this.entries.get(oldest)!;
-      this.entries.delete(oldest); this.host.remove(retired.layer); retired.layer.destroy();
-    }
   }
   dispose(): void {
+    this.flushRetired();
     this.cancelPendingHover();
     for (const { layer } of this.entries.values()) { this.host.remove(layer); layer.destroy(); }
     this.entries.clear();

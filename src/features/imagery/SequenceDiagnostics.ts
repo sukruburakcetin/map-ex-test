@@ -1,5 +1,15 @@
 /** Local diagnostic callbacks; snapshot contents remain with the widget coordinator. */
+export type SceneTrial = 'normal' | 'lineOff' | 'hoverOff' | 'sceneOnly';
+export function readSceneTrial(search: string): SceneTrial {
+  const q = new URLSearchParams(search);
+  if (q.get('mlyPerf') !== '1' || q.getAll('mlyScene').length !== 1 ||
+      ['mlyNoHoverLine','mlyTileProbe','mlyNativeProbe','mlyGeoPreview','mlyGeoProbe'].some(k => q.get(k) === '1')) return 'normal';
+  const mode = q.get('mlyScene');
+  return mode === 'lineOff' || mode === 'hoverOff' || mode === 'sceneOnly' ? mode : 'normal';
+}
 export interface SequenceDiagnosticsHost {
+  sceneTrial?: SceneTrial;
+  tileWorkerStats?(): Record<string, number | boolean> | undefined;
   meter?: Pick<import('./SequencePerformance').SequencePerformance, 'observe' | 'observeCount'> & { reset?(): void };
   view?(): string | undefined;
   snapshot(): unknown;
@@ -160,7 +170,7 @@ class ViewActivity {
     peakActiveDuringUpdate: 0, prefetchDeferred: 0,
     regionalGraceStarted: 0, regionalGraceRecovered: 0,
     clickExtensionStarted: 0, clickExtensionRecovered: 0, clickExtensionMiss: 0,
-    sceneHoverSuppressed: 0, deadlineClick: 0, deadlineHover: 0, deadlinePromoted: 0, deadlinePendingLoad: 0, deadlineScanning: 0, deadlineAfterGrace: 0, deadlinePendingCenter: 0,
+    scenePointerSkipped: 0, sceneHoverSuppressed: 0, deadlineClick: 0, deadlineHover: 0, deadlinePromoted: 0, deadlinePendingLoad: 0, deadlineScanning: 0, deadlineAfterGrace: 0, deadlinePendingCenter: 0,
     sequenceEarlyBackoff: 0, sequenceMemoryStarted: 0, sequenceMemoryShown: 0,
     sequenceSpeculationDeferred: 0, sequenceSpeculationAvoided: 0,
     frameFirstConfirmed: 0, frameFirstChanged: 0,
@@ -181,6 +191,9 @@ class ViewActivity {
     occlusionNoElement: 0, occlusionControl: 0, occlusionEsri: 0, occlusionMedia: 0, occlusionOther: 0,
     representativeLargeStored: 0, representativeLargeHit: 0, sameUrlOverlap: 0, sameUrlEarlier: 0,
     prefetchRedrawProtected: 0, slowPreview: 0,
+    artworkHoverHit: 0, artworkHoverPixelsMissing: 0,
+    sequenceNoMatch: 0, sequenceIneligible: 0, sequenceTooFar: 0, sequenceUnavailable: 0,
+    sequenceUrlEligible: 0, sequenceDecodedEligible: 0, sequenceWarmPriority: 0,
     artworkGeoHit: 0, artworkDetectionHit: 0, artworkBeforeMetadata: 0, artworkFallbackRequestSkipped: 0,
     geoGroundMiss: 0, geoDateLine: 0, geoIneligible: 0, geoMalformedResponse: 0, geoEmptyResponse: 0,
     geoRows: 0, geoInvalidRow: 0, geoOutsideRadius: 0, geoMissingThumbnail: 0, geoProjectionMiss: 0, geoOutsidePixels: 0,
@@ -752,6 +765,68 @@ class ExplorationTrace {
         durationMs: rounded(c.end - c.start), overlapMs: rounded(Math.min(end,c.end) - Math.max(start,c.start)) }))
       .sort((a,b) => b.overlapMs - a.overlapMs).slice(0, 8);
   }
+  // Completed synchronous sections only. Never bridge the cooperative index yields.
+  private tileSlices: (Span & { bytes: number; features: number })[] = [];
+  private scriptMatches: { atMs: number; scriptMs: number; offset?: number; decodeMs: number; indexMs: number; bytes?: number; features?: number }[] = [];
+  readonly tileSlice = (kind: 'decode' | 'index', start: number, bytes: number, features: number) => {
+    if (this.stopped) return;
+    const end = performance.now();
+    if (end - start >= 1 && this.mode() === '3d')
+      keep(this.tileSlices, { kind, start, end, mode: '3d', bytes, features }, 512);
+  };
+  private matchTileScript(start: number, duration: number, offset?: number) {
+    const end = start + duration;
+    let decode = 0, index = 0, largest = 0, bytes: number | undefined, features: number | undefined;
+    for (const slice of this.tileSlices) {
+      const ms = Math.min(end, slice.end) - Math.max(start, slice.start);
+      if (ms <= 0) continue;
+      if (slice.kind === 'decode') decode += ms;
+      else index += ms;
+      if (ms > largest) { largest = ms; bytes = slice.bytes; features = slice.features; }
+    }
+    const stagesMs: Record<string, number> = {};
+    for (const s of this.highlightSpans) {
+      const ms = Math.min(end, s.end) - Math.max(start, s.start);
+      if (ms > 0) stagesMs[s.kind] = rounded((stagesMs[s.kind] ?? 0) + ms);
+    }
+    if (Object.keys(stagesMs).length) keep(this.highlightMatches, {
+      atMs: rounded(start - this.start), offset: Number.isSafeInteger(offset) && offset! >= 0 ? offset : undefined,
+      scriptMs: rounded(duration), stagesMs
+    }, 64);
+    keep(this.scriptMatches, { atMs: rounded(start - this.start), scriptMs: rounded(duration),
+      offset: Number.isSafeInteger(offset) && offset! >= 0 ? offset : undefined,
+      decodeMs: rounded(decode), indexMs: rounded(index), bytes, features }, 64);
+  }
+  private readonly splitRequested = typeof window !== 'undefined' &&
+    new URLSearchParams(window.location?.search ?? '').get('mlySplitHover') === '1';
+  get deferHoverDestroy() { return this.splitRequested &&
+    (this.host.sceneTrial ?? 'normal') === 'normal' && !this.tileProbe && !this.geoEnabled; }
+  private highlightSpans: Span[] = [];
+  private highlightRuns = new Map<string, { count: number; over16ms: number; totalMs: number; maxMs: number }>();
+  private highlightMatches: { atMs: number; offset?: number; scriptMs: number; stagesMs: Record<string, number> }[] = [];
+  readonly measureHighlight = <T>(role: 'hover' | 'selected', stage: string, run: () => T): T => {
+    if (this.stopped || !['style','create','visibility','attach','remove','destroy','deferredDestroy','readySetup'].includes(stage)
+        || (role !== 'hover' && role !== 'selected')) return run();
+    const start = performance.now();
+    try { return run(); }
+    finally {
+      const end = performance.now(), ms = end - start, kind = role + '.' + stage;
+      let stat = this.highlightRuns.get(kind);
+      if (!stat) this.highlightRuns.set(kind, stat = { count: 0, over16ms: 0, totalMs: 0, maxMs: 0 });
+      stat.count++;
+      stat.totalMs += ms;
+      stat.maxMs = Math.max(stat.maxMs, ms);
+      if (ms > 16) stat.over16ms++;
+      if (ms >= 0.1) keep(this.highlightSpans, { start, end, kind, mode: '3d' }, 256);
+    }
+  };
+  private contextSlices: Span[] = [];
+  private shortGaps: Span[] = [];
+  readonly contextSlice = (kind: 'index' | 'setLocal', start: number) => {
+    if (this.stopped || (kind !== 'index' && kind !== 'setLocal')) return;
+    const end = performance.now();
+    if (end - start >= 1) keep(this.contextSlices, { kind, start, end, mode: this.mode() }, 256);
+  };
   private gaps: (Span & { widgetContext: FrameContext })[] = [];
   private animationObserver?: PerformanceObserver;
   private animationFrames: { sdk?: ReturnType<typeof sdkIdentity>; scriptStartMs?: number; eventType?: string; eventTarget?: string; invokerType?: string;
@@ -836,7 +911,12 @@ class ExplorationTrace {
             const frame = entry as PerformanceEntry & {
               blockingDuration: number; renderStart: number; scripts: readonly (PerformanceEntry & { sourceURL?: string; sourceFunctionName?: string; invoker?: string; invokerType?: string; sourceCharPosition?: number; forcedStyleAndLayoutDuration?: number; executionStart?: number })[];
             };
-            if (frame.duration < 100 || frame.startTime < this.start) continue;
+            if (frame.startTime < this.start) continue;
+            if (this.mode() === '3d') for (const script of frame.scripts) {
+              if (script.duration >= 50 && scriptSource(script.sourceURL) === 'widget')
+                this.matchTileScript(script.startTime, script.duration, script.sourceCharPosition);
+            }
+            if (frame.duration < 100) continue;
             const longest = frame.scripts.reduce<typeof frame.scripts[number] | undefined>(
               (best, script) => !best || script.duration > best.duration ? script : best, undefined);
             // Keep the worst frames even during long sessions with frequent smaller stalls.
@@ -924,6 +1004,8 @@ class ExplorationTrace {
       const gap = time-this.lastFrame, f = this.group(mode).frames;
       f.intervals++;
       if (gap > 50) f.over50ms++;
+      if (mode === '3d' && gap > 50 && gap <= 100)
+        keep(this.shortGaps, { start: this.lastFrame, end: time, mode, kind: 'frame-gap' }, 128);
       if (gap > 100) {
         f.over100ms++;
         keep(this.gaps, {start:this.lastFrame, end:time, mode, kind:'frame-gap', widgetContext:this.frameContext(this.lastFrame,time)}, 128);
@@ -1171,6 +1253,27 @@ class ExplorationTrace {
     const overlaps = (a: Span, b: Span) => a.start < b.end && b.start < a.end;
     const time = (s: Span) => ({ mode: s.mode, atMs: Math.round(s.start-this.start), durationMs: rounded(s.end-s.start) });
     this.mode();
+    // Correlate bounded samples only on export. Concurrent async work is
+    // context, never counted as synchronous execution or a cause of a stall.
+    const sceneGaps = [...this.shortGaps, ...this.gaps.filter(g => g.mode === '3d')];
+    const sceneEvidence = sceneGaps.map(g => {
+      const animation = this.animationFrames.filter(f => {
+        const start = this.start + f.atMs;
+        return start < g.end && start + f.durationMs > g.start;
+      }).sort((a,b) => b.durationMs - a.durationMs)[0];
+      const calls = this.calls.filter(c => c.mode === g.mode && c.start < g.end && g.start < c.end)
+        .map(c => ({ ...c, kind: c.action }));
+      const sync = [...calls, ...this.contextSlices];
+      return { ...time(g), longTaskMs: overlapMs(g, this.tasks)!,
+        contextIndexMs: overlapMs(g, this.contextSlices.filter(s => s.kind === 'index'))!,
+        setLocalMs: overlapMs(g, this.contextSlices.filter(s => s.kind === 'setLocal'))!,
+        sdkSyncMs: overlapMs(g, calls)!, measuredSyncMs: overlapMs(g, sync)!,
+        regionalWorkMs: overlapMs(g, this.processing)!, representativeWorkMs: overlapMs(g, this.representativeWork)!,
+        concurrent: [...new Set(this.work.filter(w => w.mode === g.mode && overlaps(w,g)).map(w => w.kind))],
+        longestOverlappingAnimation: animation && { durationMs: animation.durationMs,
+          renderMs: animation.renderMs, scriptMs: animation.longestScriptMs, source: animation.longestScriptSource }
+      };
+    });
     const totals = new ViewActivity().snapshot();
     for (const {activity} of this.modes.values()) {
       const snapshot = activity.snapshot();
@@ -1183,6 +1286,34 @@ class ExplorationTrace {
       }
     }
     return {
+      highlightLifecycle: {
+        version: 1, splitHover: this.deferHoverDestroy,
+        stages: Object.fromEntries([...this.highlightRuns].map(([key, s]) =>
+          [key, { ...s, totalMs: rounded(s.totalMs), maxMs: rounded(s.maxMs) }])),
+        slowest: this.highlightSpans.slice().sort((a,b) => (b.end-b.start)-(a.end-a.start))
+          .slice(0,16).map(s => ({ ...time(s), stage: s.kind })),
+        widgetScripts: this.highlightMatches.map(s => ({ ...s, stagesMs: { ...s.stagesMs } })),
+      },
+      tileWorker: this.host.tileWorkerStats?.() ?? { enabled: false },
+      tileAttribution: {
+        version: 1, supported: !!this.animationObserver, minimumSliceMs: 1, minimumScriptMs: 50,
+        retainedSlices: this.tileSlices.length,
+        slowestSlices: this.tileSlices.slice().sort((a,b) => (b.end-b.start)-(a.end-a.start)).slice(0,16)
+          .map(s => ({ ...time(s), stage: s.kind, bytes: s.bytes, features: s.features })),
+        widgetScripts: this.scriptMatches.map(s => ({ ...s })),
+      },
+      sceneFrameEvidence: {
+        version: 1, minimumSyncMs: 1, retainedOnly: true,
+        bands: [false, true].map(severe => {
+          const samples = sceneEvidence.filter((_, i) => (sceneGaps[i].end - sceneGaps[i].start > 100) === severe);
+          return { band: severe ? 'over100' : '50to100', retained: samples.length,
+            withLongTask: samples.filter(s => s.longTaskMs > 0).length,
+            withContextReady: samples.filter(s => s.concurrent.includes('context-ready')).length,
+            withContextSync: samples.filter(s => s.contextIndexMs || s.setLocalMs).length,
+            withSdkSync: samples.filter(s => s.sdkSyncMs > 0).length,
+            worst: samples.sort((a,b) => b.durationMs - a.durationMs).slice(0, 12) };
+        })
+      },
       sdkDiagnostics: { version: 1, minimumSpanMs: 1, syncCalls: Object.fromEntries(
         Object.entries(this.callStats).map(([action, stats]) => [action, { ...stats }])) },
       frameDiagnostics: { lookbackMs: 500, actionCounts: { ...this.actionCounts } },
@@ -1190,7 +1321,9 @@ class ExplorationTrace {
       geoPreviewEnabled: this.geoPreviewEnabled,
       geoComparisonEnabled: this.geoEnabled,
       nativeComparisonEnabled: this.compareNative,
-      sceneHoverIsolation: this.isolateSceneHover,
+      sceneHoverIsolation: this.isolateSceneHover || this.host.sceneTrial === 'lineOff',
+      sceneTrial: { version: 1, mode: this.host.sceneTrial ?? 'normal', tileProbe: this.tileProbe,
+        widgetStartupSkipped: this.host.sceneTrial === 'sceneOnly' },
       tileResourceWindows: this.tileProbe ? Object.fromEntries(Object.entries(this.tileContexts)
         .map(([key, value]) => [key, { ...value }])) : undefined,
       representativeHistory: Array.from(this.tileHistory.values(), item => ({ ...item })),
@@ -1252,11 +1385,15 @@ export class SequenceDiagnostics {
   get sequenceFirst() { return !!this.trace?.sequenceFirst; }
   get geoPreviewEnabled() { return !!this.trace?.geoPreviewEnabled; }
   get probeGeo() { return this.trace?.geoProbeEnabled ? this.trace.probeGeo : undefined; }
-  get isolateSceneHover() { return this.trace?.isolateSceneHover === true; }
+  get isolateSceneHover() { return this.host.sceneTrial === 'lineOff' || this.trace?.isolateSceneHover === true; }
   get probeCoverage() { return this.trace?.nativeProbeEnabled ? this.trace.probeCoverage : undefined; }
   get pointerTiming() { return this.trace?.pointerTiming; }
   get reportRegionalTiming() { return this.trace?.reportTileTiming; }
   get reportPointTiming() { return this.trace?.reportTileTiming; }
+  get deferHoverDestroy() { return this.trace?.deferHoverDestroy === true; }
+  get measureHighlight() { return this.trace?.measureHighlight; }
+  get tileSlice() { return this.trace?.tileSlice; }
+  get contextSlice() { return this.trace?.contextSlice; }
   get measureSync() { return this.trace?.measureSync; }
   get frameAction() { return this.trace?.frameAction; }
   get reportPick() { return this.trace?.reportPick; }

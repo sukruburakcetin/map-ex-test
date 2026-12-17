@@ -24,7 +24,8 @@ export class SequenceDemandData {
   readonly diagnostics = { indexHits: 0, indexStarts: 0, staleWindowsSkipped: 0, windows: 0, cachedIds: 0, joinedIds: 0, requestedIds: 0, batches: 0 };
   constructor(private readonly fetchJson: (url: string, signal: AbortSignal) => Promise<any>,
     limits: SequenceMemoryLimits = SEQUENCE_MEMORY_LIMITS.indices,
-    private readonly mark?: (stage: 'contextDwell' | 'contextIndex' | 'contextRange' | 'contextPage' | 'contextIndexed') => void) {
+    private readonly mark?: (stage: 'contextDwell' | 'contextIndex' | 'contextRange' | 'contextPage' | 'contextIndexed') => void,
+    private readonly indexSlice?: (start: number) => void) {
     this.indices = new SequenceMemoryCache(limits, index => sequenceIndexWeight(index.ids), key => this.points.delete(key));
   }
   /** Retained index estimates only; the current operation may use an uncached oversized index. */
@@ -48,12 +49,14 @@ export class SequenceDemandData {
           this.mark?.('contextPage');
           // Construct the final position map directly. Preserve first occurrence
           // across pages without allocating one temporary tuple per capture.
-          let deadline = performance.now() + 4;
+          let sliceStart = performance.now(), deadline = sliceStart + 4;
           for (let i = 0; i < data.data.length; i++) {
             if (i && (i & 1023) === 0 && performance.now() >= deadline) {
+              this.indexSlice?.(sliceStart);
               await new Promise(resolve => setTimeout(resolve, 0));
               check(requestSignal);
-              deadline = performance.now() + 4;
+              sliceStart = performance.now();
+              deadline = sliceStart + 4;
             }
             const value = data.data[i].id;
             if (value == null) continue;
@@ -62,6 +65,7 @@ export class SequenceDemandData {
             positions.set(id, ids.length);
             ids.push(id);
           }
+          this.indexSlice?.(sliceStart);
           next = data.paging?.next || '';
           if (next && new URL(next).origin !== new URL(GRAPH_API.BASE).origin) throw new Error('Unexpected sequence pagination host');
         }

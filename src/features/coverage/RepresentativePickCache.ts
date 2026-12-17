@@ -2,7 +2,10 @@
 type Box = readonly [number, number, number, number];
 type Vertex = { x: number; y: number };
 interface Feature { properties: Record<string, any>; extent?: number; bbox?(): readonly number[]; loadGeometry(): Vertex[][] }
-interface Layer { length: number; byteLength?: number; buffer?: ArrayBuffer; feature(index: number): Feature }
+interface Layer {
+  grid?: { bounds: Float32Array | Float64Array; offsets: Uint32Array; ids: Uint16Array | Uint32Array; wideIds: Uint16Array | Uint32Array };
+  tableBytes?: number;
+  length: number; byteLength?: number; buffer?: ArrayBuffer; feature(index: number): Feature }
 export interface PickSource { query(boxes: readonly Box[], tile: readonly [number, number, number]): Layer }
 
 /**
@@ -35,7 +38,8 @@ export class RepresentativePickCache {
   hasOrPending(key: string): boolean { return this.entries.has(key) || this.pending.has(key); }
   get size(): number { return this.entries.size; }
   async get(key: string, load: () => Promise<Layer | null>, signal: AbortSignal, report?: (stage: "representativeIndexBuild", ms: number) => void, onJoin?: () => void, reportEvent?: (event: string) => void,
-      measure?: (source: number, arrays: number, estimated: number, retained: number) => void): Promise<PickSource | null> {
+      measure?: (source: number, arrays: number, estimated: number, retained: number) => void,
+      slice?: (stage: 'index', start: number, bytes: number, features: number) => void): Promise<PickSource | null> {
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
     const cached = this.entries.get(key);
     if (cached) { if (cached.bytes > this.largeThreshold) reportEvent?.('representativeLargeHit'); reportEvent?.("representativeHit"); cached.credit = Math.min(2, cached.credit + 1); this.entries.delete(key); this.entries.set(key, cached); return cached.value; }
@@ -46,49 +50,66 @@ export class RepresentativePickCache {
     const check = () => { if (signal.aborted || generation !== this.generation) throw new DOMException('Cancelled', 'AbortError'); };
     const task = (async () => {
       check(); const layer = await load(); check(); if (!layer) return null;
-      const started = report ? performance.now() : 0;
+      const started = report || slice ? performance.now() : 0;
+      let sliceStart = started;
       const cells = 32, count = layer.length;
-      let bounds: Float32Array | Float64Array = new Float32Array(count * 4);
-      const counts = new Uint32Array(cells * cells);
-      const wide: number[] = [];
       const clamp = (v: number) => Math.max(0, Math.min(cells - 1, Math.floor(v * cells)));
-      let deadline = performance.now() + 8;
-      for (let i = 0; i < count; i++) {
-        if ((i & 31) === 0 && performance.now() >= deadline) { await new Promise(resolve => setTimeout(resolve, 0)); deadline = performance.now() + 8; }
-        check(); const feature = layer.feature(i), extent = Number(feature.extent) || 4096;
-        let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-        // Mapbox reads the encoded coordinates directly, without allocating
-        // a Point object per vertex. Keep the geometry path for other adapters.
-        const box = feature.bbox?.();
-        if (box && box.length === 4) {
-          left = box[0] / extent; top = box[1] / extent;
-          right = box[2] / extent; bottom = box[3] / extent;
-        } else {
-          for (const path of feature.loadGeometry()) for (const p of path) {
-            left = Math.min(left, p.x / extent); right = Math.max(right, p.x / extent);
-            top = Math.min(top, p.y / extent); bottom = Math.max(bottom, p.y / extent);
+      let bounds: Float32Array | Float64Array, offsets: Uint32Array;
+      let ids: Uint16Array | Uint32Array, wideIds: Uint16Array | Uint32Array;
+      if (layer.grid) {
+        ({ bounds, offsets, ids, wideIds } = layer.grid);
+      } else {
+        bounds = new Float32Array(count * 4);
+        const counts = new Uint32Array(cells * cells);
+        const wide: number[] = [];
+        let deadline = performance.now() + 8;
+        for (let i = 0; i < count; i++) {
+          if ((i & 31) === 0 && performance.now() >= deadline) {
+            slice?.('index', sliceStart, layer.buffer?.byteLength ?? 0, count);
+            await new Promise(resolve => setTimeout(resolve, 0));
+            sliceStart = performance.now();
+            deadline = sliceStart + 8;
           }
+          check(); const feature = layer.feature(i), extent = Number(feature.extent) || 4096;
+          let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+          // Mapbox reads the encoded coordinates directly, without allocating
+          // a Point object per vertex. Keep the geometry path for other adapters.
+          const box = feature.bbox?.();
+          if (box && box.length === 4) {
+            left = box[0] / extent; top = box[1] / extent;
+            right = box[2] / extent; bottom = box[3] / extent;
+          } else {
+            for (const path of feature.loadGeometry()) for (const p of path) {
+              left = Math.min(left, p.x / extent); right = Math.max(right, p.x / extent);
+              top = Math.min(top, p.y / extent); bottom = Math.max(bottom, p.y / extent);
+            }
+          }
+          // Native power-of-two extents usually normalize exactly. Promote
+          // once before writing any coordinate that would round a boundary.
+          if (bounds instanceof Float32Array && (Math.fround(left) !== left || Math.fround(right) !== right ||
+              Math.fround(top) !== top || Math.fround(bottom) !== bottom)) bounds = new Float64Array(bounds);
+          const offset = i * 4; bounds[offset] = left; bounds[offset + 1] = top; bounds[offset + 2] = right; bounds[offset + 3] = bottom;
+          if (!Number.isFinite(left)) continue;
+          const x0 = clamp(left), x1 = clamp(right), y0 = clamp(top), y1 = clamp(bottom);
+          if ((x1 - x0 + 1) * (y1 - y0 + 1) > 16) { wide.push(i); continue; }
+          for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) counts[y * cells + x]++;
         }
-        // Native power-of-two extents usually normalize exactly. Promote
-        // once before writing any coordinate that would round a boundary.
-        if (bounds instanceof Float32Array && (Math.fround(left) !== left || Math.fround(right) !== right ||
-            Math.fround(top) !== top || Math.fround(bottom) !== bottom)) bounds = new Float64Array(bounds);
-        const offset = i * 4; bounds[offset] = left; bounds[offset + 1] = top; bounds[offset + 2] = right; bounds[offset + 3] = bottom;
-        if (!Number.isFinite(left)) continue;
-        const x0 = clamp(left), x1 = clamp(right), y0 = clamp(top), y1 = clamp(bottom);
-        if ((x1 - x0 + 1) * (y1 - y0 + 1) > 16) { wide.push(i); continue; }
-        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) counts[y * cells + x]++;
-      }
-      const offsets = new Uint32Array(cells * cells + 1);
-      for (let i = 0; i < counts.length; i++) offsets[i + 1] = offsets[i] + counts[i];
-      const Ids = count <= 65536 ? Uint16Array : Uint32Array;
-      const ids = new Ids(offsets[offsets.length - 1]), positions = offsets.slice(0, -1);
-      const wideIds = new Ids(wide); const wideSet = new Set(wide);
-      for (let i = 0; i < count; i++) {
-        if ((i & 511) === 0 && performance.now() >= deadline) { await new Promise(resolve => setTimeout(resolve, 0)); deadline = performance.now() + 8; }
-        check(); const b = i * 4;
-        if (!Number.isFinite(bounds[b]) || wideSet.has(i)) continue;
-        for (let y = clamp(bounds[b + 1]); y <= clamp(bounds[b + 3]); y++) for (let x = clamp(bounds[b]); x <= clamp(bounds[b + 2]); x++) ids[positions[y * cells + x]++] = i;
+        offsets = new Uint32Array(cells * cells + 1);
+        for (let i = 0; i < counts.length; i++) offsets[i + 1] = offsets[i] + counts[i];
+        const Ids = count <= 65536 ? Uint16Array : Uint32Array;
+        ids = new Ids(offsets[offsets.length - 1]); const positions = offsets.slice(0, -1);
+        wideIds = new Ids(wide); const wideSet = new Set(wide);
+        for (let i = 0; i < count; i++) {
+          if ((i & 511) === 0 && performance.now() >= deadline) {
+            slice?.('index', sliceStart, layer.buffer?.byteLength ?? 0, count);
+            await new Promise(resolve => setTimeout(resolve, 0));
+            sliceStart = performance.now();
+            deadline = sliceStart + 8;
+          }
+          check(); const b = i * 4;
+          if (!Number.isFinite(bounds[b]) || wideSet.has(i)) continue;
+          for (let y = clamp(bounds[b + 1]); y <= clamp(bounds[b + 3]); y++) for (let x = clamp(bounds[b]); x <= clamp(bounds[b + 2]); x++) ids[positions[y * cells + x]++] = i;
+        }
       }
       check();
       const memo = new Map<number, Feature>();
@@ -116,7 +137,7 @@ export class RepresentativePickCache {
           return feature;
         } };
       } };
-      const arrays = bounds.byteLength + offsets.byteLength + ids.byteLength + wideIds.byteLength;
+      const arrays = bounds.byteLength + offsets.byteLength + ids.byteLength + wideIds.byteLength + (layer.tableBytes ?? 0);
       const source = layer.buffer?.byteLength ?? layer.byteLength ?? 0;
       const bytes = source + arrays + 65536;
       if (bytes <= this.ceiling) {
@@ -138,6 +159,7 @@ export class RepresentativePickCache {
         if (bytes > this.largeThreshold) reportEvent?.('representativeLargeStored');
       } else reportEvent?.('representativeOversize');
       measure?.(source, arrays, bytes, this.bytes);
+      slice?.('index', sliceStart, layer.buffer?.byteLength ?? 0, count);
       report?.("representativeIndexBuild", performance.now() - started);
       return value;
     })();

@@ -21,10 +21,10 @@ export function hoverPreviewBearing(data: any, _viewerHeading?: unknown): number
 /** Artwork only. Reads never extend the lifetime of a signed image URL. */
 export class HoverArtwork {
   private token = '';
-  private entries = new Map<string, { url: string; until: number; source: 'geo' | 'detection' }>();
+  private entries = new Map<string, { url: string; until: number; source: 'geo' | 'detection' | 'hover' }>();
   constructor(private now = Date.now) {}
   clear() { this.entries.clear(); this.token = ''; }
-  remember(token: string, id: unknown, url: unknown, source: 'geo' | 'detection') {
+  remember(token: string, id: unknown, url: unknown, source: 'geo' | 'detection' | 'hover') {
     if (!token || typeof url !== 'string' || !/^https:\/\//i.test(url) ||
         !(typeof id === 'string' || Number.isSafeInteger(id)) || !/^\d+$/.test(String(id))) return;
     if (this.token !== token) { this.clear(); this.token = token; }
@@ -48,6 +48,13 @@ export class HoverArtwork {
     if (!entry) return;
     if (entry.until <= this.now()) { this.entries.delete(id); return; }
     return entry;
+  }
+  // A prior hover may supply pixels only for a confirmed ID. Never start a
+  // speculative download with this URL or displace another usable source.
+  rememberHover(token: string, id: string, data: any) {
+    if (data?.error || String(data?.id) !== id || !data?.thumb_256_url) return;
+    const prior = this.read(token, id);
+    if (!prior || prior.source === 'hover') this.remember(token, id, data.thumb_256_url, 'hover');
   }
   discard(id: string, url: string) {
     if (this.entries.get(id)?.url === url) this.entries.delete(id);

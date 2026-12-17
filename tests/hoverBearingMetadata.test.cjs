@@ -6,3 +6,21 @@ test('panorama uses capture bearing independently of viewer state; missing metad
 test('mismatched and API error responses are rejected and cannot mark cached metadata complete',()=>{const cached={id:'A'};assert.throws(()=>merge(cached,{id:'B'},'A'));assert.throws(()=>merge(cached,{id:'A',error:{}},'A'));assert.equal(cached.__hoverBearingLoaded,undefined)});
 
 for(const heading of [0,90,287,NaN,undefined])test(`panorama computed metadata wins over viewer heading ${heading}`,()=>{assert.equal(bearing({is_pano:true,computed_compass_angle:0,compass_angle:120},heading),0);assert.equal(bearing({is_pano:true,computed_compass_angle:370},heading),10);assert.equal(bearing({is_pano:true,computed_compass_angle:null,compass_angle:-20},heading),340);assert.equal(bearing({is_pano:true,computed_compass_angle:null,compass_angle:null},heading),undefined);});
+
+test('hover URLs require matching identity, token and fresh signed artwork', () => {
+  let now = 100000
+  const cache = new m.exports.HoverArtwork(() => now)
+  const data = { id: '42', thumb_256_url: 'https://example.org/i?oe=00000078' }
+  cache.rememberHover('a', '43', data)
+  cache.rememberHover('a', '42', { ...data, error: {} })
+  assert.equal(cache.read('a', '43'), undefined)
+  assert.equal(cache.read('a', '42'), undefined)
+  cache.rememberHover('a', '42', data)
+  assert.equal(cache.read('a', '42').source, 'hover')
+  now = 115000
+  assert.equal(cache.read('a', '42'), undefined)
+  cache.remember('a', '42', 'https://example.org/d', 'detection')
+  cache.rememberHover('a', '42', { ...data, thumb_256_url: 'https://example.org/b' })
+  assert.equal(cache.read('a', '42').source, 'detection')
+  assert.equal(cache.read('b', '42'), undefined)
+})

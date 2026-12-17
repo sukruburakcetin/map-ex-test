@@ -129,3 +129,117 @@ test('SDK attribution protects script identity and captures synchronous work onl
  assert.deepEqual(browser.mlyPerf()[0].sdkDiagnostics.syncCalls,{});
  owner.clear('id');
 });
+
+test('scene gap evidence clips task spans, merges nested sync work and resets',()=>{
+ let now=0,tick,emit;
+ const browser={location:{search:'?mlyPerf=1'},requestAnimationFrame:fn=>{tick=fn;return 1},cancelAnimationFrame(){}};
+ class Observer {
+   static supportedEntryTypes=['longtask'];
+   constructor(fn){emit=entries=>fn({getEntries:()=>entries})}
+   observe(){}
+   disconnect(){}
+ }
+ const m={exports:{}};
+ new Function('module','exports','window','document','performance','PerformanceObserver',compile(moduleSource))(
+   m,m.exports,browser,{hidden:false,addEventListener(){},removeEventListener(){}},{now:()=>now},Observer);
+ const owner=new m.exports.SequenceDiagnostics({view:()=> '3d',snapshot:()=>({}),reset(){},recordLongTask(){}});
+ assert.equal(owner.contextSlice,undefined);
+ owner.sync('A',false,false);
+ now=100;tick(now);
+ now=110;owner.measureSync('addGraphics',()=>{now=130;owner.contextSlice('index',120)});
+ now=175;tick(now);
+ now=200;owner.contextSlice('setLocal',190);
+ now=300;tick(now);
+ emit([{startTime:150,duration:100},{startTime:230,duration:80}]);
+ const [small,large]=browser.mlyPerf()[0].sceneFrameEvidence.bands;
+ assert.equal(small.worst[0].measuredSyncMs,20);
+ assert.equal(small.worst[0].contextIndexMs,10);
+ assert.equal(small.worst[0].longTaskMs,25);
+ assert.equal(large.worst[0].longTaskMs,125);
+ assert.equal(large.worst[0].setLocalMs,10);
+ for(let i=0;i<140;i++)tick(now+=60);
+ assert.equal(browser.mlyPerf()[0].sceneFrameEvidence.bands[0].retained,128);
+ browser.mlyPerfReset();
+ assert.equal(browser.mlyPerf()[0].sceneFrameEvidence.bands[0].retained,0);
+ owner.clear('A');
+});
+
+test('scene comparison requires explicit performance mode and excludes legacy probes',()=>{
+ const m={exports:{}};
+ const browser={location:{search:'?mlyPerf=1&mlyScene=lineOff'}};
+ new Function('module','exports','window','performance',compile(moduleSource))(m,m.exports,browser,performance);
+ const {readSceneTrial,SequenceDiagnostics}=m.exports;
+ for(const q of ['?mlyScene=sceneOnly','?mlyPerf=1&mlyScene=x','?mlyPerf=1&mlyScene=hoverOff&mlyScene=lineOff',
+    '?mlyPerf=1&mlyScene=lineOff&mlyTileProbe=1']) assert.equal(readSceneTrial(q),'normal');
+ for(const mode of ['normal','lineOff','hoverOff','sceneOnly']){
+   const sceneTrial=readSceneTrial('?mlyPerf=1&mlyScene='+mode);
+   assert.equal(sceneTrial,mode);
+   const owner=new SequenceDiagnostics({sceneTrial,view:()=> '3d',snapshot:()=>({}),reset(){},recordLongTask(){}});
+   owner.sync('A',false,false);
+   assert.equal(owner.isolateSceneHover,mode==='lineOff');
+   assert.equal(browser.mlyPerfReset()[0].sceneTrial.mode,mode);
+   assert.equal(browser.mlyPerf()[0].sceneTrial.tileProbe,false);
+   owner.clear('A');
+ }
+});
+
+test('3D tile attribution clips synchronous slices, excludes yield waits and resets',()=>{
+ let now=0,deliver;
+ const browser={location:{search:'?mlyPerf=1'}};
+ class Observer {
+   static supportedEntryTypes=['long-animation-frame'];
+   constructor(fn){deliver=entries=>fn({getEntries:()=>entries})}
+   observe(){}
+   disconnect(){}
+ }
+ const m={exports:{}};
+ new Function('module','exports','window','performance','PerformanceObserver',compile(moduleSource))(m,m.exports,browser,{now:()=>now},Observer);
+ let mode='3d';
+ const owner=new m.exports.SequenceDiagnostics({view:()=>mode,snapshot:()=>({}),reset(){},recordLongTask(){}});
+ assert.equal(owner.tileSlice,undefined);
+ owner.sync('A',false,false);
+ now=115;owner.tileSlice('decode',10,5000,200);
+ now=123;owner.tileSlice('index',115,5000,200);
+ now=188;owner.tileSlice('index',180,5000,200);
+ const script={startTime:15,duration:170,sourceURL:'https://private/mapillary-explorer/widget.js?secret',sourceCharPosition:844619};
+ deliver([{startTime:10,duration:185,scripts:[script,{...script,duration:49}]}]);
+ const data=browser.mlyPerf()[0].tileAttribution;
+ assert.equal(data.retainedSlices,3);
+ assert.deepEqual(data.widgetScripts,[{atMs:15,scriptMs:170,offset:844619,decodeMs:100,indexMs:13,bytes:5000,features:200}]);
+ assert(!JSON.stringify(data).includes('secret'));
+ mode='2d';owner.tileSlice('index',140,5000,200);
+ assert.equal(browser.mlyPerf()[0].tileAttribution.retainedSlices,3);
+ assert.equal(browser.mlyPerfReset()[0].tileAttribution.widgetScripts.length,0);
+ owner.clear('A');
+});
+
+test('native highlight attribution clips stage time and keeps the split trial opt-in',()=>{
+ let now=0,deliver
+ const browser={location:{search:'?mlyPerf=1'}}
+ class Observer {
+   static supportedEntryTypes=['long-animation-frame']
+   constructor(fn){deliver=entries=>fn({getEntries:()=>entries})}
+   observe(){}
+   disconnect(){}
+ }
+ const m={exports:{}}
+ new Function('module','exports','window','performance','PerformanceObserver',compile(moduleSource))(m,m.exports,browser,{now:()=>now},Observer)
+ const owner=new m.exports.SequenceDiagnostics({view:()=> '3d',snapshot:()=>({}),reset(){},recordLongTask(){}})
+ assert.equal(owner.measureHighlight,undefined)
+ owner.sync('A',false,false)
+ assert.equal(owner.deferHoverDestroy,false)
+ const promise=Promise.resolve()
+ assert.equal(owner.measureHighlight('hover','readySetup',()=>{now=1;return promise}),promise)
+ now=10
+ owner.measureHighlight('hover','create',()=>{now=85})
+ assert.throws(()=>owner.measureHighlight('selected','attach',()=>{now=87;throw Error('failure')}))
+ deliver([{startTime:0,duration:99,scripts:[{startTime:15,duration:80,sourceURL:'/mapillary-explorer/widget.js',sourceCharPosition:123}]}])
+ const data=browser.mlyPerf()[0].highlightLifecycle
+ assert.equal(data.stages['hover.readySetup'].totalMs,1)
+ assert.equal(data.stages['hover.create'].over16ms,1)
+ assert.deepEqual(data.widgetScripts[0].stagesMs,{'hover.create':70,'selected.attach':2})
+ browser.location.search+='&mlySplitHover=1'
+ assert.deepEqual(browser.mlyPerfReset()[0].highlightLifecycle.stages,{})
+ assert.equal(owner.deferHoverDestroy,true)
+ owner.clear('A');assert.equal(owner.deferHoverDestroy,false)
+})

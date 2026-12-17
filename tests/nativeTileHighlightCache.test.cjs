@@ -77,3 +77,32 @@ test('3D highlights insert in display order with zero redundant moves and repair
  assert.equal(reports,moves.length);check();assert.equal(reports,moves.length);
  assert.equal(nativeHighlightIndex(map,null,true),undefined);
 });
+
+test('split cleanup bounds detached layers, preserves selection and drains on disposal',()=>{
+ let now=0, serial=0
+ const timers=new Map(), destroyed=[], attached=new Set(), stages=[]
+ const mod={exports:{}}
+ const source=fs.readFileSync(path.join(__dirname,'../src/features/coverage/NativeTileHighlightCache.ts'),'utf8')
+ new Function('exports','performance','setTimeout','clearTimeout',ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(
+   mod.exports,{now:()=>now},fn=>{timers.set(++serial,fn);return serial},id=>timers.delete(id))
+ let cost=1
+ const cache=new mod.exports.NativeTileHighlightCache({
+   deferHoverDestroy:true,measureHighlight(role,stage,run){ stages.push(role+'.'+stage);return run() },
+   create(_,id){now+=cost;return {id,visible:true,destroy(){destroyed.push(id)}}},
+   attach(layer){attached.add(layer)},remove(layer){attached.delete(layer)}
+ },{layers:[]})
+ for(const id of ['A','B','C'])cache.show('hover',id)
+ assert.equal(timers.size,0)
+ cost=10
+ cache.show('hover','D')
+ assert.equal(timers.size,1);assert.equal(attached.size,2)
+ cache.show('hover','E')
+ assert.equal(timers.size,1);assert.equal(attached.size,2)
+ for(const id of ['A','B','C'])cache.show('selected',id)
+ assert.equal(timers.size,1);assert(destroyed.includes('mapillary-cached-selected-A'))
+ timers.values().next().value()
+ assert(stages.includes('hover.deferredDestroy'));assert.equal(timers.size,0)
+ cache.show('hover','F');assert.equal(timers.size,1)
+ cache.dispose();assert.equal(timers.size,0);assert.equal(attached.size,0)
+ assert.equal(new Set(destroyed).size,9);assert.equal(destroyed.length,9)
+})
