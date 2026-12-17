@@ -233,6 +233,12 @@ export class SequenceTileIndex {
     let images: ImagePositions | undefined;
     let estimatedBytes = (buffer.byteLength > largeTile ? 0 : buffer.byteLength) + 256, deadline = performance.now() + 4;
     if (buffer.byteLength) {
+      // The decoder scans the entire value table synchronously. Give a large
+      // producer a cancellation point before that work and register it first.
+      if (buffer.byteLength > largeTile) {
+        await this.yieldScan(signal);
+        deadline = performance.now() + 4;
+      }
       const layers = decode(buffer).layers;
       for (const source of ['sequence', 'image'] as const) {
         const layer = layers[source]; if (!layer) continue;

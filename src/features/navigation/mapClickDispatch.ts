@@ -455,7 +455,7 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
                     mark?.('beforeFrame');
                     let frameSource: string | undefined;
                     const lookup = frames.resolve(view, String(seqId), location, pickController.signal, false,
-                      event => { frameSource = event; host.reportPick?.(event); });
+                      event => { frameSource = event; host.reportPick?.(event); }, true);
                     releaseFrame?.();
                     releaseFrame = undefined;
                     const nearby = await lookup;

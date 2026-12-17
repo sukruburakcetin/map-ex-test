@@ -42,8 +42,18 @@ export class SharedTileRequests {
   private running = 0;
   private waiting = new Set<TileRequest>();
   private scheduled = false;
+  private focus?: { task: TileRequest; signal: AbortSignal };
+
+  // A transient tie-breaker among normal requests. Never consume click slots,
+  // restart a fetch, or tie the shared producer lifetime to the pointer.
+  focusHover(key: string, signal: AbortSignal): void {
+    if (!this.scheduling || signal.aborted) return;
+    const task = this.tasks.get(key);
+    if (!task || task.started || task.priority !== 1 || !this.waiting.has(task)) return;
+    this.focus = { task, signal };
+  }
   private readonly traffic = { peakActive: 0, peakQueued: 0, promoted: 0, joinedActive: 0,
-    cancelledQueued: 0, clickStarts: 0, normalStarts: 0, prefetchStarts: 0,
+    hoverAdvanced: 0, cancelledQueued: 0, clickStarts: 0, normalStarts: 0, prefetchStarts: 0,
     clickWaits: 0, clickWaitMs: 0, maxClickWaitMs: 0, otherWaits: 0, otherWaitMs: 0, maxOtherWaitMs: 0 };
 
   get scheduleStats() {
@@ -83,6 +93,14 @@ export class SharedTileRequests {
           if (next.priority === 2) break;
         }
         if (!next || (next.priority < 2 && this.running >= ordinary)) break;
+        const focus = this.focus;
+        if (focus?.signal.aborted) this.focus = undefined;
+        else if (focus && next.priority === 1 && focus.task.priority === 1 &&
+            focus.task !== next && this.waiting.has(focus.task)) {
+          next = focus.task;
+          ++this.traffic.hoverAdvanced;
+        }
+        if (this.focus?.task === next) this.focus = undefined;
         this.waiting.delete(next);
         next.started = true;
         const stats = this.traffic;
@@ -109,6 +127,7 @@ export class SharedTileRequests {
   }
 
   private retire(task: TileRequest) {
+    if (this.focus?.task === task) this.focus = undefined;
     if (task.started) --this.running;
     else if (this.waiting.delete(task)) ++this.traffic.cancelledQueued;
     this.schedule();

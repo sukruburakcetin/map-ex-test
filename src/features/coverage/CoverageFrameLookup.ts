@@ -1,6 +1,6 @@
 export interface FrameLookupLocation { lon: number; lat: number }
-type Loader = (sequence: string, location: FrameLookupLocation, signal: AbortSignal, hover: boolean, foreground?: AbortSignal) => Promise<string | undefined>;
-interface Entry { foreground?: AbortController; controller: AbortController; promise: Promise<string | undefined>; users: number; settled: boolean; expires: number; value?: string; release?: ReturnType<typeof setTimeout> }
+type Loader = (sequence: string, location: FrameLookupLocation, signal: AbortSignal, hover: boolean, foreground?: AbortSignal, acceptedAt?: () => number | undefined) => Promise<string | undefined>;
+interface Entry { click?: { signal: AbortSignal; at: number }; foreground?: AbortController; controller: AbortController; promise: Promise<string | undefined>; users: number; settled: boolean; expires: number; value?: string; release?: ReturnType<typeof setTimeout> }
 
 /** Metre-scale identity shared by a stable hover and the click that follows it. */
 export function coverageFrameKey(sequence: string, location: FrameLookupLocation): string {
@@ -68,7 +68,7 @@ export class CoverageFrameLookup {
   }
 
   /** Join a producer or cached success with independent cancellation. */
-  resolve(view: unknown, sequence: string, location: FrameLookupLocation, signal: AbortSignal, hover = false, report?: (event: "frameExpired" | "frameNew" | "frameCached" | "frameJoined") => void): Promise<string | undefined> {
+  resolve(view: unknown, sequence: string, location: FrameLookupLocation, signal: AbortSignal, hover = false, report?: (event: "frameExpired" | "frameNew" | "frameCached" | "frameJoined") => void, acceptedClick = false): Promise<string | undefined> {
     if (signal.aborted) return Promise.reject(new DOMException('Cancelled', 'AbortError'));
     if (this.view !== view) { this.clear(); this.view = view; }
     const key = coverageFrameKey(sequence, location);
@@ -87,7 +87,8 @@ export class CoverageFrameLookup {
       const controller = new AbortController();
       entry = { controller, foreground: hover ? new AbortController() : undefined, promise: null!, users: 0, settled: false, expires: Infinity };
       const owned = entry;
-      entry.promise = abortable(Promise.resolve().then(() => this.load(sequence, location, controller.signal, hover, owned.foreground?.signal)), controller.signal).then(value => {
+      entry.promise = abortable(Promise.resolve().then(() => this.load(sequence, location, controller.signal, hover, owned.foreground?.signal,
+        hover ? () => owned.click && !owned.click.signal.aborted ? owned.click.at : undefined : undefined)), controller.signal).then(value => {
         owned.settled = true; owned.value = value; owned.expires = Date.now() + 30000;
         if (!value && this.entries.get(key) === owned) this.entries.delete(key);
         this.trim(); return value;
@@ -95,11 +96,16 @@ export class CoverageFrameLookup {
       this.entries.set(key, entry);
     }
     if (entry.release) { clearTimeout(entry.release); entry.release = undefined; }
+    // Priority handoffs can belong to another tool. Only a confirmed imagery
+    // click may extend an in-flight hover lookup, once per producer.
+    if (acceptedClick && !hover && entry.foreground && !entry.settled && !entry.click)
+      entry.click = { signal, at: performance.now() };
     // A captured click ends the speculative delay without cancelling the producer.
     if (!hover) entry.foreground?.abort();
     ++entry.users;
     const owned = entry;
     return abortable(entry.promise, signal).finally(() => {
+      if (owned.click?.signal === signal && owned.settled) owned.click = undefined;
       --owned.users;
       this.trim();
       if (!owned.users && !owned.settled) owned.release = setTimeout(() => {

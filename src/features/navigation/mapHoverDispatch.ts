@@ -329,7 +329,7 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
         const finishCoveragePreview = host.turboModeActive && host.coverageLayer
           ? host.previewStatus?.begin(hoverController.signal, view.zoom < 14 ? 100 : undefined) : undefined;
         const finishPending = host.turboModeActive && host.coverageLayer
-          ? host.pendingHover?.begin(view, screenPoint, hoverController.signal) : undefined;
+          ? host.pendingHover?.begin(view, screenPoint, hoverController.signal, pointerAt) : undefined;
         const since = diagnostics ? performance.now() : 0;
         const coverage = host.turboModeActive && host.coverageLayer
           ? (view.zoom < 14

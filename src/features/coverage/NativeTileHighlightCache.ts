@@ -1,5 +1,8 @@
 export interface NativeHighlightLayer { visible: boolean; destroy(): void }
 export interface NativeHighlightHost<L> {
+  openingImage?(): boolean;
+  deferredHover?(): void;
+  shown?(role: 'hover' | 'selected'): void;
   create(style: any, id: string): L;
   attach(layer: L): void;
   remove(layer: L): void;
@@ -17,12 +20,15 @@ export class NativeTileHighlightCache<L extends NativeHighlightLayer> {
   setSelectedVisible(visible: boolean): void {
     this.selectedVisible = visible;
     for (const [key, entry] of this.entries) {
-      if (entry.role === 'selected') this.setVisibility(entry.layer, visible && key === this.selectedKey);
+      if (entry.role === 'selected') this.setVisibility(entry.layer, visible && key === this.selectedKey, entry.role);
     }
   }
 
-  private setVisibility(layer: L, visible: boolean): void {
-    if (layer.visible !== visible) layer.visible = visible;
+  private setVisibility(layer: L, visible: boolean, role?: 'hover' | 'selected'): void {
+    if (layer.visible !== visible) {
+      if (visible && role) this.host.shown?.(role);
+      layer.visible = visible;
+    }
   }
 
   get hasPendingHover(): boolean { return this.pendingHover !== null; }
@@ -43,7 +49,7 @@ export class NativeTileHighlightCache<L extends NativeHighlightLayer> {
     if (role === 'hover' && this.pendingHover?.key === key) return this.pendingHover.work;
     if (role === 'selected') this.selectedKey = key;
     const visible = role === 'hover' || this.selectedVisible;
-    for (const [entryKey, entry] of this.entries) if (entry.role === role) this.setVisibility(entry.layer, visible && entryKey === key);
+    for (const [entryKey, entry] of this.entries) if (entry.role === role) this.setVisibility(entry.layer, visible && entryKey === key, role);
     if (role === 'hover') {
       this.cancelPendingHover();
       // Avoid attaching native layers for sequences briefly crossed by the pointer.
@@ -51,12 +57,26 @@ export class NativeTileHighlightCache<L extends NativeHighlightLayer> {
         let resolve!: () => void;
         let reject!: (error: unknown) => void;
         const work = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
-        const timer = setTimeout(() => {
+        // Keep pointer churn from attaching a new terrain layer during image
+        // opening. Only a cold hover waits, with a bounded grace period.
+        const deadline = performance.now() + this.coldHoverDelay + 160;
+        let deferred = false;
+        const attach = () => {
           if (this.pendingHover?.work !== work) return;
-          this.pendingHover = null;
-          try { this.showNow(role, key, sequenceId, visible); resolve(); }
-          catch (error) { reject(error); }
-        }, this.coldHoverDelay);
+          try {
+            const left = deadline - performance.now();
+            if (left > 0 && this.host.openingImage?.()) {
+              if (!deferred) this.host.deferredHover?.();
+              deferred = true;
+              this.pendingHover.timer = setTimeout(attach, Math.min(40, Math.ceil(left)));
+              return;
+            }
+            this.pendingHover = null;
+            this.showNow(role, key, sequenceId, visible);
+            resolve();
+          } catch (error) { this.pendingHover = null; reject(error); }
+        };
+        const timer = setTimeout(attach, this.coldHoverDelay);
         this.pendingHover = { key, work, timer, resolve };
         return work;
       }
@@ -78,7 +98,11 @@ export class NativeTileHighlightCache<L extends NativeHighlightLayer> {
             : { [layer.type === 'line' ? 'line-color' : 'circle-color']: '#0000ff' }) },
         }));
       const layer = this.host.create({ ...this.style, layers }, `mapillary-cached-${role}-${sequenceId}`);
-      try { this.setVisibility(layer, visible); this.host.attach(layer); } catch (error) { layer.destroy(); throw error; }
+      try {
+        this.setVisibility(layer, visible);
+        if (visible) this.host.shown?.(role);
+        this.host.attach(layer);
+      } catch (error) { layer.destroy(); throw error; }
       entry = { layer, role };
     }
     this.entries.set(key, entry);

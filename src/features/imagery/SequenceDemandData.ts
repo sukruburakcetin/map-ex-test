@@ -23,7 +23,8 @@ export class SequenceDemandData {
   private pendingCoordinates = new Map<string, Pending<SequenceCoordinate[]> & { sequenceId: string; ids: string[] }>();
   readonly diagnostics = { indexHits: 0, indexStarts: 0, staleWindowsSkipped: 0, windows: 0, cachedIds: 0, joinedIds: 0, requestedIds: 0, batches: 0 };
   constructor(private readonly fetchJson: (url: string, signal: AbortSignal) => Promise<any>,
-    limits: SequenceMemoryLimits = SEQUENCE_MEMORY_LIMITS.indices) {
+    limits: SequenceMemoryLimits = SEQUENCE_MEMORY_LIMITS.indices,
+    private readonly mark?: (stage: 'contextDwell' | 'contextIndex' | 'contextRange' | 'contextPage' | 'contextIndexed') => void) {
     this.indices = new SequenceMemoryCache(limits, index => sequenceIndexWeight(index.ids), key => this.points.delete(key));
   }
   /** Retained index estimates only; the current operation may use an uncached oversized index. */
@@ -36,7 +37,7 @@ export class SequenceDemandData {
       this.diagnostics.indexStarts++;
       const controller = new AbortController(), requestSignal = controller.signal;
       const promise = (async () => {
-        const ids = new Set<string>(), visited = new Set<string>();
+        const ids: string[] = [], positions = new Map<string, number>(), visited = new Set<string>();
         let next = `${GRAPH_API.BASE}/image_ids?sequence_id=${encodeURIComponent(sequenceId)}`;
         while (next) {
           check(requestSignal);
@@ -44,13 +45,30 @@ export class SequenceDemandData {
           visited.add(next);
           const data = await this.fetchJson(next, requestSignal); check(requestSignal);
           if (!Array.isArray(data.data)) throw new Error('Mapillary returned invalid sequence data');
-          for (const image of data.data) if (image.id != null) ids.add(String(image.id));
+          this.mark?.('contextPage');
+          // Construct the final position map directly. Preserve first occurrence
+          // across pages without allocating one temporary tuple per capture.
+          let deadline = performance.now() + 4;
+          for (let i = 0; i < data.data.length; i++) {
+            if (i && (i & 1023) === 0 && performance.now() >= deadline) {
+              await new Promise(resolve => setTimeout(resolve, 0));
+              check(requestSignal);
+              deadline = performance.now() + 4;
+            }
+            const value = data.data[i].id;
+            if (value == null) continue;
+            const id = String(value);
+            if (positions.has(id)) continue;
+            positions.set(id, ids.length);
+            ids.push(id);
+          }
           next = data.paging?.next || '';
           if (next && new URL(next).origin !== new URL(GRAPH_API.BASE).origin) throw new Error('Unexpected sequence pagination host');
         }
-        if (!ids.size) throw new Error('This sequence has no available images');
-        const ordered = Array.from(ids), index = { generation: this.generation, ids: ordered, positions: new Map(ordered.map((id, i) => [id, i])) };
+        if (!ids.length) throw new Error('This sequence has no available images');
+        const index = { generation: this.generation, ids, positions };
         check(requestSignal); this.indices.set(sequenceId, index);
+        this.mark?.('contextIndexed');
         return index;
       })();
       entry = { controller, promise, users: 0 }; this.pendingIds.set(sequenceId, entry);
@@ -182,6 +200,7 @@ export class SequenceDemandData {
     check(signal);
     // Delay only cold automatic discovery. Explicit tools and warm indices bypass this.
     if (dwellMs > 0 && !this.indices.get(sequenceId) && !this.pendingIds.has(sequenceId)) {
+      if (browsing) this.mark?.('contextDwell');
       await new Promise<void>((resolve, reject) => {
         const abort = () => { clearTimeout(timer); reject(cancelled()); };
         const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, dwellMs);
@@ -192,6 +211,7 @@ export class SequenceDemandData {
     // Playback may advance while the selection signal remains valid.
     // The runtime schedules the newest window after this task returns.
     if (stillNeeded && !stillNeeded()) { this.diagnostics.staleWindowsSkipped++; return []; }
+    if (browsing) this.mark?.('contextIndex');
     const index = await this.index(sequenceId, signal); check(signal);
     if (stillNeeded && !stillNeeded()) { this.diagnostics.staleWindowsSkipped++; return []; }
     const position = index.positions.get(imageId); if (position === undefined) return [];
@@ -201,6 +221,7 @@ export class SequenceDemandData {
     if (!browsing) return this.range(sequenceId, index, lower, upper, signal);
     // Cover the entire 32-frame key plus nine frames on each side. As the
     // user moves, preserve contiguous warm context within the old limits.
+    this.mark?.('contextRange');
     this.diagnostics.windows++;
     const padding = Math.floor((50 - SEQUENCE_DEMAND_LIMITS.step) / 2);
     let start = Math.max(lower, center - padding);

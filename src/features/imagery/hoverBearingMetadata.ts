@@ -17,3 +17,39 @@ export function hoverPreviewBearing(data: any, _viewerHeading?: unknown): number
   : Number.isFinite(data?.compass_angle) ? data.compass_angle : undefined;
  return bearing === undefined ? undefined : ((bearing % 360) + 360) % 360;
 }
+
+/** Artwork only. Reads never extend the lifetime of a signed image URL. */
+export class HoverArtwork {
+  private token = '';
+  private entries = new Map<string, { url: string; until: number; source: 'geo' | 'detection' }>();
+  constructor(private now = Date.now) {}
+  clear() { this.entries.clear(); this.token = ''; }
+  remember(token: string, id: unknown, url: unknown, source: 'geo' | 'detection') {
+    if (!token || typeof url !== 'string' || !/^https:\/\//i.test(url) ||
+        !(typeof id === 'string' || Number.isSafeInteger(id)) || !/^\d+$/.test(String(id))) return;
+    if (this.token !== token) { this.clear(); this.token = token; }
+    const now = this.now();
+    let until = now + 120000;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return;
+      const oe = parsed.searchParams.get('oe');
+      if (oe && /^[0-9a-f]{8}$/i.test(oe)) until = Math.min(until, parseInt(oe, 16) * 1000 - 5000);
+    } catch { return; }
+    if (until <= now) return;
+    const key = String(id);
+    this.entries.delete(key);
+    if (this.entries.size >= 128) this.entries.delete(this.entries.keys().next().value!);
+    this.entries.set(key, { url, source, until });
+  }
+  read(token: string, id: string) {
+    if (token !== this.token) { this.clear(); return; }
+    const entry = this.entries.get(id);
+    if (!entry) return;
+    if (entry.until <= this.now()) { this.entries.delete(id); return; }
+    return entry;
+  }
+  discard(id: string, url: string) {
+    if (this.entries.get(id)?.url === url) this.entries.delete(id);
+  }
+}

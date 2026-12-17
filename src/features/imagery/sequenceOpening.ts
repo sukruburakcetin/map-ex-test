@@ -457,6 +457,17 @@ export async function openSequence<Viewer extends SequenceOpeningViewer, View ex
           .find((v): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 400 && v <= 599);
         if (status !== undefined)
           imageTiming.mark('sdkStatus', String(status));
+        if (name === 'MapillaryError') {
+          // Only export a fixed category. Error text may contain signed URLs.
+          const message = err instanceof Error ? err.message.slice(0, 512) : '';
+          const category = status === 429 || /rate limit|too many requests/i.test(message) ? 'rateLimit'
+            : status === 401 || status === 403 || /unauthorized|forbidden/i.test(message) ? 'permission'
+            : status === 404 || /not found|does not exist/i.test(message) ? 'missing'
+            : /timed? ?out/i.test(message) ? 'timeout'
+            : /cancel|abort/i.test(message) ? 'cancelled'
+            : /network|failed to fetch/i.test(message) ? 'network' : 'unclassified';
+          imageTiming.mark('sdkCategory', category);
+        }
         const kind = name === 'MapillaryError' || name === 'Error' ? cause?.name ?? name : name;
         if (![401, 403, 404, 429].includes(code ?? -1)) imageTiming.mark('failureDetail', kind === 'AbortError' ? 'abort' : kind === 'TimeoutError' ? 'timeout'
           : kind === 'NetworkError' ? 'network' : status && status >= 500 ? 'server' : 'other');

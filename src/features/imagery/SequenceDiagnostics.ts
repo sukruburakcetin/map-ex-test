@@ -37,7 +37,7 @@ function summary(value: unknown) {
     sequenceIndex: numbers(data.sequenceIndex, ['builds', 'hits', 'entries', 'bytes', 'active', 'rebuilt', 'joined',
       'completed', 'cancelled', 'failed', 'entryEvictions', 'byteEvictions', 'oversized', 'invalidated',
       'secondChances', 'largeStored', 'largeHits', 'largeResumed', 'packedIds', 'pausedBuilds', 'resumedBuilds', 'expiredBuilds']),
-    tileSchedule: numbers(data.tileSchedule, ['active', 'queued', 'peakActive', 'peakQueued', 'promoted', 'joinedActive',
+    tileSchedule: numbers(data.tileSchedule, ['active', 'queued', 'peakActive', 'peakQueued', 'promoted', 'joinedActive', 'hoverAdvanced',
       'cancelledQueued', 'clickStarts', 'normalStarts', 'prefetchStarts', 'clickWaits', 'clickWaitMs',
       'maxClickWaitMs', 'otherWaits', 'otherWaitMs', 'maxOtherWaitMs']),
     tileReuse: numbers(data.tileReuse, ['held', 'rescued', 'completedIdle', 'failedIdle', 'expired',
@@ -92,6 +92,7 @@ function sessionSummary(snapshot: unknown, baseline?: ReturnType<typeof summary>
 type Mode = '2d' | '3d' | 'unknown';
 type PickDetail = { sdk?: Span; representative?: Span; frame?: Span; reason?: string; source?: string };
 const frameActions = ['navigationStart', 'navigationEnd', 'coverageBusy', 'coverageReady', 'indexRequest', 'indexBuild', 'indexReady',
+  'contextDwell', 'contextIndex', 'contextPage', 'contextIndexed', 'contextRange', 'contextCommit', 'nativeHoverDeferred', 'hoverLayerShown', 'selectedLayerShown',
   'hoverGraphics', 'selectedGraphics', 'routeGraphics', 'nativeAttach', 'nativeRemove', 'nativeHoverCancelled', 'layerOrder', 'layerReorder', 'viewerMove', 'viewerReturn',
   'clickHitTestDone', 'hoverHitTest', 'symbolHitTest', 'viewGoTo'] as const;
 type FrameAction = typeof frameActions[number];
@@ -158,6 +159,11 @@ class ViewActivity {
     nativeUpdates: 0, nativeSettled: 0, hoverDuringUpdate: 0, tilesDuringUpdate: 0,
     peakActiveDuringUpdate: 0, prefetchDeferred: 0,
     regionalGraceStarted: 0, regionalGraceRecovered: 0,
+    clickExtensionStarted: 0, clickExtensionRecovered: 0, clickExtensionMiss: 0,
+    sceneHoverSuppressed: 0, deadlineClick: 0, deadlineHover: 0, deadlinePromoted: 0, deadlinePendingLoad: 0, deadlineScanning: 0, deadlineAfterGrace: 0, deadlinePendingCenter: 0,
+    sequenceEarlyBackoff: 0, sequenceMemoryStarted: 0, sequenceMemoryShown: 0,
+    sequenceSpeculationDeferred: 0, sequenceSpeculationAvoided: 0,
+    frameFirstConfirmed: 0, frameFirstChanged: 0,
     regionalDeadlineWithCandidate: 0, regionalDeadlineMiss: 0,
     regionalWarmFirst: 0, regionalPruned: 0, resourceObserved: 0, resourceMissing: 0, resourceRestricted: 0,
     bareRegionalSkipped: 0, fullNotes: 0, fullPlaces: 0, fullRouteGraphics: 0, fullUnresolved: 0, fullMissingLayer: 0,
@@ -175,9 +181,16 @@ class ViewActivity {
     occlusionNoElement: 0, occlusionControl: 0, occlusionEsri: 0, occlusionMedia: 0, occlusionOther: 0,
     representativeLargeStored: 0, representativeLargeHit: 0, sameUrlOverlap: 0, sameUrlEarlier: 0,
     prefetchRedrawProtected: 0, slowPreview: 0,
+    artworkGeoHit: 0, artworkDetectionHit: 0, artworkBeforeMetadata: 0, artworkFallbackRequestSkipped: 0,
+    geoGroundMiss: 0, geoDateLine: 0, geoIneligible: 0, geoMalformedResponse: 0, geoEmptyResponse: 0,
+    geoRows: 0, geoInvalidRow: 0, geoOutsideRadius: 0, geoMissingThumbnail: 0, geoProjectionMiss: 0, geoOutsidePixels: 0,
+    geoPreviewShown: 0, geoPreviewFailed: 0, geoPreviewInterrupted: 0,
+    geoCancelSignal: 0, geoCancelStale: 0, geoCancelStopped: 0,
     geoProbeCancelled: 0, geoProbeCandidate: 0, geoProbeDifferentSequence: 0,
     geoProbeEarlier: 0, geoProbeEmpty: 0, geoProbeError: 0,
     geoProbeLimited: 0, geoProbeNoReference: 0, geoProbeSameSequence: 0,
+    geoProbeHasThumbnail: 0, geoProbeThumbnailLead: 0, geoProbeSameRepresentative: 0,
+    geoProbeWithin100m: 0, geoProbeWithin250m: 0, geoProbeBeyond250m: 0,
     geoProbeStarted: 0, geoProbeTimeout: 0, nativeMissWithLine: 0,
     nativeMissWithoutLine: 0, nativeProbeEmpty: 0, nativeProbeGround: 0,
     nativeProbeLines: 0, nativeProbeRanked: 0, nativeProbeUnranked: 0,
@@ -187,14 +200,21 @@ class ViewActivity {
     nativeProbeImage: 0, nativeProbeMismatch: 0, nativeProbeMiss: 0,
     nativeProbeMultiple: 0, nativeProbeNoReference: 0, nativeProbeOtherMatch: 0,
     nativeProbePair: 0, nativeProbeSequence: 0, nativeProbeStale: 0,
+    nativeSnapStarted: 0, nativeSnapStale: 0, nativeSnapSamePixel: 0, nativeSnapComplete: 0,
+    snapScopedEmpty: 0, snapScopedOther: 0, snapScopedHit: 0, snapScopedPair: 0, snapScopedMatch: 0,
+    snapScopedFirstMatch: 0, snapScopedSequence: 0, snapScopedImage: 0, snapScopedError: 0,
+    snapAllEmpty: 0, snapAllOther: 0, snapAllHit: 0, snapAllPair: 0, snapAllMatch: 0,
+    snapAllFirstMatch: 0, snapAllSequence: 0, snapAllImage: 0, snapAllError: 0,
+    tilePathObserved: 0, tilePathRepeat: 0, tilePathOverlap: 0, tilePathMixedInitiators: 0,
+    tilePathTransferReported: 0, tilePathBothTransferred: 0,
     nativeProbeStarted: 0, nativeProbeUnattributed: 0, nativeProbeWaitingMatch: 0,
-    adaptiveBoundary: 0, adaptiveFrame: 0,
+    sceneWarmBoundary: 0, adaptiveBoundary: 0, adaptiveFrame: 0,
     adaptiveWithin1px: 0, adaptiveWithin3px: 0, adaptiveWithin6px: 0,
     adaptiveWithin100m: 0, adaptiveWithin400m: 0, adaptiveWithin1500m: 0,
     representativeBufferReuse: 0, representativeHit: 0, representativeJoined: 0, representativeMiss: 0,
     representativeEvicted: 0, representativeOversize: 0,
     pointerPrefetch: 0, representativePair: 0, previewLargeFallback: 0, previewPreservedUrl: 0,
-    regionalNeighborCached: 0, fallbackCached: 0, fallbackNearby: 0, fallbackRequested: 0,
+    regionalNeighborCached: 0, sequenceDecodedPreview: 0, sequenceEarlyRequest: 0, sequenceEarlyShown: 0, sequenceEarlyStopped: 0, sequenceEarlyPromoted: 0, sequenceEarlyFailed: 0, fallbackCached: 0, fallbackNearby: 0, fallbackRequested: 0,
     hoverReplayQueued: 0, hoverReplayBlocked: 0, hoverReplayDispatched: 0, hoverReplayCancelled: 0,
     avoidedMissingAsset: 0, avoidedRepeatedFailure: 0, sdkFailureRemembered: 0,
     missingPreviewOpened: 0, missingPreviewTargetAbsent: 0, missingPreview404: 0,
@@ -300,12 +320,16 @@ class ExplorationTrace {
   private geoNext = 0;
   private geoRemaining = 5;
   get geoProbeEnabled() { return this.geoEnabled; }
-  private readonly geoEnabled = typeof window !== 'undefined' &&
+  readonly sequenceFirst = typeof window !== 'undefined' &&
+    new URLSearchParams(window.location?.search ?? '').get('mlySequenceFirst') === '1';
+  readonly geoPreviewEnabled = typeof window !== 'undefined' &&
+    new URLSearchParams(window.location?.search ?? '').get('mlyGeoPreview') === '1';
+  private readonly geoEnabled = this.geoPreviewEnabled || typeof window !== 'undefined' &&
     new URLSearchParams(window.location?.search ?? '').get('mlyGeoProbe') === '1';
 
-  // Shadow only slow hovers. Never update selection, caches or preview ownership.
+  // Sample only slow hovers. Never update selection, caches or preview ownership.
   readonly probeGeo = async (signal: AbortSignal, current: () => boolean,
-      pick: Promise<{ attributes: any } | null>, lookup: (signal: AbortSignal) => Promise<string | undefined>) => {
+      pick: Promise<{ attributes: any } | null>, lookup: (signal: AbortSignal) => Promise<{ sequence: string; image: string; hasThumbnail: boolean; metres: number } | undefined>) => {
     const start = performance.now();
     if (!this.geoEnabled || this.stopped || this.geoFlight || !this.geoRemaining ||
         start < this.geoNext || signal.aborted || !current()) return;
@@ -313,8 +337,13 @@ class ExplorationTrace {
     const controller = this.geoFlight = new AbortController();
     const abort = () => controller.abort();
     signal.addEventListener('abort', abort, { once: true });
-    const reference = pick.then(g => ({ sequence: g?.attributes?.sequence_id, ms: performance.now() - start }), () => null);
+    const reference = pick.then(g => ({ sequence: g?.attributes?.sequence_id, image: g?.attributes?.image_id, ms: performance.now() - start }), () => null);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const interrupted = () => {
+      if (controller.signal.aborted && !signal.aborted && !this.stopped) { count('geoProbeTimeout'); return; }
+      count('geoProbeCancelled');
+      count(this.stopped ? 'geoCancelStopped' : signal.aborted ? 'geoCancelSignal' : 'geoCancelStale');
+    };
     let sent = false;
     try {
       const ready = new Promise<boolean>(resolve => {
@@ -328,25 +357,30 @@ class ExplorationTrace {
       sent = true;
       count('geoProbeStarted');
       timer = setTimeout(abort, 3500);
-      const sequence = await lookup(controller.signal);
+      const candidate = await lookup(controller.signal);
       clearTimeout(timer);
-      if (!current() || controller.signal.aborted) { count('geoProbeCancelled'); return; }
+      if (!current() || controller.signal.aborted) { interrupted(); return; }
       const elapsed = performance.now() - start;
       this.recordTiming('geoProbeLookup', start + elapsed - requested, mode);
-      if (!sequence) { count('geoProbeEmpty'); return; }
+      if (!candidate) { count('geoProbeEmpty'); return; }
+      const { sequence, image, metres, hasThumbnail } = candidate;
+      count(metres <= 100 ? 'geoProbeWithin100m' : metres <= 250 ? 'geoProbeWithin250m' : 'geoProbeBeyond250m');
+      if (hasThumbnail) count('geoProbeHasThumbnail');
       count('geoProbeCandidate');
       const result = await reference;
       if (!current() || controller.signal.aborted || !result?.sequence) { count('geoProbeNoReference'); return; }
       if (String(result.sequence) !== sequence) { count('geoProbeDifferentSequence'); return; }
       count('geoProbeSameSequence');
+      if (String(result.image) === image) count('geoProbeSameRepresentative');
       if (result.ms > elapsed) {
         count('geoProbeEarlier');
+        if (hasThumbnail) count('geoProbeThumbnailLead');
         this.recordTiming('geoProbeLead', result.ms - elapsed, mode);
       }
     } catch (error) {
       if ((error as any)?.status === 429) { this.geoRemaining = 0; count('geoProbeLimited'); }
-      else if (sent) count(signal.aborted || this.stopped ? 'geoProbeCancelled' :
-        controller.signal.aborted ? 'geoProbeTimeout' : 'geoProbeError');
+      else if (sent && (controller.signal.aborted || !current())) interrupted();
+      else if (sent) count('geoProbeError');
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', abort);
@@ -354,12 +388,68 @@ class ExplorationTrace {
     }
   };
 
+  private readonly compareNative = typeof window !== 'undefined' &&
+    new URLSearchParams(window.location?.search ?? '').get('mlyNativeProbe') === '1';
+  get nativeProbeEnabled() { return this.compareNative; }
+  private readonly tileProbe = this.compareNative || (typeof window !== 'undefined' &&
+    new URLSearchParams(window.location?.search ?? '').get('mlyTileProbe') === '1');
+  readonly isolateSceneHover = this.tileProbe && !this.compareNative && !this.geoEnabled &&
+    new URLSearchParams(window.location?.search ?? '').get('mlyNoHoverLine') === '1';
+  private snapping = false;
+  private nextSnap = 0;
+  private async compareSnap(layer: object, attrs: any, screen: ProbePixel, valid: () => boolean,
+      test: (point: ProbePixel, scoped: boolean) => Promise<{ results: readonly any[] }>) {
+    // Conditional follow-up after a scoped miss. Measures capability, never a production pick.
+    const point = { x: attrs.turbo_screen_x, y: attrs.turbo_screen_y };
+    const distance = Math.hypot(point.x - screen.x, point.y - screen.y);
+    const now = performance.now();
+    const activity = this.group('3d').activity, count = activity.reportPick;
+    if (this.snapping || now < this.nextSnap || activity.picks.nativeSnapStarted >= 12 ||
+        !Number.isFinite(distance) || distance > 8.01 || !valid()) return;
+    this.snapping = true;
+    this.nextSnap = now + 1500;
+    count('nativeSnapStarted');
+    if (distance < 0.5) count('nativeSnapSamePixel');
+    const id = (value: unknown) => typeof value === 'string' ? value.trim() :
+      Number.isSafeInteger(value) ? String(value) : '';
+    try {
+      for (const scoped of [true, false]) {
+        const prefix = scoped ? 'snapScoped' : 'snapAll';
+        const start = performance.now();
+        try {
+          const response = await test(point, scoped);
+          if (!valid()) { count('nativeSnapStale'); return; }
+          this.recordTiming(prefix + 'HitTest', performance.now() - start, '3d');
+          const hits = response.results.filter(hit => hit.type !== 'ground' && hit.graphic &&
+            (hit.layer === layer || hit.graphic.layer === layer));
+          if (!hits.length) { count(prefix + (response.results.length ? 'Other' : 'Empty')); continue; }
+          count(prefix + 'Hit');
+          const rows = hits.map(hit => hit.graphic.attributes ?? {}).map(a =>
+            ({ sequence: id(a.sequence_id) || id(a.id), image: id(a.image_id) }));
+          if (rows.some(a => a.sequence)) count(prefix + 'Sequence');
+          if (rows.some(a => a.image)) count(prefix + 'Image');
+          if (!rows.some(a => a.sequence && a.image)) continue;
+          count(prefix + 'Pair');
+          const match = rows.findIndex(a => a.sequence && a.image &&
+            a.sequence === id(attrs.sequence_id) && a.image === id(attrs.image_id));
+          if (match >= 0) count(prefix + 'Match');
+          if (match === 0) count(prefix + 'FirstMatch');
+        } catch {
+          if (!valid()) { count('nativeSnapStale'); return; }
+          count(prefix + 'Error');
+        }
+      }
+      count('nativeSnapComplete');
+    } finally { this.snapping = false; }
+  }
+
   private probing = false;
   private nextProbe = 0;
   readonly probeCoverage = async (layer: object, zoom: number, current: () => boolean,
       hitTest: () => Promise<{ results: readonly any[] }>,
       pick: Promise<{ attributes: any } | null>, source: (graphic: object) => string | undefined,
-      screen?: ProbePixel, project?: (geometry: any, vertex: number[]) => ProbePixel | null) => {
+      screen?: ProbePixel, project?: (geometry: any, vertex: number[]) => ProbePixel | null,
+      snapTest?: (point: ProbePixel, scoped: boolean) => Promise<{ results: readonly any[] }>) => {
     const start = performance.now();
     if (this.stopped || this.probing || start < this.nextProbe || !(zoom >= 6 && zoom < 14) || !current()) return;
     const mode = this.mode(), activity = this.group(mode).activity;
@@ -382,7 +472,11 @@ class ExplorationTrace {
         if (!response.results.length) count('nativeProbeEmpty');
         void reference.then(result => {
           if (!valid()) return;
-          if (result?.graphic?.attributes?.sequence_id) count('nativeMissWithLine');
+          if (result?.graphic?.attributes?.sequence_id) {
+            count('nativeMissWithLine');
+            if (this.compareNative && mode === '3d' && zoom < 10 && screen && snapTest)
+              void this.compareSnap(layer, result.graphic.attributes, screen, valid, snapTest).catch(() => {});
+          }
           else if (result) count('nativeMissWithoutLine');
         });
         count(response.results.some(hit => hit.type !== 'ground' && hit.graphic && !hit.layer && !hit.graphic.layer)
@@ -466,7 +560,7 @@ class ExplorationTrace {
     this.recordTiming('pointer-' + stage + '-z' + band, elapsed, this.mode());
     if (source) this.recordTiming('pointer-' + stage + '-' + source + '-z' + band, elapsed, this.mode());
   };
-  readonly reportTileTiming = (stage: 'representativeHoverWait' | 'representativeJoinWait' | 'regionalSpatialScan' | 'regionalCandidateSelection' | 'regionalCachedWait' | 'regionalNewWait' | 'regionalSharedWait' | 'nativeVisibleUpdate' | 'promotedTileWait' | 'nativeAttach' | 'nativeUpdate' | 'joinedFrameWait' | 'cachedFrameWait' | 'newFrameWait' | 'tilePreRequest' | 'tileConnect' | 'tileFirstByte' | 'tileTransfer' | 'sdkFull' | 'sdkFallback' | 'sdkScoped' | 'sdkSkipped' | 'clickFrameWait' | 'clickSharedTileWait' | 'clickNewTileWait' | 'representativeIndexBuild' | 'representativeDecode' | 'representativeTileLoad' | 'representativeClickWait' | 'viewerConstruction' | 'viewerEventBinding' | 'regionalDecode' | 'regionalClickLoad' | 'regionalTileLoad' | 'regionalTileScan' | 'pointTileLoad' | 'pointIndexBuild' | 'pointClickWait' | 'pointHoverWait', elapsed: number) => {
+  readonly reportTileTiming = (stage: 'frameFirstCandidate' | 'frameConfirmWait' | 'frameHoverDelay' | 'artworkMetadataLead' | 'geoPreviewReady' | 'geoPreviewLead' | 'clickExtensionWait' | 'frameAgeAtPromotion' | 'frameBudgetAtPromotion' | 'frameRemainingWait' | 'pointerFirstWarm' | 'pointerFirstCold' | 'pointerFirstJoined' | 'pointerFirstDecoded' | 'pointerFirstNotDecoded' | 'representativeQueueWait' | 'pointerFirstThumbnail' | 'pointerPendingFrame' | 'pointerMarkerFrame' | 'hoverFeedbackFrame' | 'hoverLayerDispatch' | 'hoverLayerReadyWait' | 'sequenceDecodeSync' | 'representativeHoverWait' | 'representativeJoinWait' | 'regionalSpatialScan' | 'regionalCandidateSelection' | 'regionalCachedWait' | 'regionalNewWait' | 'regionalSharedWait' | 'nativeVisibleUpdate' | 'promotedTileWait' | 'nativeAttach' | 'nativeUpdate' | 'joinedFrameWait' | 'cachedFrameWait' | 'newFrameWait' | 'tilePreRequest' | 'tileConnect' | 'tileFirstByte' | 'tileTransfer' | 'sdkFull' | 'sdkFallback' | 'sdkScoped' | 'sdkSkipped' | 'clickFrameWait' | 'clickSharedTileWait' | 'clickNewTileWait' | 'representativeIndexBuild' | 'representativeDecode' | 'representativeTileLoad' | 'representativeClickWait' | 'viewerConstruction' | 'viewerEventBinding' | 'regionalDecode' | 'regionalClickLoad' | 'regionalTileLoad' | 'regionalTileScan' | 'pointTileLoad' | 'pointIndexBuild' | 'pointClickWait' | 'pointHoverWait', elapsed: number) => {
     this.recordTiming(stage, elapsed, this.mode());
     if (stage === 'representativeDecode' || stage === 'representativeIndexBuild') {
       const end = performance.now();
@@ -497,10 +591,66 @@ class ExplorationTrace {
     for (let i = 0; i < name.length; i++) key = Math.imul(key, 31) + name.charCodeAt(i) | 0;
     return key;
   }
+  // Match the public coverage path across query variants. A repeated resource
+  // is not proof of a second transfer, particularly without Timing-Allow-Origin.
+  // Correlation only. Multiple layers use identical URLs. No query strings or
+  // tile coordinates are exported, and the request/cache key is unchanged.
+  private readonly tileStarts: { at: number; key: number }[] = [];
+  private readonly tileContexts = {
+    pickerWindow: { seen: 0, repeats: 0 }, baseWindow: { seen: 0, repeats: 0 },
+    hoverWindow: { seen: 0, repeats: 0 }, selectedWindow: { seen: 0, repeats: 0 },
+    mixedWindow: { seen: 0, repeats: 0 }, unassigned: { seen: 0, repeats: 0 }
+  };
+  private correlateTile(key: number, start: number, repeat: boolean) {
+    // A widget transport start precedes fetch in the same task. Consume it once.
+    const i = this.tileStarts.findIndex(x => x.key === key && start >= x.at && start - x.at <= 20);
+    let category: keyof typeof this.tileContexts = 'unassigned';
+    if (i >= 0) {
+      this.tileStarts.splice(i, 1);
+      category = 'pickerWindow';
+    } else {
+      let roles = 0;
+      for (let j = this.marks.length - 1; j >= 0; j--) {
+        const {at, action} = this.marks[j];
+        if (at > start) continue;
+        if (start - at > 1000) break;
+        if (action === 'coverageBusy' || action === 'navigationStart') roles |= 1;
+        if (action === 'hoverLayerShown') roles |= 2;
+        if (action === 'selectedLayerShown') roles |= 4;
+      }
+      category = roles === 1 ? 'baseWindow' : roles === 2 ? 'hoverWindow' :
+        roles === 4 ? 'selectedWindow' : roles ? 'mixedWindow' : 'unassigned';
+    }
+    this.tileContexts[category].seen++;
+    if (repeat) this.tileContexts[category].repeats++;
+  }
+  private readonly tilePaths = new Map<number, { start: number; end: number; xhr: boolean; transferred: boolean }>();
+  private observeTilePath(item: PerformanceResourceTiming) {
+    if (!/^https:\/\/tiles\.mapillary\.com\/maps\/vtp\/mly1_public\/2\/\d+\/\d+\/\d+(?:[?#]|$)/.test(item.name)) return;
+    const key = this.resourceKey(item.name.split(/[?#]/, 1)[0]);
+    const prev = this.tilePaths.get(key);
+    this.correlateTile(key, item.startTime, !!prev);
+    const count = this.group(this.mode()).activity.reportPick;
+    const xhr = item.initiatorType === 'xmlhttprequest', transferred = item.transferSize > 0;
+    count('tilePathObserved');
+    if (transferred) count('tilePathTransferReported');
+    if (prev) {
+      count('tilePathRepeat');
+      if (prev.end > item.startTime && item.responseEnd > prev.start) count('tilePathOverlap');
+      if (prev.xhr !== xhr) count('tilePathMixedInitiators');
+      if (prev.transferred && transferred) count('tilePathBothTransferred');
+      this.tilePaths.delete(key);
+    }
+    this.tilePaths.set(key, { start: item.startTime, end: item.responseEnd, xhr, transferred });
+    if (this.tilePaths.size > 256) this.tilePaths.delete(this.tilePaths.keys().next().value!);
+  }
   private captureResources(entries: PerformanceEntry[]) {
     if (this.stopped) return;
     for (const item of entries as PerformanceResourceTiming[]) {
-      if (item.initiatorType !== 'fetch' || item.responseEnd < item.startTime) continue;
+      if (item.responseEnd < item.startTime) continue;
+      if (this.tileProbe && (item.initiatorType === 'fetch' || item.initiatorType === 'xmlhttprequest'))
+        this.observeTilePath(item);
+      if (item.initiatorType !== 'fetch') continue;
       const {startTime, responseEnd, requestStart, responseStart, connectStart, connectEnd} = item;
       keep(this.resources, { key: this.resourceKey(item.name), startTime, responseEnd,
         requestStart, responseStart, connectStart, connectEnd }, 128);
@@ -604,7 +754,7 @@ class ExplorationTrace {
   }
   private gaps: (Span & { widgetContext: FrameContext })[] = [];
   private animationObserver?: PerformanceObserver;
-  private animationFrames: { sdk?: ReturnType<typeof sdkIdentity>; scriptStartMs?: number; invokerType?: string;
+  private animationFrames: { sdk?: ReturnType<typeof sdkIdentity>; scriptStartMs?: number; eventType?: string; eventTarget?: string; invokerType?: string;
     syncCalls: ReturnType<ExplorationTrace['callsDuring']>; widgetContext: FrameContext; atMs: number; durationMs: number; blockingMs: number; renderMs: number; longestScriptMs: number; longestScriptSource: string; scriptOffset?: number; layoutMs: number; compileMs: number}[] = [];
   private checkpoints: { atMs: number; mode: Mode; heapBytes: number | null }[] = [];
   private tasks: (Span & { widgetContext: FrameContext })[] = [];
@@ -684,7 +834,7 @@ class ExplorationTrace {
           if (this.stopped) return;
           for (const entry of list.getEntries()) {
             const frame = entry as PerformanceEntry & {
-              blockingDuration: number; renderStart: number; scripts: readonly (PerformanceEntry & { sourceURL?: string; sourceFunctionName?: string; invokerType?: string; sourceCharPosition?: number; forcedStyleAndLayoutDuration?: number; executionStart?: number })[];
+              blockingDuration: number; renderStart: number; scripts: readonly (PerformanceEntry & { sourceURL?: string; sourceFunctionName?: string; invoker?: string; invokerType?: string; sourceCharPosition?: number; forcedStyleAndLayoutDuration?: number; executionStart?: number })[];
             };
             if (frame.duration < 100 || frame.startTime < this.start) continue;
             const longest = frame.scripts.reduce<typeof frame.scripts[number] | undefined>(
@@ -696,8 +846,14 @@ class ExplorationTrace {
               this.animationFrames.splice(this.animationFrames.indexOf(shortest), 1);
             }
             const invoker = longest?.invokerType;
+            // The raw invoker may include DOM identifiers. Export only known event names.
+            const eventType = invoker === 'event-listener' && typeof longest?.invoker === 'string'
+              ? /(?:^|[.#: ])(?:on)?(pointermove|mousemove|pointerdown|pointerup|click|wheel|message|messageerror|load|loadend|progress|error|readystatechange|resize|scroll|visibilitychange)$/.exec(longest.invoker)?.[1]
+              : undefined;
             keep(this.animationFrames, {
               sdk: sdkIdentity(longest?.sourceURL, longest?.sourceFunctionName),
+              eventType,
+              eventTarget: eventType ? /^(HTMLImageElement|IMG|XMLHttpRequest|FileReader|Window|Document|HTMLScriptElement|SCRIPT|Worker)(?=[.#: ])/.exec(longest?.invoker ?? '')?.[1] : undefined,
               invokerType: invoker && ['classic-script','module-script','event-listener','user-callback','resolve-promise','reject-promise'].includes(invoker) ? invoker : undefined,
               scriptStartMs: longest ? rounded(longest.startTime - frame.startTime) : undefined,
               syncCalls: this.callsDuring(frame.startTime, frame.startTime + frame.duration),
@@ -785,7 +941,7 @@ class ExplorationTrace {
     this.resourceObserver?.disconnect();
     this.resourceTimers.forEach(timer => window.clearTimeout(timer));
     this.resourceTimers.clear();
-    this.resources.length = 0;
+    this.resources.length = 0; this.tilePaths.clear();
     this.animationObserver?.disconnect();
     if (this.host.meter?.observe === this.begin) this.host.meter.observe = undefined;
     if (this.timer !== undefined) window.clearInterval(this.timer);
@@ -826,6 +982,8 @@ class ExplorationTrace {
       }
       if (kind === 'tile-load' && (phase === 'headers' || phase === 'body' || phase === 'publish'))
         record('tile-'+phase, now-previous);
+      if (kind === 'tile-load' && phase === 'body' && tileType === 'representative')
+        record('representativeBodyWait', now-previous);
       previous = now;
     };
     let paintStart: number | undefined;
@@ -844,6 +1002,12 @@ class ExplorationTrace {
             case 'sdkNullPipeDetected': case 'sdkRecoveryAttempted': case 'sdkRecoverySucceeded':
             case 'sdkRecoveryFailed': case 'sdkRecoveryCancelled': case 'sdkRecoveryAlreadyOpen':
               activity.recovery[name]++;
+              return;
+            case 'sdkCategory':
+              if (tile && ['missing','network','timeout','cancelled','permission','rateLimit','unclassified'].includes(tile)) {
+                const key = 'category:' + tile;
+                activity.sdkErrors[key] = (activity.sdkErrors[key] ?? 0) + 1;
+              }
               return;
             case 'sdkCause':
             case 'sdkErrorName':
@@ -900,11 +1064,20 @@ class ExplorationTrace {
           if (paintStart !== undefined) paintWaitMs = rounded(now - paintStart);
           return;
         }
-        if (kind === 'hover-to-thumbnail' && (name === 'resolveStart' || name === 'identityReady' || name === 'thumbnailStart')) {
-          stages[name] = now - start;
+        if (kind === 'hover-to-thumbnail') {
+          if (name === 'pickSetup' || name === 'dwellScheduled') {
+            const ms = Number(tile);
+            if (Number.isFinite(ms) && ms >= 0) stages[name === 'pickSetup' ? 'setup' : 'planned'] = ms;
+          }
+          if (['resolveStart','identityReady','thumbnailStart','dwellScheduled','dwellFired','dwellBypass',
+              'metadataQueue','metadataJoin','metadataSlot','metadataRequest','metadataHeaders','metadataReady',
+              'imageSource'].includes(name) && stages[name] === undefined) stages[name] = now - start;
         }
         if (name === 'tile' && tile) {
           key = tile;
+          if (this.tileProbe) keep(this.tileStarts, {
+            at: now, key: this.resourceKey('https://tiles.mapillary.com/maps/vtp/mly1_public/2/' + tile)
+          }, 256);
           tileType = tile.startsWith('14/') ? 'image' : 'representative';
           tiles.started++;
           const last = this.aborted.get(tile);
@@ -954,7 +1127,28 @@ class ExplorationTrace {
         record(kind, end-start);
         if (paintWaitMs !== undefined) record('viewerPaintWait', paintWaitMs);
         if (kind === 'hover-to-thumbnail') {
-          for (const [stage, elapsed] of Object.entries(stages)) record('hover-until-' + stage, elapsed);
+          // Subtract timestamps from the same successful hover before aggregation.
+          for (const stage of ['resolveStart','identityReady','thumbnailStart','imageSource'])
+            if (stages[stage] !== undefined) record('hover-until-' + stage, stages[stage]);
+          const gap = (label: string, from: string, to: string) => {
+            const ms = stages[to] - stages[from];
+            if (ms >= 0) record('hover-' + label, ms);
+          };
+          if (stages.imageSource !== undefined && stages.setup !== undefined)
+            record('hover-pickToSource', stages.setup + stages.imageSource);
+          if (stages.dwellFired !== undefined && stages.planned !== undefined) {
+            record('hover-plannedDwell', stages.planned);
+            record('hover-timerLate', Math.max(0, stages.dwellFired - stages.dwellScheduled - stages.planned));
+          }
+          gap('earlyDwell', 'dwellScheduled', 'dwellBypass');
+          gap('frameWait', 'resolveStart', 'identityReady');
+          gap('identityToSource', 'identityReady', 'imageSource');
+          gap('enrichmentDelay', 'identityReady', 'metadataQueue');
+          gap('metadataQueue', 'metadataQueue', 'metadataSlot');
+          gap('metadataHeaders', 'metadataRequest', 'metadataHeaders');
+          gap('metadataBody', 'metadataHeaders', 'metadataReady');
+          gap('metadataJoin', 'metadataJoin', 'metadataReady');
+          gap('metadataToSource', 'metadataReady', 'imageSource');
         }
         if (kind === 'click-image' && end-start >= 1000) keep(this.clicks, { ...span, detail: pick?.detail, pickMs, paintWaitMs, stagesMs: stages }, 16);
       },
@@ -992,6 +1186,13 @@ class ExplorationTrace {
       sdkDiagnostics: { version: 1, minimumSpanMs: 1, syncCalls: Object.fromEntries(
         Object.entries(this.callStats).map(([action, stats]) => [action, { ...stats }])) },
       frameDiagnostics: { lookbackMs: 500, actionCounts: { ...this.actionCounts } },
+      sequenceFirst: this.sequenceFirst,
+      geoPreviewEnabled: this.geoPreviewEnabled,
+      geoComparisonEnabled: this.geoEnabled,
+      nativeComparisonEnabled: this.compareNative,
+      sceneHoverIsolation: this.isolateSceneHover,
+      tileResourceWindows: this.tileProbe ? Object.fromEntries(Object.entries(this.tileContexts)
+        .map(([key, value]) => [key, { ...value }])) : undefined,
       representativeHistory: Array.from(this.tileHistory.values(), item => ({ ...item })),
       representativeSizes: this.representativeSizes.map(sample => ({ ...sample })),
       recovery: totals.recovery, sdkErrors: totals.sdkErrors, openingFailures: totals.openingFailures, previewReuse: totals.previewReuse,
@@ -1048,8 +1249,11 @@ export class SequenceDiagnostics {
   get visibleClock() { return this.trace?.visibleClock; }
   get tileEvent() { return this.trace?.tileEvent; }
   get measureRepresentative() { return this.trace?.measureRepresentative; }
+  get sequenceFirst() { return !!this.trace?.sequenceFirst; }
+  get geoPreviewEnabled() { return !!this.trace?.geoPreviewEnabled; }
   get probeGeo() { return this.trace?.geoProbeEnabled ? this.trace.probeGeo : undefined; }
-  get probeCoverage() { return this.trace?.probeCoverage; }
+  get isolateSceneHover() { return this.trace?.isolateSceneHover === true; }
+  get probeCoverage() { return this.trace?.nativeProbeEnabled ? this.trace.probeCoverage : undefined; }
   get pointerTiming() { return this.trace?.pointerTiming; }
   get reportRegionalTiming() { return this.trace?.reportTileTiming; }
   get reportPointTiming() { return this.trace?.reportTileTiming; }

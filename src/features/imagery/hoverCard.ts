@@ -87,7 +87,7 @@ export function clearImageryHoverCardCache(host: HTMLElement | null | undefined,
  * Same-image enrichment keeps the existing loading/decoded image; target changes
  * never borrow another target's pixels. A pixel-budgeted host-owned decoded-image cache makes exact revisits immediate.
  */
-export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDate?: unknown, loading = false, l10n: Presentation = englishPresentation, onSettled?: () => void, notice?: string, onThumbnailShown?: () => void, thumbnailLabel?: string, report?: (event: string) => void, unavailable = false): void {
+export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDate?: unknown, loading = false, l10n: Presentation = englishPresentation, onSettled?: () => void, notice?: string, onThumbnailShown?: () => void, thumbnailLabel?: string, report?: (event: string) => void, unavailable = false, onImageSource?: () => void): void {
   const id = data?.id == null ? '' : String(data.id);
   const url = typeof data?.thumb_256_url === 'string' ? data.thumb_256_url : '';
   const previous = retainedHoverImages.get(host);
@@ -182,7 +182,10 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
       onSettled?.();
     };
     if (reuse || recalled) { if (image.complete && image.naturalWidth > 0) show(); }
-    else image.src = data.thumb_256_url;
+    else {
+      onImageSource?.();
+      image.src = data.thumb_256_url;
+    }
   } else if (!loading) onSettled?.();
 }
 /** Return the capture whose thumbnail is currently shown in the hover card. */

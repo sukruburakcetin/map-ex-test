@@ -20,7 +20,7 @@ export interface TileHighlightHost {
   styles: any[];
   load(tile: HighlightTile, signal: AbortSignal): Promise<ArrayBuffer>;
   decode(buffer: ArrayBuffer): { layers: Record<string, TileSource> };
-  index?(buffer: ArrayBuffer, signal: AbortSignal): Promise<SequenceFeatureIndex>;
+  index?(buffer: ArrayBuffer, signal: AbortSignal, decode: () => ReturnType<TileHighlightHost['decode']>): Promise<SequenceFeatureIndex>;
   create(properties: any): any;
   symbol?(properties: any): any;
   replace(role: 'selected' | 'hover', graphics: any[]): void;
@@ -287,7 +287,7 @@ export class TileSequenceHighlights {
     if (!buffer.byteLength) return result;
     let decoded: ReturnType<TileHighlightHost['decode']> | undefined;
     const decode = () => decoded ?? (decoded = host.decode(buffer));
-    const index = host.index ? await host.index(buffer, signal) : await this.tileIndex.get(buffer, decode, signal);
+    const index = host.index ? await host.index(buffer, signal, decode) : await this.tileIndex.get(buffer, decode, signal);
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
     // Most scanned tiles do not contain this sequence. Avoid a second PBF decode.
     if (!ids.some(id => index.indices('sequence', id).length || (tile[2] >= 14 && index.indices('image', id).length))) return result;
