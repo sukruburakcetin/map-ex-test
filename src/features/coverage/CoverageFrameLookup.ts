@@ -48,6 +48,12 @@ export class CoverageFrameLookup {
     return entry.value;
   }
 
+  hasPending(view: unknown, sequence: string, location: FrameLookupLocation): boolean {
+    if (this.view !== view) return false;
+    const entry = this.entries.get(coverageFrameKey(sequence, location));
+    return !!entry && !entry.settled && !entry.controller.signal.aborted;
+  }
+
   /** Hold only already-running work while competing click tools are checked. */
   retainPending(view: unknown, sequence: string, location: FrameLookupLocation): (() => void) | undefined {
     const entry = this.view === view && this.entries.get(coverageFrameKey(sequence, location));

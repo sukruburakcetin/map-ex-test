@@ -8,6 +8,9 @@ interface TileSource {
   index?: { visitIndices(bbox: TurboBbox, signal: AbortSignal, visit: (index: number) => void): Promise<void> };
 }
 export interface NearbyFrameDependencies {
+  localFirst?: boolean;
+  visitLocal?: (visit: (id: string, lon: number, lat: number) => void) => void;
+  reportEarlyFrame?: (sample: Record<string, unknown>) => void;
   promotionSignal?: AbortSignal;
   acceptedAt?: () => number | undefined;
   reportTiming?: (stage: 'frameFirstCandidate' | 'frameConfirmWait' | 'clickExtensionWait' | 'frameAgeAtPromotion' | 'frameBudgetAtPromotion' | 'frameRemainingWait' | 'regionalTileLoad' | 'regionalTileScan' | 'regionalCandidateSelection' | 'regionalSpatialScan', elapsed: number) => void;
@@ -76,7 +79,12 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
   // Observe priority promotion separately
   // from the consumer's joinedFrameWait, which begins after click checks.
   const promotion = dependencies.reportTiming ? dependencies.promotionSignal : undefined;
-  const began = promotion || dependencies.acceptedAt ? performance.now() : 0;
+  const audit = dependencies.reportEarlyFrame;
+  type Hit = { id: string; at: number; distance: number; center: boolean };
+  let initial: Hit | undefined, near400: Hit | undefined, near100: Hit | undefined;
+  let firstSourceAt: number | undefined, centerSourceAt: number | undefined;
+  let loads = 0, sources = 0;
+  const began = audit || promotion || dependencies.acceptedAt ? performance.now() : 0;
   let promotedAt: number | undefined;
   const promoted = () => {
     if (signal.aborted) return;
@@ -104,8 +112,18 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
     timer = setTimeout(expire, until - now);
     return true;
   };
+  let recoveryAt: number | undefined;
   const expire = () => {
     if (extendClick()) return;
+    // Drain the existing center request once. A speculative hover or a
+    // priority hold alone cannot extend this deadline.
+    if (dependencies.localFirst && !nearest && centerPending && !controller.signal.aborted &&
+        recoveryAt == null && (!dependencies.promotionSignal || dependencies.acceptedAt?.() != null)) {
+      recoveryAt = performance.now();
+      grace = true;
+      timer = setTimeout(expire, 1500);
+      return;
+    }
     timedOut = true;
     if (dependencies.deadlineOwner) dependencies.reportPick?.(dependencies.deadlineOwner());
     dependencies.reportPick?.(pending ? 'deadlinePendingLoad' : 'deadlineScanning');
@@ -124,15 +142,29 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
   let tileError: unknown;
   let nearest: string | undefined, best = Infinity;
   let first: { id: string; at: number } | undefined;
+  let localSource: 'metadata' | 'tile' | undefined;
+  let cachedScans = 0;
   const check = () => { if (controller.signal.aborted) throw new DOMException('Cancelled', 'AbortError'); };
   try {
     const cosine = Math.cos(location.lat * Math.PI / 180);
     const radius = Math.min(1500, 40075016.686 * cosine / 16384 * 0.45);
+    const limit = Math.min(radius, 400);
+    if (dependencies.localFirst) {
+      dependencies.visitLocal?.((id, lon, lat) => {
+        const distance = dependencies.distance(location.lat, location.lon, lat, lon);
+        if (distance <= limit && distance < best) {
+          nearest = id;
+          best = distance;
+          localSource = 'metadata';
+        }
+      });
+    }
     const dy = radius / 111320, dx = dy / cosine;
     const boxes = dependencies.boxes([{ lon: location.lon - dx, lat: location.lat - dy }, { lon: location.lon + dx, lat: location.lat + dy }]);
     const tiles = new Map<string, Tile>();
     for (const box of boxes) for (const tile of dependencies.tiles(box, 14)) tiles.set(tile.join('/'), tile);
-    if (tiles.size > 4) return undefined;
+    if (tiles.size > 4 && !localSource) return undefined;
+    if (localSource) tiles.clear();
     // Try the tile containing the click first; cold neighboring tiles must not
     // consume the lookup budget before the most useful tile is considered.
     const n = 2 ** 14;
@@ -161,13 +193,19 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
       let source: TileSource | null;
       const center = tile[0] === cx && tile[1] === cy;
       if (center) centerPending = true;
+      if (audit) loads++;
       pending++;
       try { source = await cancellable(dependencies.load(tile, controller.signal), controller.signal); }
       finally { pending--; if (center) centerPending = false; }
       check();
-      const loaded = dependencies.reportTiming ? performance.now() : 0;
+      const loaded = audit || dependencies.reportTiming ? performance.now() : 0;
       dependencies.reportTiming?.('regionalTileLoad', loaded - started);
       if (!source) return;
+      if (audit) {
+        sources++;
+        firstSourceAt ??= loaded;
+        if (center) centerSourceAt = loaded;
+      }
       const [tx, ty, z] = tile, n = 2 ** z;
       const memberships = nearbyMembers.get(source.layer);
       const cached = memberships?.get(sequenceId);
@@ -193,6 +231,12 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
           if (distance <= radius && distance < best) {
             best = distance;
             nearest = String(props.id);
+            if (audit && (!initial || (!near400 && distance <= 400) || (!near100 && distance <= 100))) {
+              const hit = { id: nearest, at: performance.now(), distance, center };
+              initial ??= hit;
+              if (distance <= 400) near400 ??= hit;
+              if (distance <= 100) near100 ??= hit;
+            }
             if (promotion && !first && !promotion.aborted) first = { id: nearest, at: performance.now() };
           }
         } finally {
@@ -225,6 +269,24 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
         dependencies.reportTiming('regionalSpatialScan', Math.max(0, elapsed - selectionMs));
       }
     };
+    // Inspect warm sources before issuing cold requests. Remove each inspected
+    // tile from both queues so misses never scan the same layer twice.
+    if (dependencies.localFirst && dependencies.cached) {
+      for (const tile of ordered.slice()) {
+        if (!dependencies.cached(tile) || canSkip(remaining.get(tile) ?? 0)) continue;
+        check();
+        cachedScans++;
+        try { await inspect(tile); }
+        catch (error) { if (controller.signal.aborted) throw error; tileError = error; }
+        remaining.delete(tile);
+        ordered.splice(ordered.indexOf(tile), 1);
+        if (nearest && best <= limit) {
+          localSource = 'tile';
+          ordered.length = 0;
+          break;
+        }
+      }
+    }
     const worker = async () => {
       while (!grace && next < ordered.length && !controller.signal.aborted) {
         const tile = ordered[next++];
@@ -234,6 +296,7 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
         }
         else dependencies.reportPick?.('regionalPruned');
         remaining.delete(tile);
+        if (recoveryAt != null && nearest) controller.abort();
         if (remaining.size && [...remaining.values()].every(canSkip)) {
           if (next < ordered.length) dependencies.reportPick?.('regionalPruned');
           controller.abort();
@@ -268,6 +331,30 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
   } else if (grace && nearest) dependencies.reportPick?.('regionalGraceRecovered');
   if (grace && !nearest) timedOut = true;
   if (timedOut) dependencies.reportPick?.(nearest ? 'regionalDeadlineWithCandidate' : 'regionalDeadlineMiss');
+  if (audit && !signal.aborted) {
+    const end = performance.now();
+    const accepted = dependencies.acceptedAt?.();
+    // Holding a pending lookup during tool checks does not yet confirm a click.
+    const origin = accepted ?? began;
+    const elapsed = (at: number) => Math.round(Math.max(0, at - origin) * 10) / 10;
+    const compare = (hit?: Hit) => hit && ({
+      waitMs: elapsed(hit.at), availableAtJoin: accepted != null && hit.at <= accepted,
+      remainingMs: Math.round(Math.max(0, end - Math.max(origin, hit.at)) * 10) / 10,
+      center: hit.center, distanceM: Math.round(hit.distance), sameFrame: hit.id === nearest,
+      extraDistanceM: Math.round(hit.distance - best)
+    });
+    audit({
+      kind: accepted != null ? 'joined' : dependencies.promotionSignal ? 'hover' : 'direct',
+      outcome: nearest ? 'hit' : timedOut ? 'timeout' : tileError ? 'error' : 'miss',
+      ...(dependencies.localFirst ? { localFirst: true, localSource, cachedScans,
+        recoveryMs: recoveryAt == null ? undefined : Math.round(end - recoveryAt) } : {}),
+      timedOut, loads, sources, totalMs: elapsed(end),
+      firstSourceMs: firstSourceAt == null ? undefined : elapsed(firstSourceAt),
+      centerSourceMs: centerSourceAt == null ? undefined : elapsed(centerSourceAt),
+      finalDistanceM: nearest ? Math.round(best) : undefined,
+      first: compare(initial), within400: compare(near400), within100: compare(near100)
+    });
+  }
   if (!nearest && timedOut) throw new DOMException("Nearby image tiles did not finish in time", "TimeoutError");
   if (!nearest && tileError) throw tileError;
   if (first && nearest && !promotion?.aborted && !signal.aborted) {

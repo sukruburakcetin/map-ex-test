@@ -6,7 +6,7 @@ interface Layer {
   grid?: { bounds: Float32Array | Float64Array; offsets: Uint32Array; ids: Uint16Array | Uint32Array; wideIds: Uint16Array | Uint32Array };
   tableBytes?: number;
   length: number; byteLength?: number; buffer?: ArrayBuffer; feature(index: number): Feature }
-export interface PickSource { query(boxes: readonly Box[], tile: readonly [number, number, number]): Layer }
+export interface PickSource { readonly sourceBytes?: number; query(boxes: readonly Box[], tile: readonly [number, number, number]): Layer }
 
 /**
  * Index every feature once into lossless bounds and compact numeric grid buckets.
@@ -113,7 +113,7 @@ export class RepresentativePickCache {
       }
       check();
       const memo = new Map<number, Feature>();
-      const value: PickSource = { query(boxes, tile) {
+      const value: PickSource = { sourceBytes: layer.buffer?.byteLength ?? layer.byteLength ?? 0, query(boxes, tile) {
         const [tx, ty, z] = tile, n = 2 ** z, hits = new Set<number>();
         const latitudeY = (lat: number) => (1 - Math.asinh(Math.tan(Math.max(-85.05112878, Math.min(85.05112878, lat)) * Math.PI / 180)) / Math.PI) / 2 * n - ty;
         for (const box of boxes) {

@@ -147,7 +147,8 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
   let releaseFrame: (() => void) | undefined;
   try {
     const mark = host.beginPick?.(clickStartedAt);
-    const displayedPreview = !!coveragePreviewAtClick?.attributes?.turbo_displayed_preview;
+    const cachedPreview = !!coveragePreviewAtClick?.attributes?.turbo_resolved_preview;
+    const displayedPreview = cachedPreview || !!coveragePreviewAtClick?.attributes?.turbo_displayed_preview;
     // A visible, owner-checked regional thumbnail already wins over the active
     // route below. A representative ID alone still needs ordinary SDK picking.
     const resolved = !!pointPreviewAtClick || (displayedPreview && !!coveragePreviewAtClick?.attributes?.image_id &&
@@ -346,7 +347,7 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
       const pickController = new AbortController();
       host.coverageAbort = pickController;
       let picked = coveragePreviewAtClick || await host.pickTurboGraphic({ x: evt.x, y: evt.y }, view, pickController.signal);
-      if (coveragePreviewAtClick) host.reportPick?.(displayedPreview ? 'displayedFrame' : pointPreviewAtClick ? 'pointPreview' : 'representativePreview');
+      if (coveragePreviewAtClick) host.reportPick?.(cachedPreview ? 'frameCached' : displayedPreview ? 'displayedFrame' : pointPreviewAtClick ? 'pointPreview' : 'representativePreview');
       mark?.(coveragePreviewAtClick ? 'previewReuse' : 'coveragePoint');
       if (!picked) {
         if (!coverageClickCurrent() || pickController.signal.aborted) return;

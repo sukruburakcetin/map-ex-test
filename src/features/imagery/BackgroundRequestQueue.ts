@@ -39,6 +39,30 @@ export class BackgroundRequestQueue {
     }
     return release;
   }
+  // Leave the final slot available only while an exact regional hover is pending.
+  // A normal job can still run. Never preempt active work or extend a reservation.
+  private hoverSlot?: () => void;
+  private reportHeld?: () => void;
+  reserveHover(signal: AbortSignal, count: (event: string) => void): () => void {
+    if (this.limit !== 2 || this.paused || this.foregroundBusy || this.hoverSlot || signal.aborted)
+      return () => {};
+    const release = () => {
+      if (this.hoverSlot !== release) return;
+      this.hoverSlot = undefined;
+      this.reportHeld = undefined;
+      signal.removeEventListener('abort', release);
+      clearTimeout(timer);
+      this.drain();
+    };
+    this.hoverSlot = release;
+    count('hoverSlotReserved');
+    if (this.running.size === 2) count('hoverSlotBusy');
+    this.reportHeld = () => { this.reportHeld = undefined; count('hoverSlotHeld'); };
+    const timer = setTimeout(() => { count('hoverSlotExpired'); release(); }, 450);
+    signal.addEventListener('abort', release, { once: true });
+    return release;
+  }
+
   private clearing = false;
   private lastStartedHover = false;
   private completed = 0;
@@ -79,6 +103,7 @@ export class BackgroundRequestQueue {
   setLimit(limit: number): void {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError('Background request limit must be a positive integer.');
     this.limit = limit;
+    if (limit !== 2) this.hoverSlot?.();
     this.drain();
   }
 
@@ -86,6 +111,7 @@ export class BackgroundRequestQueue {
 
   setPaused(paused: boolean): void {
     this.paused = paused;
+    if (paused) this.hoverSlot?.();
     if (!paused) this.drain();
   }
 
@@ -94,6 +120,7 @@ export class BackgroundRequestQueue {
    */
   clear(): void {
     this.clearing = true;
+    this.hoverSlot?.();
     for (const release of this.holds) release();
     const queued = this.queue.splice(0);
     for (const job of [...queued, ...this.running]) this.cancel(job);
@@ -123,6 +150,7 @@ export class BackgroundRequestQueue {
   private drain(): void {
     if (this.paused || this.clearing || this.foregroundBusy) return;
     while (this.running.size < this.limit && this.queue.length) {
+      if (this.hoverSlot && this.running.size === 1 && this.queue[0].priority === 'normal') { this.reportHeld?.(); return; }
       // Default FIFO dispatch keeps its original shift path. A promoted hover permits a waiting
       // normal job next; active requests are never preempted or oversubscribed.
       const normal = this.lastStartedHover && this.queue[0].priority === 'hover'

@@ -99,6 +99,15 @@ function sessionSummary(snapshot: unknown, baseline?: ReturnType<typeof summary>
   return result;
 }
 
+type NetworkResource = Pick<PerformanceResourceTiming, 'startTime' | 'requestStart' | 'responseStart' | 'responseEnd'>;
+type NetworkRow = {
+  mode: Mode; role: 'prefetch' | 'hover' | 'click' | 'normal'; layer: 'image' | 'representative';
+  queueMs: number; activeAtStart: number; prefetchOverlap: boolean; prefetchAtStart: boolean; prefetchBeforeHeaders?: boolean; restartMs?: number; restartRole?: NetworkRow['role'];
+  outcome: 'pending' | 'complete' | 'aborted' | 'failed'; attempts: number;
+  totalMs?: number; headersMs?: number; status?: number; bodyBytes?: number;
+  resource: 'missing' | 'restricted' | 'available' | 'ambiguous';
+  preRequestMs?: number; firstByteMs?: number; transferMs?: number;
+};
 type Mode = '2d' | '3d' | 'unknown';
 type PickDetail = { sdk?: Span; representative?: Span; frame?: Span; reason?: string; source?: string };
 const frameActions = ['navigationStart', 'navigationEnd', 'coverageBusy', 'coverageReady', 'indexRequest', 'indexBuild', 'indexReady',
@@ -173,6 +182,7 @@ class ViewActivity {
     scenePointerSkipped: 0, sceneHoverSuppressed: 0, deadlineClick: 0, deadlineHover: 0, deadlinePromoted: 0, deadlinePendingLoad: 0, deadlineScanning: 0, deadlineAfterGrace: 0, deadlinePendingCenter: 0,
     sequenceEarlyBackoff: 0, sequenceMemoryStarted: 0, sequenceMemoryShown: 0,
     sequenceSpeculationDeferred: 0, sequenceSpeculationAvoided: 0,
+    hoverSlotReserved: 0, hoverSlotExpired: 0, hoverSlotBusy: 0, hoverSlotHeld: 0,
     frameFirstConfirmed: 0, frameFirstChanged: 0,
     regionalDeadlineWithCandidate: 0, regionalDeadlineMiss: 0,
     regionalWarmFirst: 0, regionalPruned: 0, resourceObserved: 0, resourceMissing: 0, resourceRestricted: 0,
@@ -333,6 +343,8 @@ class ExplorationTrace {
   private geoNext = 0;
   private geoRemaining = 5;
   get geoProbeEnabled() { return this.geoEnabled; }
+  readonly hoverSlot = typeof window !== 'undefined' &&
+    new URLSearchParams(window.location?.search ?? '').get('mlyHoverSlot') === '1';
   readonly sequenceFirst = typeof window !== 'undefined' &&
     new URLSearchParams(window.location?.search ?? '').get('mlySequenceFirst') === '1';
   readonly geoPreviewEnabled = typeof window !== 'undefined' &&
@@ -595,6 +607,114 @@ class ExplorationTrace {
   }
   // The page resource buffer often fills before exploration begins. Keep only
   // bounded numeric samples, even when observing credential-bearing fetches.
+  readonly densityEnabled = typeof window !== 'undefined' &&
+    new URLSearchParams(window.location?.search ?? '').get('mlyDensity') === '1';
+  private earlyFrames: Record<string, unknown>[] = [];
+  readonly reportEarlyFrame = (sample: Record<string, unknown>) => {
+    if (!this.stopped) keep(this.earlyFrames, sample, 256);
+  };
+  private densityRows: Record<string, unknown>[] = [];
+  private densityByGraphic = new WeakMap<object, Record<string, unknown>>();
+  readonly frameForDensity = (graphic: object) => {
+    const row = this.densityByGraphic.get(graphic);
+    if (!row) return;
+    const start = performance.now();
+    return () => { row.frameLookupMs = rounded(performance.now() - start); };
+  };
+  // Shadow only. IDs and screen points stay local to this lookup and never enter the report.
+  readonly beginDensity = (zoom: number, hover: boolean, radius: number, tiles: number) => {
+    const started = performance.now();
+    const row = { mode: this.mode(), zoom, hover, radius, tiles, loaded: 0, bytes: 0,
+      candidates: 0, eligible: 0, inRadius: 0, vertices: 0, projections: 0, projectionMs: 0, tileWaitMs: 0, yieldMs: 0 };
+    type Point = { x: number; y: number };
+    type Match = { seq: string; id: string; point: Point; px: number; at: number; wait: number; yields: number };
+    let first: Match | undefined, tight: Match | undefined;
+    return { row,
+      candidate: (seq: string, id: string, point: Point, squared: number) => {
+        if (!seq || !Number.isFinite(squared) || squared > radius * radius || tight || (first && squared > 4)) return;
+        const hit = { seq, id, point: { x: point.x, y: point.y }, px: Math.sqrt(squared),
+          at: performance.now(), wait: row.tileWaitMs, yields: row.yieldMs };
+        first ??= hit;
+        if (squared <= 4) tight = hit;
+      },
+      finish: (rank: number, best: number, chosen: { sequence?: string; id: string; pixel: Point } | null,
+          metres: (point: Point) => number | undefined) => {
+        if (this.stopped) return;
+        const end = performance.now();
+        const compare = (hit?: Match) => {
+          if (!hit || !chosen) return;
+          let gap: number | undefined;
+          try { gap = metres(hit.point); } catch { /* Optional scene projection. */ }
+          const remaining = end - hit.at;
+          return { sameSequence: hit.seq === chosen.sequence, sameRepresentative: hit.id === chosen.id,
+            offsetPx: rounded(hit.px), separationPx: rounded(Math.hypot(hit.point.x-chosen.pixel.x, hit.point.y-chosen.pixel.y)),
+            separationM: gap != null && Number.isFinite(gap) ? Math.round(gap) : undefined,
+            remainingMs: rounded(remaining), remainingWorkMs: rounded(Math.max(0, remaining -
+              (row.tileWaitMs - hit.wait) - (row.yieldMs - hit.yields))) };
+        };
+        const firstStats = compare(first);
+        const record: Record<string, unknown> = { ...row, tileWaitMs: rounded(row.tileWaitMs),
+          yieldMs: rounded(row.yieldMs), projectionMs: rounded(row.projectionMs),
+          cache: ['warm','joined','cold'][rank], totalMs: rounded(end-started),
+          scanMs: rounded(Math.max(0,end-started-row.tileWaitMs-row.yieldMs)),
+          bestPx: chosen ? rounded(Math.sqrt(best)) : undefined,
+          first: firstStats, tight: tight === first ? firstStats : compare(tight) };
+        keep(this.densityRows, record, 256);
+        return record;
+      },
+      link: (graphic: object, record: Record<string, unknown>) => this.densityByGraphic.set(graphic, record)
+    };
+  };
+  readonly networkEnabled = typeof window !== 'undefined' &&
+    new URLSearchParams(window.location?.search ?? '').get('mlyNetwork') === '1';
+  private networkRows: NetworkRow[] = [];
+  private networkActive = new Set<NetworkRow>();
+  private networkAborts = new Map<string, { at: number; role: NetworkRow['role'] }>();
+  readonly beginNetwork = (key: string, role: NetworkRow['role'], queued: number) => {
+    const start = performance.now();
+    const last = this.networkAborts.get(key);
+    this.networkAborts.delete(key);
+    const row: NetworkRow = { mode: this.mode(), role, layer: key.startsWith('14/') ? 'image' : 'representative',
+      queueMs: rounded(Math.max(0, start - queued)), activeAtStart: this.networkActive.size,
+      prefetchOverlap: false, prefetchAtStart: false, attempts: 0, resource: 'missing', outcome: 'pending' };
+    if (last) { row.restartMs = rounded(start - last.at); row.restartRole = last.role; }
+    for (const active of this.networkActive) {
+      if (active.role === 'prefetch') row.prefetchOverlap = true;
+      if (role === 'prefetch') active.prefetchOverlap = true;
+    }
+    row.prefetchAtStart = row.prefetchOverlap;
+    this.networkActive.add(row);
+    keep(this.networkRows, row, 256);
+    return {
+      attempt: () => { row.attempts++; delete row.headersMs; delete row.status; delete row.prefetchBeforeHeaders; },
+      headers: (started: number, status: number) => {
+        row.headersMs = rounded(performance.now() - started);
+        row.status = status;
+        row.prefetchBeforeHeaders = row.prefetchOverlap;
+      },
+      resource: (entry?: NetworkResource) => {
+        if (!entry) { row.resource = 'ambiguous'; return; }
+        if (!(entry.requestStart > 0 && entry.requestStart >= entry.startTime &&
+            entry.responseStart >= entry.requestStart && entry.responseEnd >= entry.responseStart)) {
+          row.resource = 'restricted'; return;
+        }
+        row.resource = 'available';
+        row.preRequestMs = rounded(entry.requestStart - entry.startTime);
+        row.firstByteMs = rounded(entry.responseStart - entry.requestStart);
+        row.transferMs = rounded(entry.responseEnd - entry.responseStart);
+      },
+      finish: (aborted: boolean, bytes?: number) => {
+        if (!this.networkActive.delete(row)) return;
+        row.totalMs = rounded(performance.now() - start);
+        row.outcome = aborted ? 'aborted' : bytes === undefined ? 'failed' : 'complete';
+        row.bodyBytes = bytes;
+        if (aborted && !this.stopped) {
+          this.networkAborts.set(key, { at: performance.now(), role });
+          if (this.networkAborts.size > 128) this.networkAborts.delete(this.networkAborts.keys().next().value!);
+        }
+      }
+    };
+  };
   private resourceObserver?: PerformanceObserver;
   private resources: Array<Pick<PerformanceResourceTiming, 'startTime' | 'responseEnd' | 'requestStart' |
     'responseStart' | 'connectStart' | 'connectEnd'> & { key: number }> = [];
@@ -669,12 +789,14 @@ class ExplorationTrace {
         requestStart, responseStart, connectStart, connectEnd }, 128);
     }
   }
-  readonly reportResourceTiming = (url: string, start: number) => {
+  readonly reportResourceTiming = (url: string, start: number, sample?: (entry?: NetworkResource) => void) => {
     if (this.stopped) return;
     const name = new URL(url, window.location.href).href;
     const entries = performance.getEntriesByName(name, 'resource') as PerformanceResourceTiming[];
-    const entry = entries.filter(item => item.initiatorType === 'fetch' && item.startTime >= start &&
-      item.responseEnd >= item.startTime).pop();
+    const matches = entries.filter(item => item.initiatorType === 'fetch' && item.startTime >= start &&
+      item.responseEnd >= item.startTime);
+    const entry = matches[matches.length - 1];
+    if (entry) sample?.(matches.length === 1 ? entry : undefined);
     const mode = this.mode();
     // Same URL overlap is a lead only. Resource Timing cannot identify
     // the other caller or prove two transfers passed through the network.
@@ -684,9 +806,9 @@ class ExplorationTrace {
         other.responseEnd <= entry.startTime)) this.group(mode).activity.reportPick('sameUrlEarlier');
     if (entry) return this.recordResource(entry, mode);
     if (!this.resourceObserver || typeof window.setTimeout !== 'function' || this.resourceTimers.size >= 32) return this.group(mode).activity.reportPick('resourceMissing');
-    this.retryResource(this.resourceKey(name), start, performance.now(), mode);
+    this.retryResource(this.resourceKey(name), start, performance.now(), mode, sample);
   };
-  private retryResource(key: number, start: number, end: number, mode: Mode) {
+  private retryResource(key: number, start: number, end: number, mode: Mode, sample?: (entry?: NetworkResource) => void) {
     // Let the observer receive late entries without delaying tile publication.
     const timer = window.setTimeout(() => {
       this.resourceTimers.delete(timer);
@@ -694,6 +816,10 @@ class ExplorationTrace {
       this.captureResources(this.resourceObserver?.takeRecords() ?? []);
       const pos = this.resources.findIndex(item => item.key === key && item.startTime >= start && item.startTime <= end);
       if (pos < 0) return this.group(mode).activity.reportPick('resourceMissing');
+      if (sample) {
+        const hits = this.resources.filter(item => item.key === key && item.startTime >= start && item.startTime <= end);
+        sample(hits.length === 1 ? hits[0] : undefined);
+      }
       this.group(mode).activity.reportPick('resourceObserved');
       this.recordResource(this.resources.splice(pos, 1)[0], mode);
     }, 80);
@@ -1029,6 +1155,7 @@ class ExplorationTrace {
     if (this.timer !== undefined) window.clearInterval(this.timer);
     if (this.frame !== undefined) window.cancelAnimationFrame(this.frame);
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.visibility);
+    this.networkAborts.clear(); this.networkActive.clear();
     this.aborted.clear();
   }
   task(start: number, duration: number) {
@@ -1294,6 +1421,8 @@ class ExplorationTrace {
           .slice(0,16).map(s => ({ ...time(s), stage: s.kind })),
         widgetScripts: this.highlightMatches.map(s => ({ ...s, stagesMs: { ...s.stagesMs } })),
       },
+      density: { enabled: this.densityEnabled, limit: 256, picks: this.densityRows.map(row => ({ ...row })) },
+      tileNetwork: { enabled: this.networkEnabled, limit: 256, requests: this.networkRows.map(row => ({ ...row })) },
       tileWorker: this.host.tileWorkerStats?.() ?? { enabled: false },
       tileAttribution: {
         version: 1, supported: !!this.animationObserver, minimumSliceMs: 1, minimumScriptMs: 50,
@@ -1316,7 +1445,9 @@ class ExplorationTrace {
       },
       sdkDiagnostics: { version: 1, minimumSpanMs: 1, syncCalls: Object.fromEntries(
         Object.entries(this.callStats).map(([action, stats]) => [action, { ...stats }])) },
+      earlyFrames: this.earlyFrames.map(row => ({ ...row })),
       frameDiagnostics: { lookbackMs: 500, actionCounts: { ...this.actionCounts } },
+      hoverSlot: this.hoverSlot,
       sequenceFirst: this.sequenceFirst,
       geoPreviewEnabled: this.geoPreviewEnabled,
       geoComparisonEnabled: this.geoEnabled,
@@ -1377,17 +1508,22 @@ export class SequenceDiagnostics {
   }
   reportHiddenOpening() { if (this.trace) this.trace.activity.openings.hiddenAtStart++; }
   get prefetchBuffer() { return this.trace?.prefetchBuffer; }
+  get beginDensity() { return this.trace?.densityEnabled ? this.trace.beginDensity : undefined; }
+  get frameForDensity() { return this.trace?.densityEnabled ? this.trace.frameForDensity : undefined; }
+  get beginNetwork() { return this.trace?.networkEnabled ? this.trace.beginNetwork : undefined; }
   get reportResourceTiming() { return this.trace?.reportResourceTiming; }
   get previewVisit() { return this.trace?.previewVisit; }
   get visibleClock() { return this.trace?.visibleClock; }
   get tileEvent() { return this.trace?.tileEvent; }
   get measureRepresentative() { return this.trace?.measureRepresentative; }
+  get hoverSlot() { return !!this.trace?.hoverSlot; }
   get sequenceFirst() { return !!this.trace?.sequenceFirst; }
   get geoPreviewEnabled() { return !!this.trace?.geoPreviewEnabled; }
   get probeGeo() { return this.trace?.geoProbeEnabled ? this.trace.probeGeo : undefined; }
   get isolateSceneHover() { return this.host.sceneTrial === 'lineOff' || this.trace?.isolateSceneHover === true; }
   get probeCoverage() { return this.trace?.nativeProbeEnabled ? this.trace.probeCoverage : undefined; }
   get pointerTiming() { return this.trace?.pointerTiming; }
+  get reportEarlyFrame() { return this.trace?.reportEarlyFrame; }
   get reportRegionalTiming() { return this.trace?.reportTileTiming; }
   get reportPointTiming() { return this.trace?.reportTileTiming; }
   get deferHoverDestroy() { return this.trace?.deferHoverDestroy === true; }
