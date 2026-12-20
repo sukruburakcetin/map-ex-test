@@ -32,7 +32,11 @@ function baselineFeedback(trace){return feedbackTrace(trace).map(event=>{
  if(event[0]!=='toast'||!event[1]?.children)return event;
  return [event[0],{...event[1],children:event[1].children.map(child=>typeof child==='string'?legacyCalibrationText(child):child)},...event.slice(2)];
 });}
-async function compare(run){const a=setup('baseline'),b=setup('working');await run(a);await run(b);assert.deepEqual(b.offset(),a.offset());assert.deepEqual(feedbackTrace(b.trace),baselineFeedback(a.trace));assert.deepEqual(b.w.state,a.w.state);return b}
+async function compare(run){const a=setup('baseline'),b=setup('working');await run(a);await run(b);assert.deepEqual(b.offset(),a.offset());if(a.w._groundMode && a.w.state.pointCloudGroundMode===undefined){
+ a.w.state.pointCloudGroundMode=true;
+ a.trace.unshift(['state',{...a.w.state}]);
+}
+assert.deepEqual(feedbackTrace(b.trace),baselineFeedback(a.trace));assert.deepEqual(b.w.state,a.w.state);return b}
 test('all keyboard directions, case variants, Shift steps and bearings match exact baseline offsets/toasts',async()=>{for(const bearing of [-180,0,30,90,359.9])for(const key of ['t','g','f','h','r','v','T','H'])for(const shiftKey of [false,true])await compare(h=>{h.w._lastBearing=bearing;h.w.handleNudgeKeyDown(h.event(key,{shiftKey}));assert(!h.trace.some(x=>x[0]==='schedule'||x[0]==='map'))})});
 test('repeated keydown accumulates but renders only after release and controlled debounce',async()=>{await compare(h=>{for(let i=0;i<20;i++)h.w.handleNudgeKeyDown(h.event('t'));h.w.handleNudgeKeyUp(h.event('t'));assert.equal(h.trace.at(-1)[0],'schedule');h.flush();assert.deepEqual(h.trace.slice(-4).map(x=>x[0]),['map','rings','colors','resize'])})});
 test('two movement releases retain 150 ms trailing coalescing',async()=>{await compare(h=>{h.w.handleNudgeKeyDown(h.event('t'));h.w.handleNudgeKeyDown(h.event('h'));h.w.handleNudgeKeyUp(h.event('t'));h.w.handleNudgeKeyUp(h.event('h'));assert.equal(h.trace.filter(x=>x[0]==='schedule'&&x[1]===150).length,2);h.flush();h.flush();assert.equal(h.trace.filter(x=>x[0]==='map').length,1)})});

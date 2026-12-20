@@ -17,12 +17,100 @@ export interface TurboPoint {
   lon: number; lat: number; imageId: string; sequenceId?: string; capturedAt: number | null; year: string | null; qualityScore?: number | null; onFoot?: boolean;
 }
 
+/** Short-lived overflow for coverage only. Keys stay local and buffers are never copied. */
+class TileOverflow {
+  hasLive(key: string): boolean {
+    const entry = this.entries.get(key);
+    return !!entry && entry.expires > performance.now();
+  }
+  private entries = new Map<string, { buffer: ArrayBuffer; expires: number }>();
+  private bytes = 0;
+  private timer?: ReturnType<typeof setTimeout>;
+  private counts = this.emptyCounts();
+  private emptyCounts() {
+    return { hits: 0, hitBytes: 0, oversizedHits: 0, admitted: 0, rejected: 0,
+      evictions: 0, expired: 0, peakBytes: this.bytes };
+  }
+  reset() { this.counts = this.emptyCounts(); }
+  remove(key: string) {
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    this.bytes -= entry.buffer.byteLength;
+    this.entries.delete(key);
+    if (!this.entries.size && this.timer !== undefined) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+  }
+  private prune(now: number) {
+    for (const [key, entry] of this.entries) {
+      if (entry.expires <= now) { this.remove(key); this.counts.expired++; }
+    }
+  }
+  private schedule() {
+    if (this.timer !== undefined || !this.entries.size) return;
+    let next = Infinity;
+    for (const entry of this.entries.values()) next = Math.min(next, entry.expires);
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.prune(performance.now());
+      this.schedule();
+    }, Math.max(1, Math.ceil(next - performance.now())));
+  }
+  retain(key: string, buffer: ArrayBuffer) {
+    const size = buffer.byteLength;
+    if (!size) return;
+    if (size > 20 * 1024 * 1024) { this.counts.rejected++; return; }
+    const now = performance.now();
+    this.prune(now);
+    this.remove(key);
+    while (this.entries.size >= 4 || this.bytes + size > 24 * 1024 * 1024) {
+      this.remove(this.entries.keys().next().value!);
+      this.counts.evictions++;
+    }
+    this.entries.set(key, { buffer, expires: now + 15000 });
+    this.bytes += size;
+    this.counts.admitted++;
+    this.counts.peakBytes = Math.max(this.bytes, this.counts.peakBytes);
+    this.schedule();
+  }
+  get(key: string) {
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    if (entry.expires <= performance.now()) {
+      this.remove(key); this.counts.expired++; return;
+    }
+    // Prefer recent hits under pressure without extending their deadline.
+    this.entries.delete(key); this.entries.set(key, entry);
+    this.counts.hits++;
+    this.counts.hitBytes += entry.buffer.byteLength;
+    if (entry.buffer.byteLength > TURBO_LIMITS.tileCacheBytes) this.counts.oversizedHits++;
+    return entry.buffer;
+  }
+  clear() {
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    this.timer = undefined; this.entries.clear(); this.bytes = 0;
+  }
+  snapshot() {
+    this.prune(performance.now());
+    return { enabled: true, ...this.counts, entries: this.entries.size, bytes: this.bytes };
+  }
+}
+
 /** Cache raw bytes, never decoded features, geometries, or thumbnail metadata. */
 export class TurboTileCache {
   private entries = new Map<string, ArrayBuffer>();
   private bytes = 0;
   private limit: number;
-  constructor(limit: number = TURBO_LIMITS.tileCacheBytes) { this.limit = limit; }
+  private readonly overflow?: TileOverflow;
+  constructor(limit: number = TURBO_LIMITS.tileCacheBytes, retain = false) {
+    this.limit = limit;
+    if (retain) this.overflow = new TileOverflow();
+  }
+  retained(key: string) { return this.overflow?.get(key); }
+  hasRetained(key: string): boolean { return !!this.overflow?.hasLive(key); }
+  resetRetentionStats() { this.overflow?.reset(); }
+  retentionStats() { return this.overflow?.snapshot() ?? { enabled: false }; }
   get byteLength(): number { return this.bytes; }
   get size(): number { return this.entries.size; }
   snapshot(): [string, ArrayBuffer][] { return Array.from(this.entries); }
@@ -32,18 +120,20 @@ export class TurboTileCache {
     return value;
   }
   set(key: string, value: ArrayBuffer): void {
+    this.overflow?.remove(key);
     const previous = this.entries.get(key);
     if (previous) { this.bytes -= previous.byteLength; this.entries.delete(key); }
-    if (value.byteLength > this.limit) return;
+    if (value.byteLength > this.limit) { this.overflow?.retain(key, value); return; }
     // Empty responses cost no bytes but still need a bounded entry count.
     while (this.entries.size && (this.bytes + value.byteLength > this.limit || this.entries.size >= 64)) {
       const oldest = this.entries.keys().next().value as string;
+      this.overflow?.retain(oldest, this.entries.get(oldest)!);
       this.bytes -= this.entries.get(oldest)!.byteLength;
       this.entries.delete(oldest);
     }
     this.entries.set(key, value); this.bytes += value.byteLength;
   }
-  clear(): void { this.entries.clear(); this.bytes = 0; }
+  clear(): void { this.overflow?.clear(); this.entries.clear(); this.bytes = 0; }
 }
 
 /** Lazy enumeration has no tile-count cutoff and does not allocate a world-size array. */

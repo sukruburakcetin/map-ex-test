@@ -2,11 +2,15 @@
 const fs=require('node:fs'),path=require('node:path'),test=require('node:test'),assert=require('node:assert/strict'),ts=require(process.env.MAPILLARY_TYPESCRIPT||'typescript');
 const root=path.resolve(__dirname,'..'),compile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText;
 const source=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8').replace(/^\uFEFF/,'').replace(/\r\n/g,'\n'),sf=ts.createSourceFile('widget.tsx',source,99,true,4),widget=sf.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.text==='Widget'),member=name=>widget.members.find(n=>n.name?.getText(sf)===name).getText(sf);
-const baseline=JSON.parse(fs.readFileSync(__dirname+'/fixtures/arcGISModuleInitialization.baseline.json','utf8')).members;
+const baseline=JSON.parse(fs.readFileSync(__dirname+'/fixtures/arcGISModuleInitialization.baseline.json','utf8')).members
+ // Keep the historical startup and retry policy, with the added group layer slot.
+ .replace('PointSymbol3D, Mesh]', 'PointSymbol3D, Mesh, GroupLayer]')
+ .replace('"esri/geometry/Mesh",', '"esri/geometry/Mesh", "esri/layers/GroupLayer",')
+ .replace('          Mesh,', '          Mesh, GroupLayer,');
 const m={exports:{}};new Function('module','exports',compile(fs.readFileSync(root+'/src/services/arcgis/ArcGISModuleInitialization.ts','utf8')))(m,m.exports);
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return{promise,resolve,reject}};
 const flush=()=>new Promise(r=>setImmediate(r));
-function fixture(original,{ready=false,fail=null,values=Array.from({length:13},(_,id)=>({id})),onPublish=null}={}){
+function fixture(original,{ready=false,fail=null,values=Array.from({length:14},(_,id)=>({id})),onPublish=null}={}){
  const trace=[],requests=[];let modules=ready?{VectorTileLayer:{existing:true}}:null,failure=fail;
  const record=(name,...args)=>{trace.push([name,...args]);if(failure===name)throw 'failed '+name};
  const load=ids=>{record('load',ids.slice());const gate=deferred();requests.push(gate);return gate.promise};
@@ -17,7 +21,7 @@ function fixture(original,{ready=false,fail=null,values=Array.from({length:13},(
 async function compare(action,options){const a=fixture(true,options),b=fixture(false,options);await action(a);await action(b);assert.deepEqual(b.trace,a.trace);assert.deepEqual(b.modules(),a.modules());assert.equal(b.requests.length,a.requests.length);return b;}
 test('construction starts no SDK work',()=>compare(async f=>{assert.equal(f.trace.length,0)}));
 test('existing VectorTileLayer returns without loading or logging',()=>compare(async f=>{await f.ensure();assert.deepEqual(f.trace,[['read']])},{ready:true}));
-test('cold initialization preserves ordered IDs, module slots, identity and logging',()=>compare(async f=>{const task=f.ensure();assert.equal(f.requests.length,1);assert.equal(f.modules(),null);f.resolve();await task;assert.deepEqual(Object.keys(f.modules()),['Graphic','Point','SimpleMarkerSymbol','VectorTileLayer','FeatureLayer','GraphicsLayer','route','networkService','RouteParameters','FeatureSet','Multipoint','PointSymbol3D','Mesh']);Object.values(f.modules()).forEach((value,i)=>assert.equal(value,f.values[i]));assert.equal(f.trace.at(-1)[0],'loaded')}));
+test('cold initialization preserves ordered IDs, module slots, identity and logging',()=>compare(async f=>{const task=f.ensure();assert.equal(f.requests.length,1);assert.equal(f.modules(),null);f.resolve();await task;assert.deepEqual(Object.keys(f.modules()),['Graphic','Point','SimpleMarkerSymbol','VectorTileLayer','FeatureLayer','GraphicsLayer','route','networkService','RouteParameters','FeatureSet','Multipoint','PointSymbol3D','Mesh','GroupLayer']);Object.values(f.modules()).forEach((value,i)=>assert.equal(value,f.values[i]));assert.equal(f.trace.at(-1)[0],'loaded')}));
 for(const count of [2,5])test(count+' concurrent callers share one pending loader',()=>compare(async f=>{const tasks=Array.from({length:count},f.ensure);assert.equal(f.requests.length,1);f.resolve();await Promise.all(tasks);assert.equal(f.trace.filter(e=>e[0]==='publish').length,1)}));
 test('subsequent ready callers do not reload or log again',()=>compare(async f=>{const first=f.ensure();f.resolve();await first;await f.ensure();await f.ensure();assert.equal(f.requests.length,1);assert.equal(f.trace.filter(e=>e[0]==='loaded').length,1)}));
 test('a shared rejection reaches all callers and the next call retries',()=>compare(async f=>{const a=f.ensure(),b=f.ensure();const outcomes=Promise.allSettled([a,b]);f.requests[0].reject('SDK rejected');const results=await outcomes;assert(results.every(r=>r.status==='rejected'&&r.reason==='SDK rejected'));const retry=f.ensure();assert.equal(f.requests.length,2);f.resolve(1);await retry}));

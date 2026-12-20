@@ -15,7 +15,7 @@ function setup(kind,{batched=false,state={}}={}){
  w._toastOwner='point-cloud-progress';w._toastTimer=7;w._filteredPointCloudPoints=[{}];w._pointCloudSequenceContext={id:'A'};
  const a={active:true,following:true,result:{id:'A'},stopMode(){record('stop');this.active=false},cancel:reason=>record('cancel',reason),releaseResult(){record('release');this.result=null}};w._pointCloudAcquisition=a;
  w._pointCloudAdaptiveDisplay={dispose:()=>record('adaptive')};w._debouncedNudgeRender={cancel:()=>record('cancelNudge')};w._pointCloudMapLayer={invalidate:()=>record('invalidate'),clear:()=>record('mapClear')};w.removeViewerPointCloudRenderer=()=>record('detach');w._lasso={clear:()=>record('lassoResource')};w._measurement={dispose:()=>record('measurement')};w._sight={clear:()=>record('sight')};w._rings={clear:()=>record('rings')};w.clearViewshed=()=>record('viewshed');w.clearLasso=()=>record('lassoFull');w.updateMeasurementGraphics=()=>record('measurementUpdate');w.loadPointCloudLayer=()=>record('load');
- w.setState=(patch,callback)=>{record('state',structuredClone(patch));const run=()=>{Object.assign(w.state,patch);callback?.()};if(batched)pending.push(run);else run()};
+ w.highlightPointCloudMapSelection=id=>assert.equal(id,null);w.setState=(patch,callback)=>{record('state',structuredClone(patch));const run=()=>{Object.assign(w.state,patch);callback?.()};if(batched)pending.push(run);else run()};
  return{w,trace,view,a,pending,clear:reset=>w.clearPointCloud(reset),toggle:()=>w.togglePointCloud(),flush:()=>{while(pending.length)pending.shift()()},fail:name=>fail=name};
 }
 function comparableState(w){const {jimuMapView,...state}=w.state;return state}

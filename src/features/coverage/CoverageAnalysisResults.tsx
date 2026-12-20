@@ -96,7 +96,7 @@ export const CoverageAnalysisResults: React.FC<CoverageAnalysisResultsProps> = p
                         {failureReasons.map(reason => reason && <div key={reason}>{owned(reason)}</div>)}
                         {pendingTiles > 0 && <div>{t('appCoverageTilesPending', { value0: presentation.number(pendingTiles) })}</div>}
                         {failedTiles.some(canRetryRegionalTile) && !coverageAnalysisLoading && props.onRetryFailedCoverageTiles && (
-                          <button className="mly-coverage-action mly-coverage-map-toggle" type="button" onClick={props.onRetryFailedCoverageTiles}>
+                          <button className="mly-text-action mly-compact-action mly-coverage-action mly-coverage-map-toggle" type="button" onClick={props.onRetryFailedCoverageTiles}>
                             <span>{t('appCoverageRetryTiles')}</span>
                           </button>
                         )}
@@ -127,7 +127,7 @@ export const CoverageAnalysisResults: React.FC<CoverageAnalysisResultsProps> = p
                       </>}
 
                       {/* Toggle Button */}
-                      <button className="mly-coverage-action mly-coverage-map-toggle"
+                      <button className="mly-text-action mly-compact-action mly-coverage-action mly-coverage-map-toggle"
                         type="button" aria-pressed={!!coverageSegmentsVisible}
                         onClick={onToggleCoverageSegments}
                       >

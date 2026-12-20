@@ -38,7 +38,13 @@ for(const [name,options] of Object.entries(scenarios))test('unchanged zoom targe
  if(name==='aborted'||name==='zoomBoundary')assert(!b.trace.some(x=>x[0]==='pick'));
 });
 test('widget forwarding uses current selections and the existing non-preferred representative picker',async()=>{
- const source=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8'),sf=ts.createSourceFile('widget.tsx',source,99,true,4),widget=sf.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.text==='Widget'),names=['_zoomToImagesTargetHost','getZoomToImagesTarget'],members=widget.members.filter(n=>n.name&&names.includes(n.name.getText(sf))).map(n=>n.getText(sf)).join('\n');
- let call;const result=Promise.resolve(null),Runtime=new Function('zoomToImagesTarget',compile('class Runtime{'+members+'};return Runtime;'))((...args)=>{call=args;return result;}),w=new Runtime(),view={},signal=new AbortController().signal;
- w.state={imageId:'A',sequenceImages:[]};assert.equal(w.getZoomToImagesTarget(view,signal),result);assert.equal(call[0],view);assert.equal(call[1],signal);const host=call[2];assert.equal(host.imageId(),'A');w.state.imageId='B';assert.equal(host.imageId(),'B');w.getZoomToImagesTarget(view,signal);assert.equal(call[2],host);let pickedArgs;w.pickTurboRepresentative=(...args)=>{pickedArgs=args;return result;};const pixel={x:1,y:2};assert.equal(host.pick(pixel,view,signal,90),result);assert.deepEqual(pickedArgs,[pixel,view,signal,false,90]);
+ const source=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8'),sf=ts.createSourceFile('widget.tsx',source,99,true,4),widget=sf.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.text==='Widget'),names=['_zoomToImagesTargetHost','pickCoverageZoomImage','getZoomToImagesTarget'],members=widget.members.filter(n=>n.name&&names.includes(n.name.getText(sf))).map(n=>n.getText(sf)).join('\n');
+ let call;const result=Promise.resolve(null),Runtime=new Function('ZOOM','zoomToImagesTarget',compile('class Runtime{'+members+'};return Runtime;'))({TILE_FETCH:14},(...args)=>{call=args;return result;}),w=new Runtime(),view={},signal=new AbortController().signal;
+ w.state={imageId:'A',sequenceImages:[]};assert.equal(w.getZoomToImagesTarget(view,signal),result);assert.equal(call[0],view);assert.equal(call[1],signal);const host=call[2];assert.equal(host.imageId(),'A');w.state.imageId='B';assert.equal(host.imageId(),'B');w.getZoomToImagesTarget(view,signal);assert.equal(call[2],host);let pickedArgs;w.pickTurboRepresentative=(...args)=>{pickedArgs=args;return result;};const pixel={x:1,y:2};view.zoom=8;
+ assert.equal(await host.pick(pixel,view,signal,90),null);
+ assert.deepEqual(pickedArgs,[pixel,view,signal,false,90]);
+ view.zoom=14;
+ w.pickTurboGraphic=(...args)=>{pickedArgs=args;return picked};
+ assert.equal(await host.pick(pixel,view,signal,90),picked);
+ assert.deepEqual(pickedArgs,[pixel,view,signal,90,false]);
 });

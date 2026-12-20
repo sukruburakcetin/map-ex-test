@@ -1,8 +1,9 @@
 const fs=require('node:fs'),path=require('node:path'),test=require('node:test'),assert=require('node:assert/strict'),ts=require(process.env.MAPILLARY_TYPESCRIPT||'typescript');
 const compile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText;
 function load(file,req=()=>{}){const m={exports:{}};new Function('require','module','exports',compile(fs.readFileSync(path.join(__dirname,'../src',file),'utf8')))(req,m,m.exports);return m.exports}
+const graph=load('services/mapillary/graphJson.ts');
 const constants=load('utils/constants.ts'),geo=load('utils/geoUtils.ts');
-const {relatedCaptures,loadTimeTravelPreview,createTimeTravelPreviewLoader}=load('features/imagery/timeTravelPreview.ts',id=>id.endsWith('constants')?constants:geo);
+const {relatedCaptures,loadTimeTravelPreview,createTimeTravelPreviewLoader}=load('features/imagery/timeTravelPreview.ts',id=>id.endsWith('graphJson')?graph:id.endsWith('constants')?constants:geo);
 const current={id:'A',sequence:'s1',captured_at:'2020-01-01',computed_geometry:{coordinates:[29,41]},computed_compass_angle:359,thumb_1024_url:'https://example.com/A.jpg'};
 const candidate={...current,id:'B',sequence:'s2',captured_at:'2021-01-01',computed_compass_angle:1,thumb_1024_url:'https://example.com/B.jpg'};
 const response=(value,ok=true)=>({ok,json:async()=>value});

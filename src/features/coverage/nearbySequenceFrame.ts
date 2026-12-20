@@ -4,10 +4,77 @@ type TurboBbox = [number, number, number, number];
 type Tile = [number, number, number];
 interface ImageLayer { length: number; feature(index: number): { properties: Record<string, any>; extent?: number; loadGeometry(): { x: number; y: number }[][] } }
 interface TileSource {
+  origin?: { requestId: number; headersMs?: number; bodyReadMs?: number; previousRequestId?: number };
+  decodeMs?: number;
+  bodyBytes?: number;
+  /** Ordered image indices for this exact sequence and layer. Empty is a known miss. */
+  members?: Uint32Array;
   layer: ImageLayer;
   index?: { visitIndices(bbox: TurboBbox, signal: AbortSignal, visit: (index: number) => void): Promise<void> };
 }
+// Coordinates observed during the normal search can validate accuracy retrospectively
+// but cannot justify skipping the request which supplied them.
+export function representativeEvidence(rep: NonNullable<NearbyFrameDependencies['representativeAudit']>,
+    observed: [number, number] | undefined, anchor: { lon: number; lat: number }, nearest: string | undefined,
+    distance: NearbyFrameDependencies['distance']) {
+  const valid = (p?: [number, number]) => !!p && Number.isFinite(p[0]) && Math.abs(p[0]) <= 180 &&
+    Number.isFinite(p[1]) && Math.abs(p[1]) <= 85.051129;
+  const local = valid(rep.known);
+  const coords = local ? rep.known : valid(observed) ? observed : undefined;
+  const pointer = valid([rep.lon!, rep.lat!]);
+  const metres = coords && pointer ? distance(rep.lat!, rep.lon!, coords[1], coords[0]) : undefined;
+  const anchorM = coords && distance(anchor.lat, anchor.lon, coords[1], coords[0]);
+  const band = metres == null || !Number.isFinite(metres) ? 'unknown' :
+    metres <= 100 ? '0-100' : metres <= 250 ? '100-250' : metres <= 400 ? '250-400' : 'over400';
+  return {
+    evidence: local ? 'metadata' : coords ? 'scannedTile' : 'unknown',
+    blocked: rep.blocked, pointer, band, pointerM: metres == null ? undefined : Math.round(metres),
+    anchorM: anchorM == null ? undefined : Math.round(anchorM),
+    sameFrame: nearest ? nearest === rep.id : undefined,
+    ...rep.waits,
+    potentialFresh400: local && !rep.blocked && metres != null && metres <= 400 &&
+      anchorM != null && anchorM <= 400 ? rep.waits.fresh : 0
+  };
+}
+
+export interface RegionalTileWait {
+  origin?: { requestId: number; headersMs?: number; bodyReadMs?: number; previousRequestId?: number };
+  decodeMs?: number;
+  skippedFeatures?: number;
+  bodyBytes?: number;
+  imageCount?: number;
+  center: boolean;
+  startMs: number;
+  source?: 'regionalCachedWait' | 'regionalSharedWait' | 'regionalNewWait';
+  requestMs?: number;
+  loadedMs?: number;
+  endMs?: number;
+  status: 'waiting' | 'scanning' | 'empty' | 'complete' | 'cancelled' | 'error';
+  outsideFinalBound?: boolean;
+}
+export interface RegionalWait {
+  holdMs?: number;
+  releasedBy?: 'center' | 'promotion' | 'abort' | 'timer';
+  elapsedMs: number;
+  outcome: 'cancelled' | 'timeout' | 'hit' | 'error' | 'miss';
+  promoted: boolean;
+  deadline: boolean;
+  planned: number;
+  firstCandidateMs?: number;
+  winnerMs?: number;
+  winningTile?: number;
+  tiles: RegionalTileWait[];
+}
+
 export interface NearbyFrameDependencies {
+  denseScan?: boolean;
+  /** Only supplied for regional hover with containing-tile priority enabled. */
+  neighborPending?: (tile: Tile) => boolean;
+  reportWait?: (sample: RegionalWait) => void;
+  representativeAudit?: {
+    id: string; lon?: number; lat?: number; known?: [number, number]; blocked: boolean;
+    waits: { fresh: number; shared: number; cached: number };
+  };
   localFirst?: boolean;
   visitLocal?: (visit: (id: string, lon: number, lat: number) => void) => void;
   reportEarlyFrame?: (sample: Record<string, unknown>) => void;
@@ -19,12 +86,12 @@ export interface NearbyFrameDependencies {
   // Reuse host geometry helpers; installations may keep coverage utilities in one file.
   boxes: (points: readonly { lon: number; lat: number }[]) => TurboBbox[];
   tiles: (bbox: TurboBbox, zoom: number) => Iterable<Tile>;
-  load: (tile: Tile, signal: AbortSignal) => Promise<TileSource | null>;
+  load: (tile: Tile, signal: AbortSignal, observe?: (source: RegionalTileWait["source"]) => void) => Promise<TileSource | null>;
   distance: (lat1: number, lon1: number, lat2: number, lon2: number) => number;
   cached?: (tile: Tile) => boolean;
   allowLateHover?: () => boolean;
   deadlineOwner?: () => 'deadlineClick' | 'deadlinePromoted' | 'deadlineHover';
-  reportPick?: (event: 'frameFirstConfirmed' | 'frameFirstChanged' | 'clickExtensionStarted' | 'clickExtensionRecovered' | 'clickExtensionMiss' | 'deadlineClick' | 'deadlinePromoted' | 'deadlineHover' | 'deadlinePendingLoad' | 'deadlineScanning' | 'deadlineAfterGrace' | 'deadlinePendingCenter' | 'regionalGraceStarted' | 'regionalGraceRecovered' | 'regionalDeadlineWithCandidate' | 'regionalDeadlineMiss' | 'regionalWarmFirst' | 'regionalNeighborCached' | 'regionalPruned') => void;
+  reportPick?: (event: 'frameFirstConfirmed' | 'frameFirstChanged' | 'clickExtensionStarted' | 'clickExtensionRecovered' | 'clickExtensionMiss' | 'deadlineClick' | 'deadlinePromoted' | 'deadlineHover' | 'deadlinePendingLoad' | 'deadlineScanning' | 'deadlineAfterGrace' | 'deadlinePendingCenter' | 'regionalGraceStarted' | 'regionalGraceRecovered' | 'regionalDeadlineWithCandidate' | 'regionalDeadlineMiss' | 'regionalWarmFirst' | 'regionalNeighborCached' | 'regionalPruned' | 'regionalMemberHit' | 'regionalMemberEmpty') => void;
   tileLowerBound?: (location: { lon: number; lat: number }, tile: Tile) => number;
 }
 
@@ -50,6 +117,48 @@ export function coverageTileDistanceLowerBound(location: { lon: number; lat: num
 // layer is tied to cached tile bytes, with only a few bounded memberships per tile.
 const nearbyMembers = new WeakMap<ImageLayer, Map<string, Uint32Array>>();
 const maxMembership = 8192;
+
+// Optional adapter for @mapbox/vector-tile 3. Non-matches never need a
+// VectorTileFeature. The normal decoder still verifies every candidate.
+function sequenceGate(layer: ImageLayer, sequence: string) {
+  const { _keys: keys, _values: values, _features: offsets, _pbf: reader } = layer as ImageLayer & {
+    _keys?: string[]; _values?: unknown[]; _features?: number[];
+    _pbf?: { pos: number; length: number; readVarint(): number; skip(tag: number): void };
+  };
+  if (!Array.isArray(keys) || !Array.isArray(values) || !Array.isArray(offsets) ||
+      offsets.length !== layer.length || !reader || typeof reader.readVarint !== 'function' ||
+      typeof reader.skip !== 'function' || !Number.isSafeInteger(reader.length)) return;
+  const key = keys.indexOf('sequence_id');
+  if (key < 0 || key !== keys.lastIndexOf('sequence_id') || keys.includes('__proto__')) return;
+  let disabled = false;
+  return (i: number) => {
+    if (disabled) return true;
+    const saved = reader.pos;
+    try {
+      reader.pos = offsets[i];
+      const end = reader.readVarint() + reader.pos;
+      if (!(end <= reader.length && end > reader.pos && (i + 1 === offsets.length || end <= offsets[i + 1]))) return true;
+      while (reader.pos < end) {
+        const tag = reader.readVarint();
+        if (tag !== 18) { reader.skip(tag); continue; }
+        const stop = reader.readVarint() + reader.pos;
+        if (stop > end) return true;
+        while (reader.pos < stop) {
+          const k = reader.readVarint(), v = reader.readVarint();
+          if (k === key && String(values[v]) === sequence) return true;
+        }
+        if (reader.pos !== stop) return true;
+      }
+      return reader.pos !== end;
+    } catch {
+      disabled = true;
+      return true;
+    } finally {
+      reader.pos = saved;
+    }
+  };
+}
+
 const maxSequencesPerTile = 4;
 
 /** Await abort even when an SDK/network adapter fails to settle after cancellation. */
@@ -80,11 +189,19 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
   // from the consumer's joinedFrameWait, which begins after click checks.
   const promotion = dependencies.reportTiming ? dependencies.promotionSignal : undefined;
   const audit = dependencies.reportEarlyFrame;
+  const rep = audit && dependencies.representativeAudit;
+  let observed: [number, number] | undefined;
   type Hit = { id: string; at: number; distance: number; center: boolean };
   let initial: Hit | undefined, near400: Hit | undefined, near100: Hit | undefined;
   let firstSourceAt: number | undefined, centerSourceAt: number | undefined;
   let loads = 0, sources = 0;
-  const began = audit || promotion || dependencies.acceptedAt ? performance.now() : 0;
+  const waits = dependencies.reportWait ? new Map<Tile, RegionalTileWait>() : undefined;
+  const began = waits || audit || promotion || dependencies.acceptedAt ? performance.now() : 0;
+  const elapsedWait = () => Math.round((performance.now() - began) * 10) / 10;
+  let planned = 0, firstCandidateMs: number | undefined, winnerMs: number | undefined;
+  let winningTile: number | undefined;
+  let holdMs: number | undefined, releasedBy: RegionalWait['releasedBy'];
+  let bounds: Map<Tile, number> | undefined;
   let promotedAt: number | undefined;
   const promoted = () => {
     if (signal.aborted) return;
@@ -172,6 +289,7 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
     const cy = Math.max(0, Math.min(n - 1, Math.floor((1 - Math.asinh(Math.tan(location.lat * Math.PI / 180)) / Math.PI) / 2 * n)));
     const ordered = [...tiles.values()].sort((a, b) => Number(b[0] === cx && b[1] === cy) - Number(a[0] === cx && a[1] === cy));
     const remaining = new Map(ordered.map(tile => [tile, dependencies.tileLowerBound?.(location, tile) ?? 0]));
+    if (waits) { planned = ordered.length; bounds = new Map(remaining); }
     // Give the second download slot to the closest possible neighbor.
     // Stable ties preserve the containing tile first, including on boundaries.
     ordered.sort((a, b) => remaining.get(a)! - remaining.get(b)!);
@@ -195,7 +313,26 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
       if (center) centerPending = true;
       if (audit) loads++;
       pending++;
-      try { source = await cancellable(dependencies.load(tile, controller.signal), controller.signal); }
+      const order = waits?.size;
+      const row: RegionalTileWait | undefined = waits ? { center, startMs: elapsedWait(), status: 'waiting' } : undefined;
+      if (row) waits!.set(tile, row);
+      try {
+        source = await cancellable(dependencies.load(tile, controller.signal, row ? kind => {
+          row.source = kind; row.requestMs = elapsedWait();
+        } : undefined), controller.signal);
+        if (row) {
+          row.loadedMs = elapsedWait();
+          row.imageCount = source?.layer.length;
+          row.bodyBytes = source?.bodyBytes;
+          row.origin = source?.origin;
+          row.decodeMs = source?.decodeMs;
+          row.status = source ? 'scanning' : 'empty';
+          if (!source) row.endMs = row.loadedMs;
+        }
+      } catch (error) {
+        if (row) { row.status = controller.signal.aborted ? 'cancelled' : 'error'; row.endMs = elapsedWait(); }
+        throw error;
+      }
       finally { pending--; if (center) centerPending = false; }
       check();
       const loaded = audit || dependencies.reportTiming ? performance.now() : 0;
@@ -208,7 +345,10 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
       }
       const [tx, ty, z] = tile, n = 2 ** z;
       const memberships = nearbyMembers.get(source.layer);
-      const cached = memberships?.get(sequenceId);
+      const cached = memberships?.get(sequenceId) ?? source.members;
+      if (!source.index && source.members && cached === source.members) {
+        dependencies.reportPick?.(cached.length ? 'regionalMemberHit' : 'regionalMemberEmpty');
+      }
       let found: number[] | undefined = cached || source.index ? undefined : [];
       let selectionMs = 0;
       const consider = (i: number) => {
@@ -226,11 +366,17 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
           if (!point || point.x < 0 || point.y < 0 || point.x >= extent || point.y >= extent) return;
           const lon = (tx + point.x / extent) / n * 360 - 180;
           const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + point.y / extent) / n))) * 180 / Math.PI;
+          if (rep && String(props.id) === rep.id) observed = [lon, lat];
           if (!boxes.some(box => lon >= box[0] && lon <= box[2] && lat >= box[1] && lat <= box[3])) return;
           const distance = dependencies.distance(location.lat, location.lon, lat, lon);
           if (distance <= radius && distance < best) {
             best = distance;
             nearest = String(props.id);
+            if (row) {
+              winnerMs = elapsedWait();
+              firstCandidateMs ??= winnerMs;
+              winningTile = order;
+            }
             if (audit && (!initial || (!near400 && distance <= 400) || (!near100 && distance <= 100))) {
               const hit = { id: nearest, at: performance.now(), distance, center };
               initial ??= hit;
@@ -248,12 +394,18 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
       } else {
         let deadline = performance.now() + 8;
         const count = cached?.length ?? source.layer.length;
+        const gate = dependencies.denseScan && !cached && count >= 50000
+          ? sequenceGate(source.layer, sequenceId) : undefined;
+        let skipped = 0;
         for (let i = 0; i < count; i++) {
           if ((i & 255) === 0 && performance.now() >= deadline) {
             await new Promise(resolve => setTimeout(resolve, 0)); deadline = performance.now() + 8;
+            if (gate) check();
           }
+          if (gate && !gate(i)) { skipped++; continue; }
           consider(cached ? cached[i] : i);
         }
+        if (row && gate) row.skippedFeatures = skipped;
         if (found) {
           const entries = memberships ?? new Map<string, Uint32Array>();
           if (entries.size >= maxSequencesPerTile) entries.delete(entries.keys().next().value!);
@@ -268,6 +420,7 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
         // Includes cooperative yields while finding matching sequence members.
         dependencies.reportTiming('regionalSpatialScan', Math.max(0, elapsed - selectionMs));
       }
+      if (row) { row.status = 'complete'; row.endMs = elapsedWait(); }
     };
     // Inspect warm sources before issuing cold requests. Remove each inspected
     // tile from both queues so misses never scan the same layer twice.
@@ -277,7 +430,12 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
         check();
         cachedScans++;
         try { await inspect(tile); }
-        catch (error) { if (controller.signal.aborted) throw error; tileError = error; }
+        catch (error) {
+          if (controller.signal.aborted) throw error;
+          const failed = waits?.get(tile);
+          if (failed && failed.endMs == null) { failed.status = 'error'; failed.endMs = elapsedWait(); }
+          tileError = error;
+        }
         remaining.delete(tile);
         ordered.splice(ordered.indexOf(tile), 1);
         if (nearest && best <= limit) {
@@ -287,16 +445,48 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
         }
       }
     }
+    // Hold the second worker once, without reserving its next tile. Recheck
+    // the queue and distance bounds after waking, including after promotion.
+    let releaseCenter: (() => void) | undefined;
     const worker = async () => {
       while (!grace && next < ordered.length && !controller.signal.aborted) {
+        if (dependencies.neighborPending && centerPending && !releasedBy &&
+            !dependencies.promotionSignal?.aborted && !canSkip(remaining.get(ordered[next]) ?? 0) &&
+            !dependencies.cached?.(ordered[next]) && !dependencies.neighborPending(ordered[next])) {
+          const started = waits ? performance.now() : 0;
+          await new Promise<void>(resolve => {
+            const promote = () => finish('promotion');
+            const cancel = () => finish('abort');
+            const finish = (reason: NonNullable<RegionalWait['releasedBy']>) => {
+              releasedBy = reason;
+              if (waits) holdMs = Math.round((performance.now() - started) * 10) / 10;
+              releaseCenter = undefined;
+              clearTimeout(timer);
+              controller.signal.removeEventListener('abort', cancel);
+              dependencies.promotionSignal?.removeEventListener('abort', promote);
+              resolve();
+            };
+            releaseCenter = () => finish('center');
+            const timer = setTimeout(() => finish('timer'), 250);
+            controller.signal.addEventListener('abort', cancel, { once: true });
+            dependencies.promotionSignal?.addEventListener('abort', promote, { once: true });
+          });
+          continue;
+        }
         const tile = ordered[next++];
         if (!canSkip(remaining.get(tile) ?? 0)) {
           try { await inspect(tile); }
-          catch (error) { if (controller.signal.aborted) throw error; tileError = error; }
+          catch (error) {
+            if (controller.signal.aborted) throw error;
+            const failed = waits?.get(tile);
+            if (failed && failed.endMs == null) { failed.status = 'error'; failed.endMs = elapsedWait(); }
+            tileError = error;
+          }
         }
         else dependencies.reportPick?.('regionalPruned');
         remaining.delete(tile);
         if (recoveryAt != null && nearest) controller.abort();
+        if (releaseCenter && tile[0] === cx && tile[1] === cy) releaseCenter();
         if (remaining.size && [...remaining.values()].every(canSkip)) {
           if (next < ordered.length) dependencies.reportPick?.('regionalPruned');
           controller.abort();
@@ -324,6 +514,21 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
     if (promotedAt !== undefined && !signal.aborted)
       dependencies.reportTiming?.('frameRemainingWait', performance.now() - promotedAt);
     clearTimeout(timer); signal.removeEventListener('abort', abort); controller.abort();
+    if (waits && dependencies.reportWait) {
+      const elapsedMs = elapsedWait();
+      for (const [tile, row] of waits) {
+        if (row.endMs == null) {
+          row.status = 'cancelled';
+          row.endMs = elapsedMs;
+        }
+        if (nearest && bounds) row.outsideFinalBound = (bounds.get(tile) ?? 0) > best + 0.01;
+      }
+      const deadline = timedOut || (grace && !nearest);
+      dependencies.reportWait({ elapsedMs, planned, firstCandidateMs, winnerMs, winningTile, holdMs, releasedBy,
+        promoted: !!dependencies.promotionSignal?.aborted, deadline,
+        outcome: signal.aborted ? 'cancelled' : nearest ? 'hit' : deadline ? 'timeout' : tileError ? 'error' : 'miss',
+        tiles: Array.from(waits.values(), row => ({ ...row })) });
+    }
   }
   if (extensionStart !== undefined) {
     dependencies.reportTiming?.('clickExtensionWait', performance.now() - extensionStart);
@@ -344,6 +549,7 @@ export async function findNearbySequenceFrame(sequenceId: string, location: { lo
       extraDistanceM: Math.round(hit.distance - best)
     });
     audit({
+      ...(rep ? { representative: representativeEvidence(rep, observed, location, nearest, dependencies.distance) } : {}),
       kind: accepted != null ? 'joined' : dependencies.promotionSignal ? 'hover' : 'direct',
       outcome: nearest ? 'hit' : timedOut ? 'timeout' : tileError ? 'error' : 'miss',
       ...(dependencies.localFirst ? { localFirst: true, localSource, cachedScans,

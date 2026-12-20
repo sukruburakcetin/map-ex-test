@@ -107,7 +107,7 @@ export function ImageTray({
         : titleDate;
       return (
         <button
-          className="mapillary-associated-card"
+          className="mly-text-action mly-compact-action mapillary-associated-card"
           aria-current={img.id === imageId ? "true" : undefined}
           type="button"
           key={img.id}

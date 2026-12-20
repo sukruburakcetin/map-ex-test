@@ -14,8 +14,8 @@ test('actual 3D runtime follows only outside unless locked',()=>{for(const locke
 test('disabled sync and fly-in suppress navigation in both modes',()=>{for(const lock of [false,true]){const {w,v}=runtime('2d','center',lock);v.toScreen=()=>({x:101,y:50});w.props.config.syncMapWithImage=false;w.syncMapToImage({id:'A',lon:1,lat:2},v);assert.equal(w.moves.length,0);w.props.config.syncMapWithImage=true;w._isFlyInActive=true;w.syncMapToImage({id:'A',lon:1,lat:2},v);assert.equal(w.moves.length,0)}});
 test('bearing follow rotates without recentering unless image lock is enabled',()=>{
  const binding=fs.readFileSync(path.join(__dirname,'../src/features/imagery/viewerEventBinding.ts'),'utf8'),bindingSf=ts.createSourceFile('binding.ts',binding,99,true,3);let branch;
- function visit(n){if(ts.isIfStatement(n)&&n.expression.getText(bindingSf).includes('host.syncHeading')&&n.expression.getText(bindingSf).includes('host.syncMap'))branch=n;ts.forEachChild(n,visit);}visit(bindingSf);assert(branch);
- const Heading=new Function(compile('class Heading{run(host,view,event){'+branch.getText(bindingSf)+'}}')+'return Heading;')();
+ function visit(n){if(ts.isIfStatement(n)&&n.expression.getText(bindingSf).includes('host.syncHeading')&&n.expression.getText(bindingSf).includes('lockPosition'))branch=n;ts.forEachChild(n,visit);}visit(bindingSf);assert(branch);
+ const Heading=new Function(compile('class Heading{run(host,view,event){'+binding.slice(binding.indexOf('const lockPosition ='),branch.end)+'}}')+'return Heading;')();
  for(const locked of [false,true]){const w=new Heading();w.props={config:{syncMapWithImage:true}};w.state={syncHeading:true,lockToImage:locked,imageId:'A'};w._liveSequenceFrames={current:{lon:1,lat:2}};let target;w.navigateMapView=(view,t)=>target=t;
   const host=require('./helpers/viewerEventsSource.cjs').install(w).viewerEventsHost();w.run(host,{type:'3d'},{bearing:75});assert.equal(target.heading,75);assert.equal('center' in target,locked);target=undefined;w.run(host,{type:'3d',stationary:false},{bearing:90});assert.equal(!!target,locked);
  }

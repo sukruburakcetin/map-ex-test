@@ -18,8 +18,10 @@ import { distanceMeters } from '../../utils/geoUtils';
 
 export type ClickPoint = __esri.Point & { longitude: number; latitude: number };
 type ClickView = __esri.MapView | __esri.SceneView;
+const scopedNotesTrial = typeof window !== 'undefined' &&
+  new URLSearchParams(window.location?.search ?? '').get('mlyScopedNotes') !== '0';
 type Places = Pick<PlacesCoordinator, 'screenTarget' | 'openChoices'>;
-type Notes = Pick<FieldNoteMap<__esri.GroupLayer, __esri.GraphicsLayer, __esri.Graphic, ClickView>, 'hasPickTargets' | 'noteForGraphic' | 'focusNote'>;
+type Notes = Pick<FieldNoteMap<__esri.GroupLayer, __esri.GraphicsLayer, __esri.Graphic, ClickView>, 'hasPickTargets' | 'pickLayers' | 'noteForGraphic' | 'focusNote'>;
 interface Removable { remove(): void; }
 
 /** Synchronous identity/preview snapshot supplied before any asynchronous picking begins. */
@@ -101,6 +103,7 @@ export interface MapClickHost {
   getTurboOrganizationId(): number | undefined;
   drawClickRipple(lon: number, lat: number, color?: number[], duration?: number, size?: number): unknown;
   updateTurboPickWarning(message?: string, action?: 'zoom' | 'retry'): void;
+  auditLine?(location: object, id: string, point: ClickPoint): void;
   ensureCoverageFrameLookup(): Pick<CoverageFrameLookup, 'resolve'> & Partial<Pick<CoverageFrameLookup, 'peek'>>;
   ownedText(source: string): string;
   coverageSelectionContext(): CoverageSelectionContext;
@@ -171,24 +174,47 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
       (g.__isSequenceOverlay || g.__isActiveSequencePoint) && g.attributes?.sequenceId));
     const route = regional || bare ? host.activeRouteLayer : undefined;
     const reusable = resolved || (regional && !looseRoute);
+    const sharedAtClick = host.sharedNotesLayer;
     const priority = {
-      sharedNotes: !!host.sharedNotesLayer || host.fieldNotes.hasPickTargets,
+      sharedNotes: !!sharedAtClick || host.fieldNotes.hasPickTargets,
       pointCloud: !!host.pointCloudMapLayer?.layer,
       places: !!host.placesActive,
       activeRoute: !!route,
       detectionFeatures: !!host.objectLayer || !!host.signLayer || !!host.nerfLayer,
     };
     let sdkStage = 'sdkSkipped', fullReason: string | undefined;
+    // Observer only. No layer queries, feature scans or changes to pick priority.
+    const audit = priority.sharedNotes ? host.reportPick : undefined;
+    let noteStart = 0;
     const pickCompetitors = () => {
       sdkStage = 'sdkFull';
-      // Notes and Places can own multiple layers or individual graphics.
-      if (!reusable || priority.sharedNotes || priority.places) {
+      // Keep enterprise notes, Places and uncertain route ownership on the original path.
+      const eligible = scopedNotesTrial && view.type === '2d' && priority.sharedNotes &&
+        !sharedAtClick && !priority.places && reusable && !looseRoute &&
+        view.stationary === true && !view.interacting && coverageClickCurrent();
+      const noteLayers = eligible ? host.fieldNotes.pickLayers?.(view) : null;
+      if (eligible && !noteLayers?.length) audit?.('notesScopeUnavailable');
+      if (!reusable || (priority.sharedNotes && !noteLayers?.length) || priority.places) {
         fullReason = priority.sharedNotes ? 'fullNotes' : priority.places ? 'fullPlaces' :
           looseRoute ? 'fullRouteGraphics' : 'fullUnresolved';
         host.reportPick?.(fullReason);
+        if (audit) {
+          const shared = host.sharedNotesLayer;
+          audit(shared ? (host.fieldNotes.hasPickTargets ? 'notesBoth' : 'notesSharedOnly') : 'notesFieldOnly');
+          if (shared) audit(shared.visible === false ? 'notesSharedHidden' : 'notesSharedPresent');
+          // Counterfactual routing under the existing rules, ignoring notes alone.
+          const otherOwner = priority.activeRoute || priority.pointCloud || priority.detectionFeatures;
+          audit(priority.places || (!reusable && (!bare || looseRoute)) ? 'notesStillFull'
+            : !otherOwner ? 'notesCouldSkip' : reusable ? 'notesCouldScope' : 'notesStillFull');
+          noteStart = performance.now();
+        }
         return hitTest();
       }
-      const include = [route, host.pointCloudMapLayer?.layer, host.objectLayer, host.signLayer, host.nerfLayer]
+      if (noteLayers?.length) {
+        audit?.('notesScopeAttempt');
+        if (audit) noteStart = performance.now();
+      }
+      const include = [...(noteLayers ?? []), route, host.pointCloudMapLayer?.layer, host.objectLayer, host.signLayer, host.nerfLayer]
         .filter(Boolean) as __esri.Layer[];
       if (!include.length) { fullReason = 'fullMissingLayer'; host.reportPick?.('fullMissingLayer'); return hitTest(); }
       sdkStage = 'sdkScoped';
@@ -210,15 +236,23 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
     const responsePromise = coverageClickHitTest(reusable || skipBare, priority, pickCompetitors);
     if (typeof (evt as any).defer === 'function' && (host.trafficSignsActive || host.objectsActive) && (host.sharedNotesLayer || host.fieldNotes.hasPickTargets)) {
       deferNoteObjectPopup(evt as any, responsePromise, hit => hit.results.some((result: any) =>
-        (!!host.sharedNotesLayer && (result.layer || result.graphic?.layer) === host.sharedNotesLayer) ||
+        (!!sharedAtClick && sharedAtClick === host.sharedNotesLayer && (result.layer || result.graphic?.layer) === sharedAtClick) ||
         (result.graphic && !!host.fieldNotes.noteForGraphic(result.graphic))), clickCurrent);
     }
     const response = await responsePromise;
+    if (audit && sdkStage === 'sdkScoped') audit('notesScopeCompleted');
+    if (audit && sdkStage === 'sdkFallback') audit('notesScopeFallback');
     mark?.(sdkStage, fullReason);
     host.reportPick?.(sdkStage);
-    if (!clickCurrent()) return;
-    const enterpriseNoteHit = response.results.find((result: any) => (result.layer || result.graphic?.layer) === host.sharedNotesLayer);
+    if (audit) {
+      const elapsed = performance.now() - noteStart;
+      audit(elapsed >= 1000 ? 'notesAtLeast1s' : elapsed >= 250 ? 'notes250To999' : 'notesUnder250');
+    }
+    if (!clickCurrent()) { audit?.('notesSuperseded'); return; }
+    const enterpriseNoteHit = sharedAtClick && sharedAtClick === host.sharedNotesLayer &&
+      response.results.find((result: any) => (result.layer || result.graphic?.layer) === sharedAtClick);
     if (enterpriseNoteHit && (enterpriseNoteHit as any).graphic) {
+      audit?.('notesSharedHit');
       const openEnterpriseNote = () => {
         const graphic = (enterpriseNoteHit as any).graphic;
         host.applyPopupDocking?.(view);
@@ -240,7 +274,10 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
 
     // Note clicks select the same highlight as Show on map without moving the camera.
     const noteHit = response.results.find((result: any) => result.graphic && host.fieldNotes.noteForGraphic(result.graphic));
+    if (!(noteHit as any)?.graphic) audit?.('notesMiss');
     if (noteHit && (noteHit as any).graphic) {
+      audit?.('notesFieldHit');
+      audit?.(sdkStage === 'sdkScoped' ? 'notesScopedFieldHit' : 'notesFullFieldHit');
       const graphic = (noteHit as any).graphic;
       const note = host.fieldNotes.noteForGraphic(graphic);
       const openNote = () => { if (note) void host.fieldNotes.focusNote(note).catch(() => { }); };
@@ -436,6 +473,8 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
                 const location = Number.isFinite(geographic?.longitude) && Number.isFinite(geographic?.latitude)
                   ? { lon: geographic.longitude, lat: geographic.latitude }
                   : { lon: point.longitude, lat: point.latitude };
+                if (!coveragePreviewAtClick && attrs.turbo_representative)
+                  host.auditLine?.(location, String(attrs.image_id), point);
                 const frames = host.ensureCoverageFrameLookup();
                 const ready = frames.peek?.(view, String(seqId), location);
                 if (ready) {

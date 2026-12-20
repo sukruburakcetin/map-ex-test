@@ -100,8 +100,11 @@ test('runtime time-travel callers share pending and successful current-image wor
   mockFetch(t, async (url, options) => { fetched.push({ url, signal: options.signal }); return held.promise; });
   const w = new Runtime(); w.accessToken = 'test'; w.state = { imageId: 'A' };
   w.setState = patch => { applied.push(patch); Object.assign(w.state, patch); };
+  t.mock.timers.enable({apis:['setTimeout']});
   const first = w.checkForTimeTravel('A'), second = w.checkForTimeTravel('A');
-  assert.equal(first, second); assert.equal(fetched.length, 1);
+  assert.equal(first, second);
+  t.mock.timers.tick(2199);await flush();assert.equal(fetched.length,0);
+  t.mock.timers.tick(1);await flush();assert.equal(fetched.length,1);
   held.resolve({ ok: true, json: async () => ({ computed_geometry: null }) }); await first;
   assert.deepEqual(applied, [{ hasTimeTravel: false }]);
   await w.checkForTimeTravel('A'); assert.equal(fetched.length, 1); assert.equal(applied.length, 2);
@@ -114,7 +117,9 @@ test('actual image event cancels obsolete enrichment without starting replacemen
   w.state = { imageId: 'A', isLoading: false, jimuMapView: { view: {} } };
   w.setState = patch => applied.push(patch); w.updateProfileIndicator = () => {}; w.highlightNearbyPin = image => assert.equal(image,null);
   w._liveSequenceFrames = { resolve: async () => null };
+  t.mock.timers.enable({apis:['setTimeout']});
   const pending = w.checkForTimeTravel('A');
+  t.mock.timers.tick(2200);await flush();
   const image = require('./helpers/viewerImageTrackingSource.cjs').createHandler(w,viewer);
   await image({ image: { id: 'A' } }); assert.equal(fetched[0].signal.aborted, false); assert.equal(fetched.length, 1);
   await image({ image: { id: 'B' } }); assert.equal(fetched[0].signal.aborted, true); assert.equal(fetched.length, 1);

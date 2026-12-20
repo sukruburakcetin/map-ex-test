@@ -29,8 +29,9 @@ const names = ['_coverageTileTransportHost', 'getTurboTileBuffer', 'fetchTurboTi
   '_sequenceVisibilityChange'];
 const member = name => widget.members.find(node => node.name?.getText(sf) === name).getText(sf);
 let tileLayers = {}, decodes = 0;
-const Runtime = new Function('VectorTile', 'Pbf', 'TILE_URLS', 'sequenceRouteMemoryStats', 'CACHE_KEYS', 'sequenceCacheStore', 'GRAPH_API', 'waitForSequencePaint', 'fetchCoverageTile',
+const Runtime = new Function('graphRequest','graphSnapshot','VectorTile', 'Pbf', 'TILE_URLS', 'sequenceRouteMemoryStats', 'CACHE_KEYS', 'sequenceCacheStore', 'GRAPH_API', 'waitForSequencePaint', 'fetchCoverageTile',
   compile('class Runtime {' + names.map(member).join('\n') + '}') + '; return Runtime;')(
+    load('services/mapillary/graphJson').graphRequest, load('services/mapillary/graphJson').graphSnapshot,
     class { constructor() { decodes++; this.layers = tileLayers; } }, class {},
     { COVERAGE: 'https://tiles.invalid/{z}/{x}/{y}' }, sequenceRouteMemoryStats,
     { SEQUENCE: 'test-sequence', GEO_PREFIX: 'test-geo:' }, { clear: async () => {} }, { BASE: 'https://graph.invalid' }, waitForSequencePaint, fetchCoverageTile);
@@ -299,6 +300,7 @@ test('clearing the sequence cache during image paint cancels optional jobs and p
   Object.defineProperty(global, 'localStorage', { configurable: true, value: { removeItem() {} } });
   t.after(() => { if (previous) Object.defineProperty(global, 'localStorage', previous); else delete global.localStorage; });
   w.state.jimuMapView.view.graphics = { forEach() {}, remove() {} }; w.log = () => {};
+  w.releasePanoramaHeadingRenderer = () => events.push('release-heading');
   w._liveSequenceFrames.clear = () => {}; w.mapillaryViewer.remove = () => events.push('remove');
   w._sequenceDemand = new SequenceDemandData((url, signal) => w.runSequenceBackground(async () => { started.push('old-demand'); return { data: [{ id: '1' }] }; }, signal));
   w._sequenceDemand.seed('A', [{ id: '1', lon: 29, lat: 41 }]);
@@ -311,7 +313,7 @@ test('clearing the sequence cache during image paint cancels optional jobs and p
   setNow(150); w.clearSequenceCache(); await opening; await Promise.all([demand, address]);
   assert.equal(frames.pending, 0); assert.equal(w._imageryOpeningRequest, null); assert.equal(w.state.sequenceId, null);
   assert.equal(w._sequenceDemand.find('A', '1'), undefined); assert.equal(w._backgroundRequests.stats.queued, 0);
-  assert.equal(w._sequencePerformance.snapshot().timings['click-image'].count, 0); assert(events.includes('remove')); assert(!events.includes('context'));
+  assert.equal(w._sequencePerformance.snapshot().timings['click-image'].count, 0); assert.deepEqual(events.filter(e=>e==='release-heading'||e==='remove'),['release-heading','remove']); assert(!events.includes('context'));
   assert.equal(await w.runSequenceBackground(async () => { started.push('new'); return 'ready'; }), 'ready');
   assert.deepEqual(started, ['new']); assert.equal(w._backgroundRequests.stats.aborted, 2);
 });

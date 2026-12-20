@@ -1,6 +1,33 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {fixture,deferred,flush}=require('./helpers/widgetTeardownFixture.cjs');
-async function compare(work,options){const before=fixture(true,options),after=fixture(false,options);await work(before);await work(after);assert.deepEqual(after.result(),before.result());return after;}
+async function compare(work,options){const before=fixture(true,options),after=fixture(false,options);// Regional hover no longer owns a timer. Seed the retired slot as empty.
+ before.w._coverageFrameHoverTimer=after.w._coverageFrameHoverTimer=null;
+ const releases=[];
+ Object.assign(after.w,{
+   _turboTileCache:{clear:()=>releases.push('tiles')},
+   _tileWorker:{clear:()=>releases.push('worker')},
+   releasePanoramaHeadingRenderer:()=>releases.push('heading'),
+   clearNerfSite:()=>releases.push('nerf'),
+   _explorerLayerControls:{clear:()=>releases.push('controls')}
+ });
+ let unmounts=0,fullCleanup=false;
+ const cleanup=before.w.cleanupWidgetEnvironment;
+ before.w.cleanupWidgetEnvironment=function(reset,full=true){
+   const value=cleanup.call(this,reset,full);
+   fullCleanup ||= full;
+   return value;
+ };
+ const unmount=before.w.componentWillUnmount;
+ before.w.componentWillUnmount=function(){unmounts++;return unmount.call(this)};
+ await work(before);await work(after);
+ const expectedReleases=Array.from({length:unmounts},()=>['tiles','worker','heading','nerf']).flat();
+ if(unmounts || fullCleanup)
+   expectedReleases.splice(unmounts?4:0,0,'controls');
+ assert.deepEqual(releases,expectedReleases);
+ const expected=before.result();
+ expected.events=expected.events.flatMap(event=>event[0]==='_imageSequenceTiming.cancel'
+   ? [['_imageSequenceTiming.mark','teardown'],event] : [event]);
+ assert.deepEqual(after.result(),expected);return after;}
 const names=f=>f.events.map(e=>e[0]);
 for(const reset of [false,true])for(const full of [false,true])test('cleanup reset='+reset+' full='+full+' retains complete trace and ownership',async()=>{const f=await compare(f=>f.w.cleanupWidgetEnvironment(reset,full));assert.equal(f.w.mapillaryViewer,null);assert.equal(f.container.innerHTML,'');assert.equal(f.w._isFlyInActive,false);assert.equal(f.w._selectionAbort,null);assert.deepEqual(f.layers.items.map(v=>v.key),full?['foreign-layer']:['foreign-layer','owned-layer']);assert.deepEqual(f.graphics.items.map(v=>v.key),full?['foreign-graphic']:['foreign-graphic','owned-graphic']);assert.equal(names(f).includes('_activeViewTransfer.invalidate'),full);assert.equal(f.w._places===null,reset||full);});
 test('default cleanup arguments preserve full removal without selection reset',async()=>{const f=await compare(f=>f.w.cleanupWidgetEnvironment());assert.equal(f.w.state.imageId,'old');assert.equal(f.w.mapClickHandle,null);});
@@ -12,7 +39,7 @@ test('owned popup closes before reference reset',async()=>{const f=await compare
 for(const failure of ['gesture','measurement','viewer'])test(failure+' failure retains the narrow viewer-removal catch and nulls its binding',async()=>{await compare(f=>{if(failure==='gesture')f.w._lasso={clear:()=>f.log('lasso-clear'),cancelGesture:()=>{throw Error('gesture')}};if(failure==='measurement')f.w._measurement={dispose:()=>f.log('measure-dispose'),detachViewer:()=>{throw Error('measurement')}};if(failure==='viewer')f.w.mapillaryViewer={remove:()=>{throw Error('viewer')}};assert.doesNotThrow(()=>f.w.cleanupWidgetEnvironment());assert.equal(f.w.mapillaryViewer,null);assert.equal(f.container.innerHTML,'');});});
 test('an owner error outside viewer destruction still propagates and stops later cleanup',async()=>{await compare(f=>{f.w._rings={clear:()=>{throw Error('rings')}};assert.throws(()=>f.w.cleanupWidgetEnvironment(),/rings/);assert(!names(f).includes('viewer-remove'));assert.notEqual(f.w.mapillaryViewer,null);});});
 test('missing optional owners, viewer and DOM remain safe before initialization',async()=>{await compare(f=>{for(const key of ['_currentImagePresentation','_placesExploreAbort','_places','_pendingCoverageHover','_currentImageBearing','_hoverTimingAbort','_hoverSequenceTiming','_imageSequenceTiming','_timeTravelAvailability','_cachedSequencePreview','_backgroundRequests','_sharedTileRequests','_sequenceTileIndex','_turboClickPickAbort','_coverageFrameLookup','_sequenceRequests','_lasso','_measurement','_rings','_mapFeatureExportAbort','_alternateNavigationAbort','_objectDetailsAbort','_mapFeatureClickAbort','_nativeCurrentImageMarker','_screenDirectionCone','_cameraCone','_nearbyDiscovery','_playbackBindings','_directionBindings','_sight','mapillaryViewer'])f.w[key]=null;f.w.viewerContainer.current=null;f.w.state.jimuMapView=null;f.w.cleanupWidgetEnvironment(true,true);});});
-test('zero hover/login timer handles retain truthy checks while RAF zero is cancelled',async()=>{const f=await compare(f=>{f.w._coverageFrameHoverTimer=0;f.w._routingLoginExpiry=0;f.w.cleanupWidgetEnvironment()});assert(!f.events.some(e=>e[0]==='clear-timer'&&e[1]===0));assert(f.events.some(e=>e[0]==='cancel-frame'&&e[1]===0));});
+test('zero login timer handles retain truthy checks while RAF zero is cancelled',async()=>{const f=await compare(f=>{f.w._routingLoginExpiry=0;f.w.cleanupWidgetEnvironment()});assert(!f.events.some(e=>e[0]==='clear-timer'&&e[1]===0));assert(f.events.some(e=>e[0]==='cancel-frame'&&e[1]===0));});
 test('missing timer and RAF handles schedule no cancellation',async()=>{const f=await compare(f=>{f.w._coverageFrameHoverTimer=null;f.w._routingLoginExpiry=null;f.w._coneRedrawRaf=null;f.w.cleanupWidgetEnvironment()});assert(!names(f).includes('clear-timer'));assert(!names(f).includes('cancel-frame'));});
 test('repeated full cleanup remains reusable and preserves foreign map content',async()=>{await compare(f=>{f.w.cleanupWidgetEnvironment(true,true);f.w.cleanupWidgetEnvironment(true,true);assert.deepEqual(f.layers.items.map(v=>v.key),['foreign-layer']);assert.deepEqual(f.graphics.items.map(v=>v.key),['foreign-graphic']);assert.equal(f.w._selectionRequestId,4);});});
 test('reset produces fresh sequence/place/available arrays on each call',async()=>{await compare(f=>{f.w.cleanupWidgetEnvironment(true,false);const first=[f.w.state.sequenceImages,f.w.state.placesList,f.w.state.availableSequences];f.w.cleanupWidgetEnvironment(true,false);const second=[f.w.state.sequenceImages,f.w.state.placesList,f.w.state.availableSequences];for(let i=0;i<first.length;i++){assert.notEqual(first[i],second[i]);assert.deepEqual(second[i],[]);}});});

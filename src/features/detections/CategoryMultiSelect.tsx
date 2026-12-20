@@ -290,7 +290,7 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
         </div>
       </DetectionPanelHeader>
       {areaView && loadAreaCategories && <div className="mly-category-scope" role="group" aria-label={label}>
-        {[false,true].map(local=><button key={String(local)} type="button" style={action}
+        {[false,true].map(local=><button className="mly-text-action mly-compact-action" key={String(local)} type="button" style={action}
           aria-pressed={inArea===local} onClick={()=>{
             if (local === inArea) return;
             pendingAreaDraft.current = local && draft === null;
@@ -315,7 +315,7 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
           {scoped ? t('featureSelectMatches',{count:numbers.format(matches.length)}) : areaEnabled ? owned('Select all in area') : t('featureSelectAll')}</button>
         <button type="button" className="mly-text-action" style={action} disabled={!rows.length || draft?.size===0} onClick={()=>setDraft(new Set())}>{t('featureClearSelection')}</button>
         {selectedRows.length > SELECTED_COLUMNS && draft !== null
-          ? <button type="button" className="mly-selected-disclosure"
+          ? <button type="button" className="mly-text-action mly-compact-action mly-selected-disclosure"
             title={selectedExpanded ? owned('Collapse selected thumbnails') : owned('Expand selected thumbnails')}
             aria-expanded={selectedExpanded} aria-controls={selectedStackId} onClick={()=>{
               setSelectedScrollRow(0);

@@ -7,9 +7,42 @@ export function readSceneTrial(search: string): SceneTrial {
   const mode = q.get('mlyScene');
   return mode === 'lineOff' || mode === 'hoverOff' || mode === 'sceneOnly' ? mode : 'normal';
 }
+type FreezeMode = 'normal' | 'nativeOff' | 'hoverOff' | 'mapOnly';
+export function readFreezeTrial(search: string): FreezeMode | undefined {
+  const q = new URLSearchParams(search);
+  if (q.get('mlyPerf') !== '1' || q.getAll('mlyPerf').length !== 1 ||
+      q.getAll('mly2D').length !== 1 || q.getAll('mlyScene').some(x => x !== 'normal') ||
+      ['mlyNoHoverLine','mlyTileProbe','mlyNativeProbe','mlyGeoPreview','mlyGeoProbe','mlySplitHover'].some(k => q.getAll(k).includes('1')) ||
+      q.getAll('mlyPrefetch').some(x => x !== 'disabled')) return;
+  const value = q.get('mly2D');
+  if (value === 'normal' || value === 'nativeOff' || value === 'hoverOff' || value === 'mapOnly') return value;
+}
+
+// Scope visibility to this view and to the lifetime of the coverage binding.
+export function hideTrialCoverage(target: object, signal: AbortSignal) {
+  const layer = target as { visible?: boolean; destroyed?: boolean; suspended?: boolean };
+  const state = () => ({ hidden: layer.visible === false, suspended: layer.suspended === true });
+  if (signal.aborted || layer.destroyed || layer.visible !== true) return state;
+  try {
+    layer.visible = false;
+    signal.addEventListener('abort', () => {
+      try { if (!layer.destroyed && layer.visible === false) layer.visible = true; }
+      catch { /* layer view already disposed */ }
+    }, { once: true });
+  } catch { /* Read-only SDK versions report hidden=false. */ }
+  return state;
+}
+
 export interface SequenceDiagnosticsHost {
+  freezeMode?: FreezeMode;
+  navHighlightEnabled?: () => boolean;
+  freezeLayer?(): {hidden: boolean; suspended: boolean} | undefined;
   sceneTrial?: SceneTrial;
   tileWorkerStats?(): Record<string, number | boolean> | undefined;
+  retentionStats?(): unknown;
+  tileRetention?(): unknown;
+  previewQueue?(): PreviewQueue;
+  prefetchStats?(): unknown;
   meter?: Pick<import('./SequencePerformance').SequencePerformance, 'observe' | 'observeCount'> & { reset?(): void };
   view?(): string | undefined;
   snapshot(): unknown;
@@ -30,6 +63,8 @@ function summary(value: unknown) {
     'hover-to-thumbnail', 'hover-sequence-thumbnail'];
   const cache = (item: unknown) => numbers(item, ['entries', 'items', 'estimatedBytes']);
   return {
+    ...(typeof data.representativeAuditEnabled === 'boolean'
+      ? { representativeAuditEnabled: data.representativeAuditEnabled } : {}),
     view: data.view === '2d' || data.view === '3d' ? data.view : null,
     timings: Object.fromEntries(kinds.map(key => [key, timing(data.timings?.[key])]).filter(([, item]) => (item as any).count > 0)),
     playbackFrameGaps: timing(data.playbackFrameGaps),
@@ -101,6 +136,7 @@ function sessionSummary(snapshot: unknown, baseline?: ReturnType<typeof summary>
 
 type NetworkResource = Pick<PerformanceResourceTiming, 'startTime' | 'requestStart' | 'responseStart' | 'responseEnd'>;
 type NetworkRow = {
+  requestId: number; previousRequestId?: number; bodyReadMs?: number;
   mode: Mode; role: 'prefetch' | 'hover' | 'click' | 'normal'; layer: 'image' | 'representative';
   queueMs: number; activeAtStart: number; prefetchOverlap: boolean; prefetchAtStart: boolean; prefetchBeforeHeaders?: boolean; restartMs?: number; restartRole?: NetworkRow['role'];
   outcome: 'pending' | 'complete' | 'aborted' | 'failed'; attempts: number;
@@ -185,9 +221,16 @@ class ViewActivity {
     hoverSlotReserved: 0, hoverSlotExpired: 0, hoverSlotBusy: 0, hoverSlotHeld: 0,
     frameFirstConfirmed: 0, frameFirstChanged: 0,
     regionalDeadlineWithCandidate: 0, regionalDeadlineMiss: 0,
-    regionalWarmFirst: 0, regionalPruned: 0, resourceObserved: 0, resourceMissing: 0, resourceRestricted: 0,
+    regionalWarmFirst: 0, regionalPruned: 0,
+    regionalReuseLookup: 0, regionalRetainedReady: 0, regionalMemberHit: 0, regionalMemberEmpty: 0,
+    regionalMemberUnavailable: 0, resourceObserved: 0, resourceMissing: 0, resourceRestricted: 0,
     bareRegionalSkipped: 0, fullNotes: 0, fullPlaces: 0, fullRouteGraphics: 0, fullUnresolved: 0, fullMissingLayer: 0,
     sdkFull: 0, sdkScoped: 0, sdkSkipped: 0, sdkFallback: 0,
+    notesBoth: 0, notesSharedOnly: 0, notesFieldOnly: 0, notesSharedHidden: 0, notesSharedPresent: 0,
+    notesScopeAttempt: 0, notesScopeCompleted: 0, notesScopeUnavailable: 0, notesScopeFallback: 0,
+    notesStillFull: 0, notesCouldSkip: 0, notesCouldScope: 0, notesSuperseded: 0,
+    notesAtLeast1s: 0, notes250To999: 0, notesUnder250: 0, notesSharedHit: 0, notesFieldHit: 0, notesMiss: 0,
+    notesScopedFieldHit: 0, notesFullFieldHit: 0,
     displayedFrame: 0, pointPreview: 0, representativePreview: 0,
     hoverTimeoutRetry: 0, hoverDeferred: 0, hoverDiscarded: 0, hoverPromoted: 0, hoverSettled: 0,
     frameHeld: 0, frameReleasedBeforeSelection: 0,
@@ -301,7 +344,332 @@ function timingReport(samples: Map<string, number[]>) {
 }
 
 type ProbePixel = { x: number; y: number };
+export type TileOwner = 'selectedHighlight' | 'hoverHighlight' | 'coverageAnalysis' | 'directionAnchor' |
+  'nearbyFrame' | 'prefetch' | 'pointPick' | 'pointFallback' | 'regionalPick' | 'nativeAnchor' |
+  'nearbyPreview' | 'cachedPreview' | 'other';
+
+function tileCounts() {
+  return { requests: 0, cached: 0, joined: 0, starts: 0, completed: 0, bytes: 0,
+    aborted: 0, failed: 0, startedMoving: 0, abortedMoving: 0, abortedAcrossNavigation: 0,
+    completedAcrossNavigation: 0, repeatStarts: 0, afterAbort: 0, afterAbortWithin5s: 0,
+    repeatBytes: 0, completedMs: 0, abortedMs: 0,
+    maxBodyBytes: 0, over8MiB: 0, over8MiBBytes: 0, cachedOver8MiB: 0,
+    refetched: 0, refetchedBytes: 0, refetchedWithin5s: 0, refetchedWithin30s: 0,
+    refetchedOver8MiBBytes: 0, refetchedOtherOwner: 0, abortedUnder250ms: 0, abortedAfter1s: 0 };
+}
+function indexCounts() {
+  return { requests: 0, hits: 0, builds: 0, ready: 0, cancelled: 0, failed: 0,
+    readyAcrossNavigation: 0, buildWaitMs: 0 };
+}
+
+// Per-session aggregates. Keys stay private and exclude credentials and imagery IDs.
+class TileOwnership {
+  // Bounded metadata only. Never retain buffers, credentials or locations in the report.
+  private completedKeys = new Map<string, { at: number; owner: TileOwner }>();
+  private completionEvictions = 0;
+  private keyEpoch = 0;
+  private rows = new Map<string, ReturnType<typeof tileCounts>>();
+  private indexes = new Map<TileOwner, ReturnType<typeof indexCounts>>();
+  private history = new Map<string, { abortedAt?: number }>();
+  private navigation = 0;
+  private moving = false;
+  private dropped = 0;
+  private orderChecks = 0;
+  private orderChanges = 0;
+  private reorderCalls = 0;
+  private moved = false;
+  action(action: FrameAction) {
+    if (action === 'navigationStart') { this.navigation++; this.moving = true; }
+    if (action === 'navigationEnd') this.moving = false;
+    if (action === 'layerOrder') { this.orderChecks++; this.moved = false; }
+    if (action === 'layerReorder') {
+      this.reorderCalls++;
+      if (!this.moved) this.orderChanges++;
+      this.moved = true;
+    }
+  }
+  private row(owner: TileOwner, key: string) {
+    const name = owner + (key.startsWith('14/') ? '.image' : '.regional');
+    let row = this.rows.get(name);
+    if (!row) this.rows.set(name, row = tileCounts());
+    return row;
+  }
+  demand(owner: TileOwner, key: string, cached: boolean, cachedBytes = 0) {
+    const row = this.row(owner, key);
+    row.requests++;
+    if (cached) row.cached++;
+    if (cached && cachedBytes > 8388608) row.cachedOver8MiB++;
+  }
+  join(owner: TileOwner, key: string) { this.row(owner, key).joined++; }
+  clearKeys() { this.history.clear(); this.completedKeys.clear(); this.keyEpoch++; }
+  // The creator owns the producer even when another subscriber takes over.
+  watch(owner: TileOwner, key: string, signal: AbortSignal, work: Promise<ArrayBuffer>) {
+    const row = this.row(owner, key), start = performance.now(), epoch = this.navigation;
+    const previous = this.history.get(key);
+    const priorBody = this.completedKeys.get(key), keyEpoch = this.keyEpoch;
+    const record: { abortedAt?: number } = {};
+    row.starts++;
+    if (this.moving) row.startedMoving++;
+    if (previous) {
+      row.repeatStarts++;
+      if (previous.abortedAt != null) {
+        row.afterAbort++;
+        if (start - previous.abortedAt <= 5000) row.afterAbortWithin5s++;
+      }
+      this.history.delete(key);
+    }
+    if (this.history.size >= 512) {
+      this.history.delete(this.history.keys().next().value!);
+      this.dropped++;
+    }
+    this.history.set(key, record);
+    const abort = () => {
+      if (record.abortedAt != null) return;
+      record.abortedAt = performance.now();
+      row.aborted++;
+      row.abortedMs += Math.round(record.abortedAt - start);
+      if (record.abortedAt - start < 250) row.abortedUnder250ms++;
+      if (record.abortedAt - start >= 1000) row.abortedAfter1s++;
+      if (this.moving) row.abortedMoving++;
+      if (this.navigation !== epoch) row.abortedAcrossNavigation++;
+    };
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+    void work.then(bytes => {
+      signal.removeEventListener('abort', abort);
+      if (record.abortedAt != null) return;
+      row.completed++;
+      row.bytes += bytes.byteLength;
+      const size = bytes.byteLength;
+      row.maxBodyBytes = Math.max(row.maxBodyBytes, size);
+      if (size > 8388608) { row.over8MiB++; row.over8MiBBytes += size; }
+      if (size && priorBody) {
+        row.refetched++;
+        row.refetchedBytes += size;
+        if (size > 8388608) row.refetchedOver8MiBBytes += size;
+        if (priorBody.owner !== owner) row.refetchedOtherOwner++;
+        if (start - priorBody.at <= 5000) row.refetchedWithin5s++;
+        if (start - priorBody.at <= 30000) row.refetchedWithin30s++;
+      }
+      if (size && this.keyEpoch === keyEpoch) {
+        this.completedKeys.delete(key);
+        if (this.completedKeys.size >= 512) {
+          this.completedKeys.delete(this.completedKeys.keys().next().value!);
+          this.completionEvictions++;
+        }
+        this.completedKeys.set(key, { at: performance.now(), owner });
+      }
+      if (previous) row.repeatBytes += bytes.byteLength;
+      row.completedMs += Math.round(performance.now() - start);
+      if (this.navigation !== epoch) row.completedAcrossNavigation++;
+    }, error => {
+      signal.removeEventListener('abort', abort);
+      if (signal.aborted || error?.name === 'AbortError') abort();
+      else row.failed++;
+    });
+  }
+  index(owner: TileOwner, built: boolean, hit: boolean, signal: AbortSignal, work: Promise<unknown>) {
+    const row = this.indexes.get(owner) ?? indexCounts();
+    this.indexes.set(owner, row);
+    row.requests++;
+    if (hit) row.hits++;
+    if (!built) return;
+    row.builds++;
+    const epoch = this.navigation, start = performance.now();
+    void work.then(() => {
+      row.ready++;
+      row.buildWaitMs += Math.round(performance.now() - start);
+      if (epoch !== this.navigation) row.readyAcrossNavigation++;
+    }, error => {
+      if (signal.aborted || error?.name === 'AbortError') row.cancelled++;
+      else row.failed++;
+    });
+  }
+  snapshot() {
+    return { version: 1, navigationStarts: this.navigation, historyEvictions: this.dropped,
+      bodyAuditVersion: 1, completionEvictions: this.completionEvictions,
+      layerOrder: { checks: this.orderChecks, changed: this.orderChanges, calls: this.reorderCalls },
+      tiles: Object.fromEntries([...this.rows].map(([name,row]) => [name, { ...row }])),
+      indexes: Object.fromEntries([...this.indexes].map(([name,row]) => [name, { ...row }])) };
+  }
+}
+
+/** A graphic addition is an SDK submission, not a GPU presentation timestamp. */
+class HoverStages {
+  private active?: { start: number; signal: AbortSignal; first?: number; work?: number; batches: number };
+  private samples: { firstAddMs: number | null; workMs: number; frameWaitMs: number; totalMs: number; batches: number }[] = [];
+  private completed = 0;
+
+  begin(start: number, signal: AbortSignal) {
+    const run: NonNullable<HoverStages['active']> = { start, signal, batches: 0 };
+    this.active = run;
+    return {
+      ready: () => {
+        if (this.active === run && !signal.aborted) run.work = performance.now();
+      },
+      finish: () => {
+        if (this.active !== run || signal.aborted || run.work === undefined) return;
+        this.active = undefined;
+        const now = performance.now();
+        this.completed++;
+        if (this.samples.length >= 128) this.samples.shift();
+        this.samples.push({ firstAddMs: run.first === undefined ? null : rounded(run.first - start),
+          workMs: rounded(run.work - start), frameWaitMs: rounded(now - run.work),
+          totalMs: rounded(now - start), batches: run.batches });
+      }
+    };
+  }
+
+  added() {
+    const run = this.active;
+    if (!run || run.signal.aborted || run.work !== undefined) return;
+    if (!run.batches++) run.first = performance.now();
+  }
+
+  snapshot() { return { version: 1, completed: this.completed, samples: this.samples.map(s => ({ ...s })) }; }
+}
+
+type PreviewQueue = { active: number; queued: number; limit: number; opening: boolean; held: boolean };
+type ArtworkSource = 'metadata' | 'nearby' | 'signs' | 'objects' | 'detection' | 'geo' | 'hover' | 'priorHover';
+class DeliverySample {
+  readonly artwork: Partial<Record<ArtworkSource, 'url' | 'decoded'>> = {};
+  readonly events: Record<string, number> = {};
+  image?: { status: string; resourceMs?: number; afterResponseMs?: number; firstByteMs?: number; transferMs?: number };
+  event(name: 'fallbackRequested' | 'fallbackShown' | 'fallbackPromoted' | 'fallbackStopped' |
+    'fallbackHeld' | 'fallbackReplaced' | 'thumbnailSourceSet' | 'thumbnailRestored' | 'thumbnailLiveReuse' | 'thumbnailError' |
+    'blocked' | 'checked', elapsed: number) {
+    this.events[name] ??= rounded(elapsed);
+  }
+  // Called after settlement. Never keep a URL, a PerformanceEntry or an image.
+  loaded(url: string, assigned: number, shown: number) {
+    if (this.image) return;
+    try {
+      const entries = performance.getEntriesByName(url, 'resource').filter(e =>
+        e.startTime >= assigned - 1 && e.startTime <= shown &&
+        (e as PerformanceResourceTiming).initiatorType === 'img') as PerformanceResourceTiming[];
+      if (entries.length !== 1) {
+        this.image = { status: entries.length ? 'ambiguous' : 'missing' };
+        return;
+      }
+      const e = entries[0];
+      if (!(e.responseEnd >= e.startTime && e.responseEnd <= shown + 1)) {
+        this.image = { status: 'incomplete' }; return;
+      }
+      const detail = e.requestStart > 0 && e.responseStart >= e.requestStart && e.responseEnd >= e.responseStart;
+      this.image = {
+        status: detail ? 'available' : 'restricted',
+        resourceMs: rounded(e.responseEnd - e.startTime),
+        afterResponseMs: rounded(Math.max(0, shown - e.responseEnd)),
+        firstByteMs: detail ? rounded(e.responseStart - e.requestStart) : undefined,
+        transferMs: detail ? rounded(e.responseEnd - e.responseStart) : undefined
+      };
+    } catch { this.image = { status: 'unsupported' }; }
+  }
+}
+
+class PreviewAudit {
+  private serial = 0;
+  private readonly pending = new Map<number, DeliverySample>();
+  private regionalInterrupted: object[] = [];
+  private interruptedCount = 0;
+  constructor(readonly delivery = false, private waits?: RegionalWaits) {}
+  open(mark: (phase: string, value?: string) => void) {
+    if (!this.delivery) return;
+    const sample = new DeliverySample();
+    this.pending.set(++this.serial, sample);
+    if (this.pending.size > 128) this.pending.delete(this.pending.keys().next().value!);
+    mark('deliverySerial', String(this.serial));
+    return sample;
+  }
+  private shown: object[] = [];
+  private interrupted: object[] = [];
+  private counts = { shown: 0, interrupted: 0 };
+  private nearby = {
+    hover: { started: 0, completed: 0, aborted: 0, failed: 0 },
+    click: { started: 0, completed: 0, aborted: 0, failed: 0 }
+  };
+  // Count physical producers by initial priority. A later promotion does not start a new one.
+  watch(click: boolean, signal: AbortSignal, task: Promise<ArrayBuffer>) {
+    const row = click ? this.nearby.click : this.nearby.hover;
+    row.started++;
+    void task.then(() => {
+      if (signal.aborted) row.aborted++; else row.completed++;
+    }, error => {
+      if (signal.aborted || error?.name === 'AbortError') row.aborted++; else row.failed++;
+    });
+  }
+  record(mode: Mode, shown: boolean, elapsed: number, stages: Record<string, number>, queue?: PreviewQueue) {
+    const path = stages.previewPoint != null ? 'point' : stages.previewLocal != null ? 'local' :
+      stages.previewRegional != null ? 'regional' : 'other';
+    const times: Record<string, number> = {};
+    for (const key of ['planned','dwellFired','dwellBypass','resolveStart','identityReady','metadataQueue',
+        'metadataJoin','metadataSlot','metadataRequest','metadataHeaders','metadataReady','thumbnailStart',
+        'imageSource','noFrame','frameError','metadataError','imageError']) {
+      if (Number.isFinite(stages[key])) times[key] = rounded(stages[key]);
+    }
+    this.counts[shown ? 'shown' : 'interrupted']++;
+    const delivery = this.pending.get(stages.deliverySerial);
+    if (delivery) this.pending.delete(stages.deliverySerial);
+    const sample = { mode, path, elapsedMs: rounded(elapsed), times, queue, link: stages.regionalLink,
+      delivery: delivery && { artwork: { ...delivery.artwork }, events: { ...delivery.events }, image: delivery.image },
+      winner: delivery && this.waits?.winner(stages.regionalLink) };
+    keep(shown ? this.shown : this.interrupted, sample, 128);
+    if (this.delivery && !shown && path === 'regional') {
+      this.interruptedCount++;
+      keep(this.regionalInterrupted, sample, 128);
+    }
+  }
+  snapshot() {
+    return {version: 1, ...this.counts, nearby: {hover: {...this.nearby.hover}, click: {...this.nearby.click}},
+      shownSamples: this.shown.slice(), interruptedSamples: this.interrupted.slice(),
+      deliveryVersion: this.delivery ? 1 : undefined,
+      regionalInterrupted: this.delivery ? this.interruptedCount : undefined,
+      regionalInterruptedSamples: this.delivery ? this.regionalInterrupted.slice() : undefined};
+  }
+}
+
+class RegionalWaits {
+  constructor(private delivery = false) {}
+  private winners = new Map<number, object>();
+  winner(link: number) { return this.winners.get(link); }
+  private links = new WeakMap<object, number>();
+  private serial = 0;
+  private count = 0;
+  private rows: object[] = [];
+  link(location: object) {
+    let id = this.links.get(location);
+    if (id === undefined) this.links.set(location, id = ++this.serial);
+    return id;
+  }
+  begin(location: object, hover: boolean, zoom: number) {
+    const link = this.link(location);
+    return (sample: import('../coverage/nearbySequenceFrame').RegionalWait) => {
+      this.count++;
+      keep(this.rows, { link, hover, zoom, ...sample }, 256);
+      if (this.delivery) {
+        this.winners.delete(link);
+        const tile = sample.winningTile == null ? undefined : sample.tiles[sample.winningTile];
+        if (sample.outcome === 'hit' && tile) {
+          this.winners.set(link, { zoom, elapsedMs: sample.elapsedMs, deadline: sample.deadline, ...tile });
+          if (this.winners.size > 256) this.winners.delete(this.winners.keys().next().value!);
+        }
+      }
+    };
+  }
+  snapshot() { return { version: 1, count: this.count, samples: this.rows.slice() }; }
+}
+
 class ExplorationTrace {
+  private readonly delivery = typeof window !== 'undefined' &&
+    new URLSearchParams(window.location?.search ?? '').get('mlyDelivery') === '1';
+  readonly regionalWaits = typeof window !== 'undefined' &&
+    new URLSearchParams(window.location?.search ?? '').get('mlyRegionalWaits') === '1' ? new RegionalWaits(this.delivery) : undefined;
+  readonly previewAudit = typeof window !== 'undefined' &&
+    new URLSearchParams(window.location?.search ?? '').get('mlyPreviewStages') === '1' ? new PreviewAudit(this.delivery, this.regionalWaits) : undefined;
+  readonly hoverStages = typeof window !== 'undefined' &&
+    new URLSearchParams(window.location?.search ?? '').get('mlyHoverStages') === '1' ? new HoverStages() : undefined;
+  readonly ownership = typeof window !== 'undefined' &&
+    new URLSearchParams(window.location?.search ?? '').get('mlyOwners') === '1' ? new TileOwnership() : undefined;
   private current?: Mode;
   private transitions: { from: Mode; to: Mode; atMs: number }[] = [];
   private interactionAt?: number;
@@ -668,13 +1036,31 @@ class ExplorationTrace {
   readonly networkEnabled = typeof window !== 'undefined' &&
     new URLSearchParams(window.location?.search ?? '').get('mlyNetwork') === '1';
   private networkRows: NetworkRow[] = [];
+  private networkSerial = 0;
+  private readonly origins = new WeakMap<ArrayBuffer, NetworkRow>();
+  private readonly completed = new Map<string, number>();
+  private networkEpoch = 0;
+  clearNetworkKeys() {
+    this.networkEpoch++;
+    this.completed.clear();
+    this.networkAborts.clear();
+  }
+  origin(buffer: ArrayBuffer) {
+    const row = this.origins.get(buffer);
+    // A shared or cached buffer reports its original producer's timings.
+    // Copy the measurements so ring eviction cannot break preview attribution.
+    return row && { ...row };
+  }
   private networkActive = new Set<NetworkRow>();
   private networkAborts = new Map<string, { at: number; role: NetworkRow['role'] }>();
   readonly beginNetwork = (key: string, role: NetworkRow['role'], queued: number) => {
+    const epoch = this.networkEpoch;
+    let received: number | undefined;
     const start = performance.now();
     const last = this.networkAborts.get(key);
     this.networkAborts.delete(key);
-    const row: NetworkRow = { mode: this.mode(), role, layer: key.startsWith('14/') ? 'image' : 'representative',
+    const row: NetworkRow = { mode: this.mode(), role,
+      requestId: ++this.networkSerial, previousRequestId: this.completed.get(key), layer: key.startsWith('14/') ? 'image' : 'representative',
       queueMs: rounded(Math.max(0, start - queued)), activeAtStart: this.networkActive.size,
       prefetchOverlap: false, prefetchAtStart: false, attempts: 0, resource: 'missing', outcome: 'pending' };
     if (last) { row.restartMs = rounded(start - last.at); row.restartRole = last.role; }
@@ -686,11 +1072,16 @@ class ExplorationTrace {
     this.networkActive.add(row);
     keep(this.networkRows, row, 256);
     return {
-      attempt: () => { row.attempts++; delete row.headersMs; delete row.status; delete row.prefetchBeforeHeaders; },
+      attempt: () => { row.attempts++; received = undefined; delete row.bodyReadMs; delete row.headersMs; delete row.status; delete row.prefetchBeforeHeaders; },
       headers: (started: number, status: number) => {
-        row.headersMs = rounded(performance.now() - started);
+        received = performance.now();
+        row.headersMs = rounded(received - started);
         row.status = status;
         row.prefetchBeforeHeaders = row.prefetchOverlap;
+      },
+      bodyReady: (buffer: ArrayBuffer) => {
+        if (received !== undefined) row.bodyReadMs = rounded(performance.now() - received);
+        this.origins.set(buffer, row);
       },
       resource: (entry?: NetworkResource) => {
         if (!entry) { row.resource = 'ambiguous'; return; }
@@ -708,7 +1099,13 @@ class ExplorationTrace {
         row.totalMs = rounded(performance.now() - start);
         row.outcome = aborted ? 'aborted' : bytes === undefined ? 'failed' : 'complete';
         row.bodyBytes = bytes;
-        if (aborted && !this.stopped) {
+        if (epoch !== this.networkEpoch || this.stopped) return;
+        if (row.outcome === 'complete') {
+          this.completed.delete(key);
+          this.completed.set(key, row.requestId);
+          if (this.completed.size > 256) this.completed.delete(this.completed.keys().next().value!);
+        }
+        if (aborted) {
           this.networkAborts.set(key, { at: performance.now(), role });
           if (this.networkAborts.size > 128) this.networkAborts.delete(this.networkAborts.keys().next().value!);
         }
@@ -777,10 +1174,42 @@ class ExplorationTrace {
     this.tilePaths.set(key, { start: item.startTime, end: item.responseEnd, xhr, transferred });
     if (this.tilePaths.size > 256) this.tilePaths.delete(this.tilePaths.keys().next().value!);
   }
+  private freezeResources: { end: number; kind: string; bytes?: number }[] = [];
+  private freezeEvents: { start: number; end: number; offset: number; context: FrameContext; frameMs: number }[] = [];
+  private freezeTotals = { response: 0, scheduler: 0, over250ms: 0, resources: 0 };
+  private freezeReport() {
+    if (!this.host.freezeMode) return;
+    const activity = this.group('2d').activity.snapshot();
+    return { version: 1, mode: this.host.freezeMode, view: this.mode(),
+      native: this.host.freezeLayer?.(), resourcesSupported: !!this.resourceObserver,
+      animationSupported: !!this.animationObserver, ...this.freezeTotals,
+      nativeUpdates: activity.pickCounts.nativeUpdates, skippedPointers: activity.pickCounts.scenePointerSkipped,
+      resourceRows: this.freezeResources.length, eventRows: this.freezeEvents.length,
+      // ResponseEnd proximity is a lead, never proof of who initiated a resource.
+      events: this.freezeEvents.slice().sort((a,b) => (b.end-b.start)-(a.end-a.start)).slice(0,24).map(e => {
+        const nearby = this.freezeResources.filter(r => r.end >= e.start-100 && r.end <= e.end);
+        return { atMs: rounded(e.start-this.start), offset: e.offset, scriptMs: rounded(e.end-e.start),
+          frameMs: e.frameMs, context: e.context,
+          before: nearby.filter(r => r.end <= e.start).length, during: nearby.filter(r => r.end > e.start).length,
+          closest: nearby.sort((a,b) => Math.abs(a.end-e.start)-Math.abs(b.end-e.start)).slice(0,6)
+            .map(r => ({ kind: r.kind, deltaMs: rounded(r.end-e.start), bodyBytes: r.bytes })) };
+      }) };
+  }
   private captureResources(entries: PerformanceEntry[]) {
     if (this.stopped) return;
     for (const item of entries as PerformanceResourceTiming[]) {
       if (item.responseEnd < item.startTime) continue;
+      if (this.host.freezeMode && item.responseEnd >= this.start && this.mode() === '2d' &&
+          (item.initiatorType === 'fetch' || item.initiatorType === 'xmlhttprequest')) {
+        const path = item.name.split(/[?#]/,1)[0].toLowerCase();
+        const kind = /^https?:\/\/tiles\.mapillary\.com\/maps\/vtp\/mly1_public\//.test(path) ? 'coverage'
+          : /\/vectortileserver\/|\.pbf$/.test(path) ? 'vector'
+          : /\/mapserver\/|\/imageserver\//.test(path) ? 'map'
+          : /\/featureserver\//.test(path) ? 'feature' : 'other';
+        this.freezeTotals.resources++;
+        keep(this.freezeResources, { end: item.responseEnd, kind,
+          bytes: item.decodedBodySize > 0 ? item.decodedBodySize : undefined }, 2048);
+      }
       if (this.tileProbe && (item.initiatorType === 'fetch' || item.initiatorType === 'xmlhttprequest'))
         this.observeTilePath(item);
       if (item.initiatorType !== 'fetch') continue;
@@ -846,6 +1275,7 @@ class ExplorationTrace {
   private actionCounts: Partial<Record<FrameAction, number>> = {};
   readonly frameAction = (action: FrameAction, graphics = 0) => {
     if (this.stopped || !frameActions.includes(action)) return;
+    this.ownership?.action(action);
     const at = performance.now();
     if (this.marks.length >= 512) this.droppedAt = this.marks.shift()!.at;
     this.marks.push({ at, action, mode: this.mode(), graphics: Number.isSafeInteger(graphics) && graphics > 0 ? graphics : 0 });
@@ -1038,6 +1468,14 @@ class ExplorationTrace {
               blockingDuration: number; renderStart: number; scripts: readonly (PerformanceEntry & { sourceURL?: string; sourceFunctionName?: string; invoker?: string; invokerType?: string; sourceCharPosition?: number; forcedStyleAndLayoutDuration?: number; executionStart?: number })[];
             };
             if (frame.startTime < this.start) continue;
+            if (this.host.freezeMode && this.mode() === '2d') for (const script of frame.scripts) {
+              const offset = script.sourceCharPosition;
+              if (script.duration < 50 || (offset !== 78174 && offset !== 139892) ||
+                  sdkIdentity(script.sourceURL)?.scriptKey !== 'ab34b5fa') continue;
+              this.freezeTotals[offset === 78174 ? 'response' : 'scheduler']++;
+              keep(this.freezeEvents, { start: script.startTime, end: script.startTime + script.duration,
+                offset, context: this.frameContext(script.startTime, script.startTime + script.duration), frameMs: rounded(frame.duration) }, 256);
+            }
             if (this.mode() === '3d') for (const script of frame.scripts) {
               if (script.duration >= 50 && scriptSource(script.sourceURL) === 'widget')
                 this.matchTileScript(script.startTime, script.duration, script.sourceCharPosition);
@@ -1130,6 +1568,7 @@ class ExplorationTrace {
       const gap = time-this.lastFrame, f = this.group(mode).frames;
       f.intervals++;
       if (gap > 50) f.over50ms++;
+      if (mode === '2d' && this.host.freezeMode && gap > 250) this.freezeTotals.over250ms++;
       if (mode === '3d' && gap > 50 && gap <= 100)
         keep(this.shortGaps, { start: this.lastFrame, end: time, mode, kind: 'frame-gap' }, 128);
       if (gap > 100) {
@@ -1166,6 +1605,7 @@ class ExplorationTrace {
     const mode = this.mode(), { activity, tiles } = this.group(mode);
     const interaction = this.group(mode).interactionAt !== undefined;
     const stages: Record<string, number> = {};
+    let queueAtRequest: PreviewQueue | undefined;
     const pick = kind === 'click-image' && this.pick?.start === start ? this.pick : undefined;
     const pickMs = pick?.phases;
     let phase = 'opening', previous = invoked, attempts = 0;
@@ -1274,6 +1714,19 @@ class ExplorationTrace {
           return;
         }
         if (kind === 'hover-to-thumbnail') {
+          if (this.previewAudit) {
+            if (name === 'deliverySerial' && this.previewAudit.delivery && Number.isSafeInteger(Number(tile))) {
+              stages.deliverySerial = Number(tile); return;
+            }
+            if (name === 'regionalLink' && this.regionalWaits && Number.isSafeInteger(Number(tile))) {
+              stages.regionalLink = Number(tile); return;
+            }
+            if (name === 'metadataQueue' || name === 'metadataJoin') queueAtRequest = this.host.previewQueue?.();
+            if (['previewPoint','previewRegional','previewLocal','noFrame','frameError','metadataError','imageError'].includes(name)) {
+              stages[name] = now - start;
+              return;
+            }
+          }
           if (name === 'pickSetup' || name === 'dwellScheduled') {
             const ms = Number(tile);
             if (Number.isFinite(ms) && ms >= 0) stages[name === 'pickSetup' ? 'setup' : 'planned'] = ms;
@@ -1330,6 +1783,7 @@ class ExplorationTrace {
           } else record('openingInterrupted', end-invoked);
         }
         const span = { start, end, mode, kind };
+        if (kind === 'hover-to-thumbnail') this.previewAudit?.record(mode, completed, end-start, stages, queueAtRequest);
         if (completed || end-start >= 50) keep(this.work, span, 512);
         if (!completed) return;
         closePhase(end);
@@ -1422,8 +1876,23 @@ class ExplorationTrace {
         widgetScripts: this.highlightMatches.map(s => ({ ...s, stagesMs: { ...s.stagesMs } })),
       },
       density: { enabled: this.densityEnabled, limit: 256, picks: this.densityRows.map(row => ({ ...row })) },
-      tileNetwork: { enabled: this.networkEnabled, limit: 256, requests: this.networkRows.map(row => ({ ...row })) },
+      tileNetwork: { enabled: this.networkEnabled, version: 2, limit: 256, requests: this.networkRows.map(row => ({ ...row })) },
       tileWorker: this.host.tileWorkerStats?.() ?? { enabled: false },
+      retentionAudit: this.host.retentionStats?.(),
+      freeze2D: this.freezeReport(),
+      tileOwners: this.ownership?.snapshot(),
+      tileRetention: this.host.tileRetention?.(),
+      hoverStages: this.hoverStages?.snapshot(),
+      previewStages: this.previewAudit?.snapshot(),
+      regionalWaits: this.regionalWaits?.snapshot(),
+      denseScanEnabled: typeof window !== 'undefined' && new URLSearchParams(window.location?.search ?? '').get('mlyDenseScan') !== '0',
+      seamlessPreviewEnabled: typeof window !== 'undefined' && new URLSearchParams(window.location?.search ?? '').get('mlySeamlessPreview') !== '0',
+      centerPriorityEnabled: typeof window !== 'undefined' && new URLSearchParams(window.location?.search ?? '').get('mlyCenterPriority') === '1',
+      regionalReuseEnabled: typeof window !== 'undefined' && new URLSearchParams(window.location?.search ?? '').get('mlyRegionalReuse') === '1',
+      scopedNotesEnabled: typeof window !== 'undefined' &&
+        new URLSearchParams(window.location?.search ?? '').get('mlyScopedNotes') !== '0',
+      navHighlightEnabled: this.host.navHighlightEnabled?.() ?? false,
+      prefetchAudit: this.host.prefetchStats?.(),
       tileAttribution: {
         version: 1, supported: !!this.animationObserver, minimumSliceMs: 1, minimumScriptMs: 50,
         retainedSlices: this.tileSlices.length,
@@ -1511,6 +1980,8 @@ export class SequenceDiagnostics {
   get beginDensity() { return this.trace?.densityEnabled ? this.trace.beginDensity : undefined; }
   get frameForDensity() { return this.trace?.densityEnabled ? this.trace.frameForDensity : undefined; }
   get beginNetwork() { return this.trace?.networkEnabled ? this.trace.beginNetwork : undefined; }
+  clearNetworkKeys() { this.trace?.clearNetworkKeys(); }
+  tileOrigin(buffer: ArrayBuffer) { return this.trace?.origin(buffer); }
   get reportResourceTiming() { return this.trace?.reportResourceTiming; }
   get previewVisit() { return this.trace?.previewVisit; }
   get visibleClock() { return this.trace?.visibleClock; }
@@ -1532,6 +2003,10 @@ export class SequenceDiagnostics {
   get contextSlice() { return this.trace?.contextSlice; }
   get measureSync() { return this.trace?.measureSync; }
   get frameAction() { return this.trace?.frameAction; }
+  get tileOwners() { return this.trace?.ownership; }
+  get hoverStages() { return this.trace?.hoverStages; }
+  get previewAudit() { return this.trace?.previewAudit; }
+  get regionalWaits() { return this.trace?.regionalWaits; }
   get reportPick() { return this.trace?.reportPick; }
   beginPick(start: number) { return this.trace?.beginPick(start); }
   private entry: object | null = null;

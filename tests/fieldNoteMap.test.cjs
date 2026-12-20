@@ -3,6 +3,23 @@
  */
 const fs=require('fs'),path=require('path'),test=require('node:test'),assert=require('node:assert/strict'),ts=require(process.env.MAPILLARY_TYPESCRIPT||'typescript'),root=path.resolve(__dirname,'..');
 const compile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText;
+// Use the production note parsers. Map tests never perform network or distance queries.
+function loadParser(file, dependencies={}) {
+ const api={};
+ new Function('exports','require',compile(fs.readFileSync(root+'/src/'+file+'.ts','utf8')))(api,id=>{
+   assert.ok(Object.hasOwn(dependencies,id),id);
+   return dependencies[id];
+ });
+ return api;
+}
+const attachmentApi=loadParser('features/detections/detectionImageAttachment',{
+ './detectionPreview':loadParser('features/detections/detectionPreview')
+});
+const {attachmentMetadata}=attachmentApi;
+const {validDetectionNoteLocation}=loadParser('features/detections/detectionNote',{'./detectionImageAttachment':attachmentApi});
+const {comparisonNoteAttachment}=loadParser('features/imagery/timeTravelPreview',{
+ '../../utils/constants':loadParser('utils/constants'),'../../utils/geoUtils':{},'../../services/mapillary/graphJson':{}
+});
 const m={exports:{}};new Function('module','exports',compile(fs.readFileSync(root+'/src/features/field-notes/FieldNoteMap.ts','utf8')))(m,m.exports);const descriptor={exports:{}};new Function('module','exports',compile(fs.readFileSync(root+'/src/features/field-notes/mapGraphic.ts','utf8')))(descriptor,descriptor.exports);
 const fixture=JSON.parse(fs.readFileSync(__dirname+'/fixtures/fieldNoteMap.baseline.json','utf8')),source=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8'),sf=ts.createSourceFile('widget.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),cl=sf.statements.find(n=>ts.isClassDeclaration(n)&&n.name.text==='Widget');const actual=['_fieldNoteMap','ensureFieldNotesGroup','clearFieldNotesGroup','drawFieldNoteGraphics'].map(name=>cl.members.find(n=>n.name?.getText(sf)===name).getText(sf)).join('\n');
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return{promise,resolve,reject}},flush=async()=>{for(let i=0;i<40;i++)await Promise.resolve()};
@@ -13,7 +30,7 @@ function setup(kind,{hold=false,type='3d'}={}){
  class Layer{constructor(props){Object.assign(this,props);this.number=layers.length;this.graphics=[];layers.push(this);trace.push(['layer',structuredClone(props)])}removeAll(){this.graphics=[];trace.push(['removeAll',this.number])}add(g){this.graphics.push(g);trace.push(['graphic',this.number,structuredClone(g)])}destroy(){this.destroyed=true;trace.push(['destroy-layer',this.number])}}
  class Graphic{constructor(props){if(graphicFailure)throw Error('graphic failed');Object.assign(this,props)}}
  const load=names=>{trace.push(['load',names]);const d=deferred();d.kind=names[0].includes('GroupLayer')?'group':'layer';loads.push(d);if(!hold)d.resolve([d.kind==='group'?Group:Layer]);return d.promise};
- const Harness=new Function('FieldNoteMap','loadArcGISJSAPIModules','buildLocalNoteGraphic','startNoteHighlight',compile('class Widget{'+(kind==='baseline'?fixture.handlers:actual)+'};return Widget;'))(m.exports.FieldNoteMap,load,descriptor.exports.buildLocalNoteGraphic,async(view,layer,graphic,current)=>{const handle={removed:false,remove(){this.removed=true}};if(current())trace.push(['native-highlight',graphic.attributes.id,handle]);return handle;});const w=new Harness();
+ const Harness=new Function('attachmentMetadata','comparisonNoteAttachment','FieldNoteMap','loadArcGISJSAPIModules','buildLocalNoteGraphic','startNoteHighlight',compile('class Widget{'+(kind==='baseline'?fixture.handlers:actual)+'};return Widget;'))(attachmentMetadata,comparisonNoteAttachment,m.exports.FieldNoteMap,load,descriptor.exports.buildLocalNoteGraphic,async(view,layer,graphic,current)=>{const handle={removed:false,remove(){this.removed=true}};if(current())trace.push(['native-highlight',graphic.attributes.id,handle]);return handle;});const w=new Harness();
  function view(type='3d'){const v={type,destroyed:false,map:{add:g=>trace.push(['map-add',views.indexOf(v),g.number]),remove:g=>trace.push(['map-remove',views.indexOf(v),g.number])}};views.push(v);return v}
  w.state={jimuMapView:{view:view(type)},fieldNotes:[note(),note('B',{source:'mapillary-detection',alt:undefined})]};w.props={config:{sharedFieldNotesUrl:' https://enterprise/notes/ '}};w.ArcGISModules={Graphic};w._sharedNotesDisposed=false;w._sharedNotesLayer=null;w._sharedNotesView=null;w.clearPendingNoteGraphic=()=>trace.push(['pending-clear']);w._fieldNotesGroup=null;w._fieldNotesLayer=null;w._fieldNotesGroupView=null;w._fieldNotesGroupVisible=true;w._fieldNotesGroupRevision=0;w._fieldNotesGroupLoad=null;
  return{w,trace,groups,layers,loads,views,view,Group,Layer,draw:()=>w.drawFieldNoteGraphics(),ensure:v=>w.ensureFieldNotesGroup(v||w.state.jimuMapView.view),clear:()=>w.clearFieldNotesGroup(),group:()=>kind==='baseline'?w._fieldNotesGroup:w._fieldNoteMap.group,layer:()=>kind==='baseline'?w._fieldNotesLayer:w._fieldNoteMap.layer,visible:()=>kind==='baseline'?w._fieldNotesGroupVisible:w._fieldNoteMap.visible,resolve:i=>loads[i].resolve([loads[i].kind==='group'?Group:Layer]),graphicFailure:value=>graphicFailure=value};
@@ -75,7 +92,7 @@ test('workspace layer loading failure is retryable and does not mutate local not
 });
 test('actual Show on map dispatches workspace marker selection and preserves navigation',async()=>{
  const method=cl.members.find(n=>n.name?.getText(sf)==='focusFieldNote').getText(sf);
- const Harness=new Function(compile('class Widget{'+method+'};return Widget;'))();const w=new Harness(),selected=[],moves=[];
+ const Harness=new Function('validDetectionNoteLocation',compile('class Widget{'+method+'};return Widget;'))(validDetectionNoteLocation);const w=new Harness(),selected=[],moves=[];
  w.state={fieldNotes:[],jimuMapView:{view:{zoom:15}},imageId:null};w.updateViewerFieldNoteMarkers=()=>{};w._fieldNoteMap={focusNote:async n=>selected.push(n)};w.navigateMapView=(...args)=>moves.push(args);w.showToast=()=>{};
  w.focusFieldNote(note('workspace:remote'));w.focusFieldNote(note('local'));await flush();assert.equal(selected[0].id,'workspace:remote');assert.equal(selected[1].id,'local');assert.equal(moves.length,2);assert.deepEqual(moves[0][1],{center:[1,2],zoom:18});
 });

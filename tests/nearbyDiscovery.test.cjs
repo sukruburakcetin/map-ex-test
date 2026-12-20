@@ -1,7 +1,9 @@
 const fs=require('node:fs'),path=require('node:path'),test=require('node:test'),assert=require('node:assert/strict'),ts=require(process.env.MAPILLARY_TYPESCRIPT||'typescript');
 const compile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText;
 const root=path.join(__dirname,'../src');
-const nearModule={exports:{}};new Function('require','module','exports',compile(fs.readFileSync(path.join(root,'features/imagery/nearbyDiscovery.ts'),'utf8')))(()=>({GRAPH_API:{nearbyImages:(lat,lon,radius,limit)=>`https://example.invalid/nearby?lat=${lat}&lon=${lon}&limit=${limit}`},TIMING:{SPLASH_FADE_MS:200}}),nearModule,nearModule.exports);
+const graph={};
+new Function('exports',compile(fs.readFileSync(path.join(root,'services/mapillary/graphJson.ts'),'utf8')))(graph);
+const nearModule={exports:{}};new Function('require','module','exports',compile(fs.readFileSync(path.join(root,'features/imagery/nearbyDiscovery.ts'),'utf8')))(id=>id==='../../services/mapillary/graphJson'?graph:({GRAPH_API:{nearbyImages:(lat,lon,radius,limit)=>`https://example.invalid/nearby?lat=${lat}&lon=${lon}&limit=${limit}`},TIMING:{SPLASH_FADE_MS:200}}),nearModule,nearModule.exports);
 const queueModule={exports:{}};new Function('module','exports',compile(fs.readFileSync(path.join(root,'features/imagery/BackgroundRequestQueue.ts'),'utf8')))(queueModule,queueModule.exports);
 const {NearbyImageDiscovery,nearestNearbyImages}=nearModule.exports,{BackgroundRequestQueue}=queueModule.exports;
 const flush=()=>new Promise(r=>setImmediate(r));

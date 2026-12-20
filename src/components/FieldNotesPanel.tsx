@@ -202,7 +202,7 @@ export const FieldNotesPanel: React.FC<Props> = (props) => {
                       setNoteSource(nextSource); setIsConfirmingClear(false);
                       (event.currentTarget.querySelector('[data-source="' + nextSource + '"]') as HTMLButtonElement | null)?.focus();
                     }}>
-                      {sources.map(source => <button className="mly-notes-source-tab" key={source} type="button" role="tab" data-source={source} aria-selected={activeSource === source}
+                      {sources.map(source => <button className="mly-text-action mly-compact-action mly-notes-source-tab" key={source} type="button" role="tab" data-source={source} aria-selected={activeSource === source}
                         tabIndex={activeSource === source ? 0 : -1}
                         aria-label={source==='local' ? `${t('uiLocal').trim()}${notes.length})` : undefined}
                         onClick={() => { setNoteSource(source); setIsConfirmingClear(false); }}>

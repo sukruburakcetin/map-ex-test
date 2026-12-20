@@ -20,7 +20,7 @@ function fixture(legacy,options={}) {
   const active=options.sameView?view:previous;
   const norm=v=>v===view?'new-view':v===previous?'old-view':v;
   const record=(name,...args)=>{events.push([name,...args.map(norm)]);if(options.throwAt===name)throw Error(name);};
-  const w={state:{jimuMapView:options.noPrevious?null:{view:active},turboModeActive:options.turbo!==false},
+  const w={highlightPointCloudMapSelection:id=>assert.equal(id,null),state:{jimuMapView:options.noPrevious?null:{view:active},turboModeActive:options.turbo!==false},
     _viewStartupRevision:0,_mapClickRevision:4,_sharedStartupImageId:'image',_sharedStartupBearing:50,
     _startupUrlParameters:options.url===false?null:'existing-url',_isFlyInActive:true,_hoverTimingTarget:'old-target',
     _routeGeneration:{pending:!!options.routePending,current:()=>options.routeCurrent!==false},
@@ -72,4 +72,12 @@ test('resources are retired and presentation claimed before caller commits a new
  const names=f.events.map(e=>e[0]);assert(names.indexOf('_stationaryUrlBindings.clear')<names.indexOf('disableTurboCoverageLayer'));
  assert(names.indexOf('clearViewDependentAnalysis')<names.indexOf('clearSolarGraphics'));
  assert(names.indexOf('_nativeSequenceSelection.detach')<names.indexOf('_sharedTileRequests.clear'));
+});
+
+test('view transfer releases the selected point before invalidating its layer',()=>{
+ const f=fixture(false,{}),calls=[];
+ f.w.highlightPointCloudMapSelection=id=>calls.push(['selection',id]);
+ f.w._pointCloudMapLayer={invalidate:()=>calls.push(['invalidate'])};
+ f.run({view:f.view});
+ assert.deepEqual(calls,[['selection',null],['invalidate']]);
 });

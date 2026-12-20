@@ -27,10 +27,16 @@ export async function updateSequenceProfile<View>(host: SequenceProfileHost<View
   const view = jimuMapView.view;
   const current = () => host.enabled() && host.state().isElevationProfileActive &&
     host.state().jimuMapView?.view === view && host.state().sequenceId === sequenceId;
-  const unavailable = () => {
-    host.clear();
-    host.disable();
-    host.notifyUnavailable();
+  // Cleanup can fail too. Never re-enter it from the startup failure handler.
+  const unavailable = (shortRoute = false) => {
+    try {
+      host.clear();
+      host.disable();
+      if (shortRoute) host.notifyInsufficientRoute();
+      else host.notifyUnavailable();
+    } catch (error) {
+      host.warn(error);
+    }
   };
   try {
     if (!host.complete()) await host.ensureRoute();
@@ -38,8 +44,7 @@ export async function updateSequenceProfile<View>(host: SequenceProfileHost<View
     const sequenceImages = host.complete();
     if (!sequenceImages) { unavailable(); return; }
     if (sequenceImages.length < 2) {
-      host.clear(); host.disable();
-      host.notifyInsufficientRoute(); return;
+      unavailable(true); return;
     }
     let created: void | false;
     try {

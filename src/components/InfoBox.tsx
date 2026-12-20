@@ -516,7 +516,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               )}
               {canPlanRoute && taskButton('route')}
               {coverageResult && !coverageAnalysisLoading && (
-                <button className="mly-coverage-clear" type="button" onClick={() => {
+                <button className="mly-text-action mly-compact-action mly-coverage-clear" type="button" onClick={() => {
                   this.taskBackRef.current?.focus({ preventScroll: true });
                   const viewport = this.scrollContainerRef.current;
                   if (viewport) viewport.scrollTop = 0;
@@ -603,13 +603,13 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               onResetCalibration={onResetCalibration}
               onSetNudgeStep={onSetNudgeStep}
             />
-            {this.props.onToggleCloudColor && <button type="button" className="mly-cloud-shortcut-switch"
+            {this.props.onToggleCloudColor && <button type="button" className="mly-text-action mly-compact-action mly-cloud-shortcut-switch"
               role="switch" aria-checked={pointCloudColorMode === "elevation"} aria-keyshortcuts={this.props.cloudShortcutsDisabled ? undefined : "C"}
               onClick={this.props.onToggleCloudColor}>
               <span>{this.context.owned("Height Classification")}</span>{!this.props.cloudShortcutsDisabled && <kbd aria-hidden="true">C</kbd>}
             </button>}
             {pointCloudColorMode === "elevation" && <PointCloudElevationLegend />}
-            {this.props.onToggleCloudGround && <button type="button" className="mly-cloud-shortcut-switch"
+            {this.props.onToggleCloudGround && <button type="button" className="mly-text-action mly-compact-action mly-cloud-shortcut-switch"
               role="switch" aria-checked={!!this.props.pointCloudGroundMode} aria-keyshortcuts={this.props.cloudShortcutsDisabled ? undefined : "X"}
               onClick={this.props.onToggleCloudGround}>
               <span>{this.context.owned("Ground Mode")}</span>{!this.props.cloudShortcutsDisabled && <kbd aria-hidden="true">X</kbd>}

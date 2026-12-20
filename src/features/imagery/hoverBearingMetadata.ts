@@ -21,10 +21,10 @@ export function hoverPreviewBearing(data: any, _viewerHeading?: unknown): number
 /** Artwork only. Reads never extend the lifetime of a signed image URL. */
 export class HoverArtwork {
   private token = '';
-  private entries = new Map<string, { url: string; until: number; source: 'geo' | 'detection' | 'hover' }>();
+  private entries = new Map<string, { url: string; until: number; source: 'geo' | 'detection' | 'hover'; kind?: 'signs' | 'objects' }>();
   constructor(private now = Date.now) {}
   clear() { this.entries.clear(); this.token = ''; }
-  remember(token: string, id: unknown, url: unknown, source: 'geo' | 'detection' | 'hover') {
+  remember(token: string, id: unknown, url: unknown, source: 'geo' | 'detection' | 'hover', kind?: 'signs' | 'objects') {
     if (!token || typeof url !== 'string' || !/^https:\/\//i.test(url) ||
         !(typeof id === 'string' || Number.isSafeInteger(id)) || !/^\d+$/.test(String(id))) return;
     if (this.token !== token) { this.clear(); this.token = token; }
@@ -40,7 +40,12 @@ export class HoverArtwork {
     const key = String(id);
     this.entries.delete(key);
     if (this.entries.size >= 128) this.entries.delete(this.entries.keys().next().value!);
-    this.entries.set(key, { url, source, until });
+    this.entries.set(key, { url, source, until, ...(kind ? { kind } : {}) });
+  }
+  // Read-only diagnostic probe. Never clear, refresh or reorder the real cache.
+  peek(token: string, id: string) {
+    const entry = token === this.token ? this.entries.get(id) : undefined;
+    return entry && entry.until > this.now() ? entry : undefined;
   }
   read(token: string, id: string) {
     if (token !== this.token) { this.clear(); return; }

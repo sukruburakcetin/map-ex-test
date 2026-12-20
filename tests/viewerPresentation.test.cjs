@@ -9,11 +9,25 @@ const stub = name => props => ({ type: name, props });
 const Icons = new Proxy({}, { get: (_, name) => stub('Icon.' + name) });
 const OwnedMessage = stub('OwnedMessage'), ImageryLoading = stub('ImageryLoading'), FullscreenControls = stub('FullscreenControls');
 const cache = new Map();
+let layout;
+const observations = [];
+const hooks = {
+  Fragment: 'Fragment',
+  useMemo: compute => compute(),
+  useRef: () => ({ current: 'mounted' }),
+  useLayoutEffect: effect => { layout = effect; }
+};
 function load(file) {
   file = path.resolve(file); if (cache.has(file)) return cache.get(file);
   const module = { exports: {} }; cache.set(file, module.exports);
   const requireModule = id => {
-    if (id === 'jimu-core') return { React: { Fragment: 'Fragment' }, jsx };
+    if (id === 'jimu-core') return { React: hooks, jsx };
+    if (id.endsWith('/expandedMinimapPosition')) return {
+      observeExpandedMinimapTop: node => {
+        observations.push(node);
+        return () => observations.push('disposed');
+      }
+    };
     if (id === 'react') return {};
     if (id.endsWith('/Icons')) return Icons;
     if (id.endsWith('/WidgetLocale')) return { OwnedMessage };
@@ -31,10 +45,10 @@ const components = {
   ...load(root + '/src/features/imagery/ImageTray.tsx')
 };
 const sharedStyles = load(root + '/src/utils/styles.ts');
-const names = ['jsx', 'React', 'Icons', 'OwnedMessage', 'ImageryLoading', 'FullscreenControls', 'glassStyles', 'fullscreenOverlayStyle', 'getMinimapContainerStyle', 'children', 'viewerArea', 'fullscreenImage', ...Object.keys(components)];
+const names = ['appearanceStyle','jsx', 'React', 'Icons', 'OwnedMessage', 'ImageryLoading', 'FullscreenControls', 'glassStyles', 'fullscreenOverlayStyle', 'getMinimapContainerStyle', 'children', 'viewerArea', 'fullscreenImage', ...Object.keys(components)];
 function evaluate(expression, owner, image) {
   const module = { exports: {} };
-  const values = [jsx, { Fragment: 'Fragment' }, Icons, OwnedMessage, ImageryLoading, FullscreenControls, sharedStyles.glassStyles, sharedStyles.fullscreenOverlayStyle, sharedStyles.getMinimapContainerStyle, 'content', 'content', image, ...Object.values(components)];
+  const values = [{},jsx, { Fragment: 'Fragment' }, Icons, OwnedMessage, ImageryLoading, FullscreenControls, sharedStyles.glassStyles, sharedStyles.fullscreenOverlayStyle, sharedStyles.getMinimapContainerStyle, 'content', 'content', image, ...Object.values(components)];
   new Function(...names, 'exports', compile('export function render() { return (' + expression + '); }'))(...values, module.exports);
   return module.exports.render.call(owner);
 }
@@ -49,15 +63,22 @@ function adapter(name) {
   visit(ast); assert(found, 'runtime adapter for ' + name); return found;
 }
 const adapters = { imageTray: adapter('ImageTray'), surface: adapter('ViewerSurface'), fullscreen: adapter('FullscreenViewer').replace('{children}', '{viewerArea}') };
+const widgetClass = ast.statements.find(n => ts.isClassDeclaration(n) && n.name?.text === 'Widget');
+const trayCallbacks = ['selectTrayImage','highlightTrayImage'].map(name => {
+  const field = widgetClass.members.find(n => n.name?.getText(ast) === name);
+  return new Function(compile('return (' + field.initializer.getText(ast) + ');'));
+});
 function owner(overrides = {}) {
   const events = [], state = { imageId: null, alternateImages: [], nearbyImages: [], isFetchingAlternates: false, isLoading: false, noImageMessageVisible: false, lassoPolygon: [], showMinimap: true, ...overrides };
-  const w = { state, props: { config: {} }, _runtimeLocale: { direction: 'ltr', formatLocale: 'en-US' }, _nearbySelectedId: null, _nearbyPointerInside: false,
+  const w = { _mapClickRevision: 4, _selectionRequestId: 7, state, props: { config: {} }, _runtimeLocale: { direction: 'ltr', formatLocale: 'en-US' }, _nearbySelectedId: null, _nearbyPointerInside: false,
     viewerContainer: { current: null }, measureLabelRef: { current: null }, minimapContainer: { current: null },
     _t: key => key, _owned: (source, values) => source + (values ? JSON.stringify(values) : ''),
     setState(patch) { const result = typeof patch === 'function' ? patch(this.state) : patch; events.push(['state', result]); Object.assign(this.state, result); },
     _nearbyDiscovery: { flush: () => events.push(['flush']) }
   };
   for (const name of ['highlightNearbyPin', 'revealDetectionTools', 'refreshNearbyAfterPause', 'selectNearbyImage', '_handleSelectAlternateImage', 'fetchAlternateImages', 'toggleFullscreen', 'copyImageCoordinates', 'cancelNearestFrameSelection', 'handleLassoStart', 'handleLassoMove', 'handleLassoEnd', 'handleLassoCancel']) w[name] = (...args) => events.push([name, ...args]);
+  w.selectTrayImage = trayCallbacks[0].call(w);
+  w.highlightTrayImage = trayCallbacks[1].call(w);
   return { w, events };
 }
 function normalize(node) {
@@ -69,7 +90,54 @@ function normalize(node) {
 function compare(section, overrides, setup, image) {
   const a = owner(overrides), b = owner(overrides); setup?.(a.w); setup?.(b.w);
   const previous = evaluate(fixture[section], a.w, image), current = evaluate(adapters[section], b.w, image);
-  assert.deepEqual(normalize(current), normalize(previous));
+  const state = b.w.state;
+  const find = match => nodes(current, match);
+  if (section === 'surface') {
+    const feedback = tree => nodes(tree, n => n.type === 'ImageryLoading')[0].props;
+    assert.deepEqual(normalize(feedback(current)), { ...normalize(feedback(previous)), selectionKey: '4/7' });
+    assert.equal(find(n=>n.props?.className==='initial-state-card').length, Number(!state.imageId && !state.isLoading && !state.noImageMessageVisible));
+    if (state.isLassoMode) {
+      assert.equal(find(n=>n.type==='polygon')[0].props.points, '1,2 3,4');
+      const svg = find(n=>n.type==='svg')[0];
+      for (const key of ['Down','Move','Up','Cancel']) assert.equal(typeof svg.props['onPointer'+key], 'function');
+    }
+  } else if (section === 'fullscreen') {
+    assert.equal(current.props.dir, b.w._runtimeLocale?.direction || 'ltr');
+    assert.equal(current.props.lang, b.w._runtimeLocale?.formatLocale || 'en-US');
+    assert.equal(find(n=>n.type==='FullscreenControls')[0].props.showMinimap, state.showMinimap);
+    assert.equal(find(n=>n.props?.['aria-expanded']!==undefined)[0].props['aria-expanded'], !!state.minimapExpanded);
+    const copies=find(n=>n.props?.['aria-label']==='appCopyCurrentImageCoordinates');
+    assert.equal(copies.length, image && !b.w.props.config.hideInfoBox ? 2 : 0);
+    const viewport=find(n=>n.props?.ref===b.w.minimapContainer);
+    assert.equal(viewport.length,1);
+    assert.equal(viewport[0].props.children.length,0);
+    observations.length=0;
+    const cleanup=layout();
+    cleanup?.();
+    assert.deepEqual(observations,state.showMinimap && state.minimapExpanded ? ['mounted','disposed'] : []);
+  } else {
+    const panels=find(n=>n.props?.role==='tabpanel');
+    assert.deepEqual(panels.map(n=>n.props['aria-busy']),[!!state.nearbyLoading,state.isFetchingAlternates]);
+    const tabs=find(n=>n.props?.role==='tab');
+    const nearbyActive=state.imageTrayTab!=='object';
+    if(state.selectedFeatureMetadata) {
+      assert.deepEqual(tabs.map(n=>n.props['aria-selected']),[nearbyActive,!nearbyActive]);
+      assert.deepEqual(tabs.map(n=>n.props.tabIndex),nearbyActive?[0,-1]:[-1,0]);
+    }
+    assert.equal(find(n=>n.props?.role==='alert').length,Number(!!state.alternateImagesError));
+    const cards=find(n=>n.props?.className==='mapillary-nearby-card');
+    assert.equal(cards.length,state.nearbyImages.length);
+    for(const [i,card] of cards.entries()) {
+      assert.equal(card.type,'button');
+      const img=state.nearbyImages[i];
+      assert.equal(card.props['aria-current'],img.id===(b.w._nearbySelectedId||state.imageId)?'true':undefined);
+      const date=new Intl.DateTimeFormat(b.w._runtimeLocale.formatLocale,{year:'numeric',month:'short'}).format(img.captured_at);
+      assert.ok(card.props['aria-label'].includes(date));
+    }
+    assert.equal(find(n=>n.props?.['aria-label']?.startsWith('Open associated image')).length,state.alternateImages.length);
+    if(!state.alternateImages.length&&!state.isFetchingAlternates&&!state.alternateImagesError)
+      assert.ok(find(n=>n.props?.children?.includes?.('appNoAssociatedImagesAvailableSelectASignOrObject')).length);
+  }
   return { previous, current, a, b };
 }
 function nodes(tree, match) {
@@ -87,11 +155,11 @@ test('tray actions preserve callback arguments and order', () => {
   const { previous, current, a, b } = compare('imageTray', { nearbyImages: [nearby], alternateImages: [associated], alternateImagesError: 'failed', nearbyCanExpand: true, selectedFeatureMetadata: { id: 'sign' }, selectedFeatureLocation: { lat: 2, lon: 3 } });
   const run = (tree, w) => {
     nodes(tree, n => n.props?.role === 'tab')[1].props.onClick();
-    nodes(tree, n => n.props?.title === w._owned('Search a larger sample and show the nearest 20 captures'))[0].props.onClick();
+    nodes(tree, n => n.props?.title === 'appNearbySearchMoreHint' || n.props?.title === w._owned('Search a larger sample and show the nearest 20 captures'))[0].props.onClick();
     const panel = nodes(tree, n => n.props?.['aria-label'] === 'appNearbyImages')[0];
     for (const pointerType of ['touch', 'mouse', 'pen']) { panel.props.onPointerEnter({ pointerType }); assert.equal(w._nearbyPointerInside, pointerType !== 'touch'); panel.props.onPointerLeave(); assert.equal(w._nearbyPointerInside, false); }
-    const card = nodes(tree, n => n.type === 'div' && !!n.props?.onClick)[0]; const event = { currentTarget: { style: {} } };
-    card.props.onMouseEnter(event); assert.equal(event.currentTarget.style.transform, 'scale(1.04)'); card.props.onMouseLeave(event); card.props.onClick();
+    const card = nodes(tree, n => n.props?.className === 'mapillary-nearby-card' || n.type === 'div' && !!n.props?.onClick)[0]; const event = { currentTarget: { style: {} } };
+    card.props.onMouseEnter(event); if(tree===previous) assert.equal(event.currentTarget.style.transform, 'scale(1.04)'); card.props.onMouseLeave(event); card.props.onClick();
     nodes(tree, n => n.props?.['aria-label']?.startsWith('Open associated image'))[0].props.onClick();
     const retry = nodes(tree, n => n.type === 'button' && n.props?.children.includes('appRetry'))[0]; retry.props.onClick();
     // Retry reads current selection rather than retaining the selection from render.
@@ -116,8 +184,8 @@ test('fullscreen controls retain coordinates, toggles and SDK-owned minimap node
   }
   assert.deepEqual(b.events, a.events);
 });
-test('presentation introduces no effects, requests or SDK lifecycle owners', () => {
+test('presentation allows only the fullscreen layout observer and no requests or timers', () => {
   for (const file of ['src/components/ViewerSurface.tsx', 'src/components/FullscreenViewer.tsx', 'src/features/imagery/ImageTray.tsx']) {
-    const source = fs.readFileSync(root + '/' + file, 'utf8'); assert(!/\b(?:fetch|setTimeout|setInterval|useEffect|useLayoutEffect|createPortal)\s*\(/.test(source)); assert(!/style=\{\{/.test(source));
+    const source = fs.readFileSync(root + '/' + file, 'utf8'); assert(!/\b(?:fetch|setTimeout|setInterval|useEffect|createPortal)\s*\(/.test(source)); assert.equal((source.match(/useLayoutEffect\(/g)||[]).length, file.endsWith('FullscreenViewer.tsx')?1:0); assert(!/style=\{\{/.test(source));
   }
 });

@@ -150,3 +150,69 @@ test('arbitrary rejection values remain failures rather than becoming successful
   }
   assert.equal(owner.stats.started, 3);
 });
+
+test('retention audit counts dispatched returns from departure, isolates sessions and never reports keys', async () => {
+  let now = 0, timer;
+  const mod = { exports: {} };
+  const js = ts.transpileModule(fs.readFileSync(path.join(__dirname,
+    '../src/features/coverage/SharedTileRequests.ts'), 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }
+  }).outputText;
+  new Function('exports','performance','setTimeout','clearTimeout',js)(mod.exports,
+    { now: () => now }, (fn, ms) => { assert.equal(ms,300); timer = fn; return 1; }, () => {});
+  const Tile = mod.exports.SharedTileRequests;
+  assert.equal(new Tile().retentionStats, undefined);
+  const pool = new Tile({ limit: 2, reserved: 1, retentionAudit: true });
+  const key = 'secret:14/4321/1234';
+  async function start(k = key, click = false) {
+    const controller = new AbortController();
+    pool.get(k, controller.signal, () => new Promise(() => {}), () => true, click).catch(() => {});
+    await flush();
+    return controller;
+  }
+  async function expire(k = key) {
+    (await start(k)).abort();
+    now += 300;
+    timer();
+  }
+  await expire();
+  now += 200;
+  const again = await start();
+  pool.promote(key);
+  const data = pool.retentionStats;
+  assert.deepEqual(data.windows.map(w => w.extraReturns), [0,1,1,1,1]);
+  assert.equal(data.windows[1].clickReturns,1);
+  assert.equal(data.windows[1].restarted,1);
+  assert.equal(data.repeatDelays[0].afterAbortMs,200);
+  assert.doesNotMatch(JSON.stringify(data), /secret|4321|1234/);
+  again.abort();
+  now += 100;
+  await start(key,true);
+  assert.equal(pool.retentionStats.clickRescued,1);
+  pool.clear();
+  pool.resetReuseStats();
+  await expire('secret:7/1/2');
+  assert.equal(pool.retentionStats.held,0);
+  await expire();
+  assert.equal(pool.retentionStats.windows[4].incomplete,1);
+  pool.clearHandoffs();
+  await start();
+  assert.equal(pool.retentionStats.repeatDelays.length,0);
+  pool.clear();
+  pool.resetReuseStats();
+  await expire();
+  now += 1201;
+  await start();
+  assert.equal(pool.retentionStats.windows[4].noReturn,1);
+  pool.clear();
+  pool.resetReuseStats();
+  await expire();
+  await start('secret:14/1/2');
+  const queued = await start();
+  queued.abort();
+  assert.equal(pool.retentionStats.windows[4].pressureRisk,1);
+  assert.equal(pool.retentionStats.windows[4].restarted,0);
+  pool.clear();
+  pool.resetReuseStats();
+  assert.equal(pool.retentionStats.held,0);
+});

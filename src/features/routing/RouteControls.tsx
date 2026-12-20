@@ -71,7 +71,7 @@ class ExtraTimePicker extends React.PureComponent<ExtraTimePickerProps, { open: 
     const portalTheme = theme && Object.fromEntries(Object.keys(widgetThemeStyles.green).map(key => [key, theme.getPropertyValue(key)]));
     return <div className="mly-route-timing">
       <div className="mly-route-timing-actions">
-        <button className="mly-route-action mly-route-preset" type="button" ref={this.trigger} aria-haspopup="dialog" aria-expanded={this.state.open && !disabled} aria-label={this.context.t('uiExtraPreset',{minutes:value})} title={this.context.t('uiAddedTravelTimeBeyondTheDirectAB')} disabled={disabled}
+        <button className="mly-text-action mly-compact-action mly-route-action mly-route-preset" type="button" ref={this.trigger} aria-haspopup="dialog" aria-expanded={this.state.open && !disabled} aria-label={this.context.t('uiExtraPreset',{minutes:value})} title={this.context.t('uiAddedTravelTimeBeyondTheDirectAB')} disabled={disabled}
           onClick={() => this.setState({ open: !this.state.open }, () => { if (this.state.open) (this.menu.current?.querySelector<HTMLButtonElement>("button[aria-pressed='true']") || this.menu.current?.querySelector<HTMLButtonElement>("button[data-preset]"))?.focus(); })}
           >{this.context.presentation.number(value)} {this.context.t('uiMin')}</button>
         <button className="mly-route-action mly-route-step mly-route-step-decrease" type="button" aria-label={this.context.t('uiDecreaseExtraTimeBy5Minutes')} disabled={disabled || value <= 5} onClick={() => onChange?.(Math.max(5, value - 5))}>−</button>
@@ -175,7 +175,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
         <div style={routeDraftStyle}>
           {/* Point A and B Selection Buttons */}
           <div className="mly-route-pick-buttons" style={routePointButtonsStyle}>
-            <button className="mly-route-action"
+            <button className="mly-text-action mly-compact-action mly-route-action"
               onClick={() => onSetRoutePickMode?.(routePickMode === "start" ? null : "start")}
               type="button" aria-label={t('uiSelectStartPointAOnMap')} aria-pressed={routePickMode === "start"}
               title={t('uiSelectStartPointAOnMap')}
@@ -184,7 +184,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
               {t('appRouteStartA')}{routePickMode === "start" ? <> <br/>{t('uiClick')}</> : routeStartPoint ? " ✓" : ""}
             </button>
 
-            <button className="mly-route-action"
+            <button className="mly-text-action mly-compact-action mly-route-action"
               onClick={() => onSetRoutePickMode?.(routePickMode === "end" ? null : "end")}
               type="button" aria-label={t('uiSelectDestinationPointBOnMap')} aria-pressed={routePickMode === "end"}
               title={t('uiSelectDestinationPointBOnMap')}
@@ -211,7 +211,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
           </div>
 
           {/* Generate Route Button with Progress Bar */}
-          <button className="mly-coverage-action mly-route-generate" type="button" aria-busy={!!isGeneratingRoute}
+          <button className="mly-text-action mly-compact-action mly-coverage-action mly-route-generate" type="button" aria-busy={!!isGeneratingRoute}
             onClick={onGenerateRoute}
             disabled={isGeneratingRoute || !routeStartPoint || !routeEndPoint}
           >

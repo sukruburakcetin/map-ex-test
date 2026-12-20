@@ -20,6 +20,7 @@ type Places = Pick<PlacesCoordinator, 'hit' | 'setHover' | 'setMapHover' | 'hove
 /** Live hover-only capabilities; no widget state/props or transport ownership is transferred. */
 export interface MapHoverHost {
   readonly suppressScenePointer?: boolean;
+  readonly suppressMapPointer?: boolean;
   readonly currentView: HoverView | undefined;
   readonly closed: boolean;
   readonly turboModeActive: boolean;
@@ -268,7 +269,7 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
   }
 
   // Keep lifecycle cleanup and map navigation intact in the comparison.
-  if (host.suppressScenePointer && view.type === '3d')
+  if ((host.suppressScenePointer && view.type === '3d') || (host.suppressMapPointer && view.type === '2d'))
     return () => host.reportHover?.('scenePointerSkipped');
   return (evt) => {
     if (host.touchHover?.shouldIgnore(evt)) return;

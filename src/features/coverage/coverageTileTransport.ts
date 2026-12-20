@@ -2,6 +2,7 @@
 type ResourceSample = (entry?: Pick<PerformanceResourceTiming, 'startTime' | 'requestStart' | 'responseStart' | 'responseEnd'>) => void;
 export interface TileNetworkSample {
   attempt(): void;
+  bodyReady?(buffer: ArrayBuffer): void;
   headers(started: number, status: number): void;
   resource: ResourceSample;
   finish(aborted: boolean, bytes?: number): void;
@@ -55,6 +56,7 @@ export async function fetchCoverageTile(tile: [number, number, number], signal: 
         }
         timing?.mark?.('body');
         const buffer = await response.arrayBuffer();
+        try { network?.bodyReady?.(buffer); } catch { /* Diagnostics must never retry a completed body. */ }
         if (report) {
           try { if (network) report(url, started, network.resource); else report(url, started); } catch { /* Optional metrics cannot trigger retries. */ }
         }

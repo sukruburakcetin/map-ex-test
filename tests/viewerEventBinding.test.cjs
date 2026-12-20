@@ -8,16 +8,28 @@ for(const step of [0,2,3])test('wheel and SDK zoom bounds at step '+step,async()
  const action=f=>{f.emit('load');f.zoom(1);f.zoom(-1);f.wheel(-1);f.wheel(1);f.wheel(0);};
  assert.deepEqual(await trace(false,{step},action),await trace(true,{step},action));
 });
+// Position following is off. Heading-only navigation must never recenter.
+async function expectedHeading(options,action) {
+ const f=fixture(true,options);
+ const emit=f.emit;
+ f.emit=(name,event)=>{
+   emit(name,event);
+   if(name==='bearing'&&!options.flying)
+     f.events.push(['navigate',true,{heading:event.bearing},{animate:false}]);
+ };
+ await action(f);
+ return f.result();
+}
 for(const[name,options]of [['confirmed camera',{}],['explicit shared zero',{shared:0}],['unready camera',{camera:undefined}],['absent bearing owner',{noBearing:true}],['fly-in heading protection',{flying:true}],['no image URL',{noImage:true}],['no route cone',{noSelection:true}],['no frame',{noFrame:true}]])test('frozen/current bearing: '+name,async()=>{
  const action=f=>{f.emit('bearing',{bearing:45});f.emit('bearing',{bearing:60});assert.equal(f.rafs.size,1);f.runRaf();f.runTimers(600);};
- assert.deepEqual(await trace(false,options,action),await trace(true,options,action));
+ assert.deepEqual(await trace(false,options,action),await expectedHeading(options,action));
 });
 for(const options of [{sync:true},{sync:true,locked:true},{sync:true,moving:true},{sync:true,moving:true,locked:true},{sync:true,heading:false},{sync:true,flying:true},{sync:true,type:'2d'},{sync:true,locked:true,noFrame:true}])test('3D map-heading policy '+JSON.stringify(options),async()=>{
  const action=f=>{f.emit('bearing',{bearing:45});f.runRaf();f.runTimers(600);};assert.deepEqual(await trace(false,options,action),await trace(true,options,action));
 });
 test('URL debounce reads the latest image and honors cancel through the existing widget slot',async()=>{
  const action=f=>{f.emit('bearing',{bearing:40});f.emit('bearing',{bearing:50});f.w.state.imageId='new-image';f.runTimers(600);assert(f.events.some(e=>e[0]==='updateUrlWithCurrentImage'&&e[1]==='new-image'));f.emit('bearing',{bearing:60});f.w._debouncedBearingUrlUpdate.cancel();f.runTimers(600);};
- assert.deepEqual(await trace(false,{},action),await trace(true,{},action));
+ assert.deepEqual(await trace(false,{},action),await expectedHeading({},action));
 });
 test('retired viewer bearing/image callbacks are ignored while load retains its original live viewer reads',async()=>{
  const action=async f=>{f.replaceViewer();f.emit('load');const before=f.events.length;f.emit('bearing',{bearing:45});await f.emit('image',{image:{id:'image'}});assert.equal(f.events.length,before);assert(f.events.some(e=>e[0]==='component'&&e[1]==='B'));};

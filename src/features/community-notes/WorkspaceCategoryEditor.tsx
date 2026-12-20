@@ -118,7 +118,7 @@ export function WorkspaceCategoryEditor({categories,busy,onSave,sectionRef,addRe
               </div>
             </div>}
           {editingName===category.name&&editor}
-        </div>;})
+        </div>;})}
       </div>
     </div>
   </details>;

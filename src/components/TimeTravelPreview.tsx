@@ -70,7 +70,7 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
  const FullscreenIcon=expanded?Minimize:Maximize;
  const externalAction=noteLink
   ? noteLink.href&&<a className="mly-travel-external" href={noteLink.href} target="_blank" rel="noopener noreferrer">{owned('Open in new tab')} ↗</a>
-  : onExternal&&<button className="mly-travel-external" type="button" onClick={onExternal}>{t('exploreMapillary')}</button>;
+  : onExternal&&<button className="mly-text-action mly-compact-action mly-travel-external" type="button" onClick={onExternal}>{t('exploreMapillary')}</button>;
  const image=(url:string,label:string)=>failed.includes(url)?<div className="mly-travel-missing">{t('previewUnavailable')} </div>:<img src={url} alt={label} decoding="async" onError={()=>setFailed(old=>old.includes(url)?old:[...old,url])}/>;
  const attribution=(capture:TravelCapture, side:'left'|'right', label:string)=><div
   className={`mly-travel-attribution mly-travel-attribution-${side}`} dir={direction} aria-label={label}>
@@ -144,18 +144,18 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
   <div lang={locale} ref={dialog} className={hasModes?"mly-travel-dialog mly-travel-dialog--modes":"mly-travel-dialog"} data-image-fit={fill?"fill":"fit"} role="dialog" aria-modal="true" aria-labelledby={titleId}>
    <header><h2 id={titleId}>{t('timeTravel')}</h2>
     {hasModes&&<div className="mly-travel-modes" role="group" aria-label={t('travelViewMode')}>
-    <button type="button" aria-pressed={!timeline} onClick={()=>setTimeline(false)}>{t('travelComparisonMode')}</button>
-    <button type="button" aria-pressed={timeline} onClick={()=>setTimeline(true)}>{t('travelTimelineMode')}</button>
+    <button className="mly-text-action mly-compact-action" type="button" aria-pressed={!timeline} onClick={()=>setTimeline(false)}>{t('travelComparisonMode')}</button>
+    <button className="mly-text-action mly-compact-action" type="button" aria-pressed={timeline} onClick={()=>setTimeline(true)}>{t('travelTimelineMode')}</button>
    </div>}
     <div className="mly-travel-actions">
     {data&&<div className="mly-travel-modes" role="group" aria-label={owned('Image fit')}>
-     <button type="button" aria-pressed={!fill} onClick={()=>setFill(false)}>{owned('Fit')}</button>
-     <button type="button" aria-pressed={fill} onClick={()=>setFill(true)}>{owned('Fill')}</button>
+     <button className="mly-text-action mly-compact-action" type="button" aria-pressed={!fill} onClick={()=>setFill(false)}>{owned('Fit')}</button>
+     <button className="mly-text-action mly-compact-action" type="button" aria-pressed={fill} onClick={()=>setFill(true)}>{owned('Fill')}</button>
     </div>}
     {candidate&&<button type="button" className="mly-travel-fullscreen" aria-label={fullscreenLabel} title={fullscreenLabel} onClick={()=>setExpanded(value=>!value)}>
      <FullscreenIcon size={16} color="currentColor" aria-hidden="true" focusable="false"/>
     </button>}
-    {noteLink?<button type="button" onClick={onClose}>{owned('Back to note')}</button>:
+    {noteLink?<button className="mly-text-action mly-compact-action" type="button" onClick={onClose}>{owned('Back to note')}</button>:
      <button type="button" aria-label={t('closeTravel')} onClick={onClose}>✕</button>}
    </div></header>
    {!data&&!error&&<div role="status" className="mly-travel-status">{t('loadingCaptures')} </div>}
@@ -199,7 +199,7 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
       </option>)}
      </select>
      </label>
-     <button type="button" className="mly-travel-use-capture" disabled={failed.includes(candidate.url)}
+     <button type="button" className="mly-text-action mly-compact-action mly-travel-use-capture" disabled={failed.includes(candidate.url)}
       aria-label={t('travelUseStartingImage',{date:date(candidate.capturedAt)})}
       onClick={()=>{setStart(selected);setSelected(start);setCompare(true);}}>
       {owned('Set as starting image')}
@@ -221,14 +221,14 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
     {compare&&<label className="mly-travel-field mly-travel-slider-field"><input dir="ltr" className="mly-travel-slider" type="range" min="0" max="100" value={100-split} onChange={event=>setSplit(100-Number(event.target.value))} aria-label={owned('Comparison divider')}/></label>}
     <p>{t('compareNote')} {(candidate.pano||starting.pano)?' '+t('panoramaNote'):''}</p>
     <div className="mly-travel-actions">
-     <button type="button" className="mly-travel-primary" disabled={!compare&&(failed.includes(candidate.url)||failed.includes(starting.url))} onClick={()=>setCompare(value=>!value)}>{compare?t('previewOnly'):start===0?t('compareCurrent'):t('travelCompareImages')}</button>
-     {compare&&onShare&&<button type="button" disabled={failed.includes(starting.url)||failed.includes(candidate.url)}
+     <button type="button" className="mly-text-action mly-compact-action mly-travel-primary" disabled={!compare&&(failed.includes(candidate.url)||failed.includes(starting.url))} onClick={()=>setCompare(value=>!value)}>{compare?t('previewOnly'):start===0?t('compareCurrent'):t('travelCompareImages')}</button>
+     {compare&&onShare&&<button className="mly-text-action mly-compact-action" type="button" disabled={failed.includes(starting.url)||failed.includes(candidate.url)}
       onClick={async()=>{
        setCopyStatus('pending');
        try {setCopyStatus(await onShare({imageId,startId:starting.id,compareId:candidate.id,split})?'copied':'failed');}
        catch {setCopyStatus('failed');}
       }}>{t('travelCopyLink')}</button>}
-     {compare&&onAddNote&&<button type="button" disabled={failed.includes(starting.url)||failed.includes(candidate.url)} onClick={()=>{
+     {compare&&onAddNote&&<button className="mly-text-action mly-compact-action" type="button" disabled={failed.includes(starting.url)||failed.includes(candidate.url)} onClick={()=>{
       const pair={imageId,startId:starting.id,compareId:candidate.id,split};
       const details=[t('travelStartingImageDate',{date:date(starting.capturedAt)}),t('relatedDate',{date:date(candidate.capturedAt)})].join('\n');
       if(onAddNote(pair,t('timeTravel'),details))onClose();else setNoteBlocked(true);

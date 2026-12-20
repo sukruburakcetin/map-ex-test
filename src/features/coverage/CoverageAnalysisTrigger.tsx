@@ -40,9 +40,9 @@ export const CoverageAnalysisTrigger: React.FC<CoverageAnalysisTriggerProps> = p
     <React.Fragment>
       {/* Coverage Analysis button */}
       <div
-        className="mly-coverage-analysis-trigger" style={showHelp ? { ...coverageAnalysisTriggerRowStyle, display: "grid", gap: 4 } : coverageAnalysisTriggerRowStyle}
+        className="mly-coverage-analysis-trigger" style={showHelp ? { ...coverageAnalysisTriggerRowStyle, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 4 } : coverageAnalysisTriggerRowStyle}
       >
-        <button className="mly-coverage-analysis-button mly-coverage-action"
+        <button className="mly-text-action mly-compact-action mly-coverage-analysis-button mly-coverage-action"
           type="button" disabled={!canRun} aria-busy={!!coverageAnalysisLoading}
           onClick={onRunCoverageAnalysis}
           aria-label={label}
@@ -64,11 +64,11 @@ export const CoverageAnalysisTrigger: React.FC<CoverageAnalysisTriggerProps> = p
               : t('appCenterMapForCoverage')}
           </p>
           {props.coverageAnalysisOfferRegion && props.onRunRegionalCoverageAnalysis && (
-            <button className="mly-coverage-action" type="button" disabled={!canRun} onClick={props.onRunRegionalCoverageAnalysis}>
+            <button className="mly-text-action mly-compact-action mly-coverage-action" type="button" disabled={!canRun} onClick={props.onRunRegionalCoverageAnalysis}>
               <span>{t('appAnalyzeCoverageInTiles')}</span>
             </button>
           )}
-          <button className="mly-coverage-action" type="button" disabled={!canRun} onClick={props.onRunSmallerCoverageAnalysis}>
+          <button className="mly-text-action mly-compact-action mly-coverage-action" type="button" disabled={!canRun} onClick={props.onRunSmallerCoverageAnalysis}>
             <span>{t('appAnalyzeSmallerCoverageArea')}</span>
           </button>
         </div>

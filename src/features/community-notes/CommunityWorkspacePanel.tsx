@@ -376,7 +376,7 @@ export const CommunityWorkspacePanel: React.FC<Props> = ({notes,onFocus,onOpenLi
             const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+step+buttons.length)%buttons.length;
             setWorkspaceView(workspaceViews[next]);buttons[next]?.focus();
           }}>
-          {workspaceViews.map((view,index)=><button key={view} type="button" role="tab"
+          {workspaceViews.map((view,index)=><button className="mly-text-action mly-compact-action" key={view} type="button" role="tab"
             id={`${workspaceTabId}-${view}-tab`} aria-controls={`${workspaceTabId}-${view}`}
             aria-labelledby={`${workspaceTabId}-${view}-label`} aria-describedby={`${workspaceTabId}-${view}-hint`}
             aria-selected={workspaceView===view} tabIndex={workspaceView===view?0:-1} onClick={()=>setWorkspaceView(view)}>

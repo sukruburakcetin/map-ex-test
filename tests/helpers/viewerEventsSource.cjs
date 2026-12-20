@@ -11,7 +11,9 @@ exports.install=(w,platform={},legacy=false)=>{
  const binding={exports:{}};new Function('require','exports',...Object.keys(clocks),compile(fs.readFileSync(root+'/src/features/imagery/viewerEventBinding.ts','utf8')))(name=>{if(name!=='./viewerImageTracking')throw Error('Unexpected runtime dependency '+name);return tracking.exports;},binding.exports,...Object.values(clocks));
  const globals={bindViewerEvents:binding.exports.bindViewerEvents,trackViewerImage:tracking.exports.trackViewerImage,debounceUtil:work=>work,PlaybackBindings:class{bind(){}},...clocks};
  const members=legacy?require('../fixtures/viewerEventBinding.baseline.json').method:member('bindMapillaryEvents')+'\n'+member('viewerEventsHost');
- const Runtime=new Function(...Object.keys(globals),compile('return class Runtime {'+member('viewerImageTrackingHost')+'\n'+members+'};'))(...Object.values(globals));
+ const Runtime=new Function(...Object.keys(globals),compile('return class Runtime {'+member('hasPanoramaHeading')+member('viewerImageTrackingHost')+'\n'+members+'};'))(...Object.values(globals));
+ // No panorama renderer is mounted in these event fixtures.
+ w.syncPanoramaHeadingRenderer=()=>{};w.hasPanoramaHeading=Runtime.prototype.hasPanoramaHeading;
  w.viewerImageTrackingHost=Runtime.prototype.viewerImageTrackingHost;w.bindMapillaryEvents=Runtime.prototype.bindMapillaryEvents;
  if(!legacy)w.viewerEventsHost=Runtime.prototype.viewerEventsHost;
  return w;

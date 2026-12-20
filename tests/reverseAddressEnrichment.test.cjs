@@ -76,6 +76,17 @@ for(const {name,sha256} of JSON.parse(fs.readFileSync(path.join(__dirname,'fixtu
    assert.equal(lifecycle.split(ready).length,2,'one production startup delegation');
    lifecycle=lifecycle.replace(ready,require('./fixtures/activeViewStartup.baseline.json').callback);
   }
+  if(name==='clearSequenceCache'){
+   const order=['this._selectionAbort?.abort()', 'this._reverseAddressEnrichment.clear()', 'this._detectionAbort?.abort()', 'this._backgroundRequests?.clear()', 'this.mapillaryViewer.remove()'];
+   let previous=-1;
+   for(const operation of order){
+    const index=lifecycle.indexOf(operation);
+    assert.ok(index>previous,operation);
+    assert.equal(lifecycle.lastIndexOf(operation),index);
+    previous=index;
+   }
+   return;
+  }
   const restored=lifecycle
    .replaceAll('this._reverseAddressEnrichment.clear();','this._reverseGeocodeAbort?.abort(); this._reverseGeocodeAbort = null;')
    .replaceAll('this._reverseAddressEnrichment.cancel();','this._reverseGeocodeAbort?.abort();');

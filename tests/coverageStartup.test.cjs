@@ -10,10 +10,12 @@ test('settled loads can be retried rather than remaining permanently memoized',a
 
 function creatorResolver(fetch) {
   const code = fs.readFileSync(path.join(__dirname, '../src/features/coverage/creatorLookup.ts'), 'utf8');
-  const mod = {};
+  const graph={};
+ new Function('exports','fetch',ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/services/mapillary/graphJson.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(graph,fetch);
+ const mod = {};
   new Function('exports','require','fetch',ts.transpileModule(code, {
     compilerOptions: {target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}
-  }).outputText)(mod, () => ({GRAPH_API:{BASE:'test'}}), fetch);
+  }).outputText)(mod, id => id.endsWith('graphJson') ? graph : ({GRAPH_API:{BASE:'https://fixture.invalid'}}), fetch);
   return mod.resolveCreatorId;
 }
 test('creator lookup joins within a widget and stale token completions cannot overwrite cache', async () => {

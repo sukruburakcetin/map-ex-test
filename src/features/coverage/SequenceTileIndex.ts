@@ -99,6 +99,11 @@ export class SequenceTileIndex {
 
   has(buffer: ArrayBuffer): boolean { return this.entries.has(this.tokens.get(buffer) ?? buffer); }
 
+  /** Read only a finished index for these exact bytes. Never start or join a build. */
+  imageMembers(buffer: ArrayBuffer, sequenceId: string): Uint32Array | undefined {
+    return this.entries.get(this.tokens.get(buffer) ?? buffer)?.indices('image', sequenceId);
+  }
+
   get(buffer: ArrayBuffer, decode: SequenceTileDecode, signal: AbortSignal, highlight = false): Promise<SequenceFeatureIndex> {
     if (signal.aborted) return Promise.reject(cancelled());
     const key = this.tokens.get(buffer) ?? buffer;

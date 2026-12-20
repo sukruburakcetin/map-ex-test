@@ -63,7 +63,7 @@ export function DetectionDisplayControls({mapView,appearanceStyle,zoom,label,sca
       <div role="group" aria-label={owned('Icon overlap')} style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6,marginTop:4}}>
         {[false,true].map(reduce=><button key={String(reduce)} type="button" className="mly-text-action" aria-pressed={reduce===reduceOverlap} onClick={()=>onOverlap?.(reduce)} style={{...button,background:reduce===reduceOverlap?'var(--mly-theme-selected, #347852)':'var(--mly-theme-control, #244633)'}}>{reduce===reduceOverlap && <span aria-hidden="true">✓ </span>}{owned(reduce?'Reduce overlap':'Show all icons')}</button>)}
       </div>
-      <button type="button" role="switch" aria-checked={labels} onClick={()=>onLabels?.(!labels)}
+      <button className="mly-text-action mly-compact-action" type="button" role="switch" aria-checked={labels} onClick={()=>onLabels?.(!labels)}
         style={{...button,display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,width:'100%',marginTop:8,textAlign:'start',paddingInline:0,background:'transparent',border:0}}>
         {owned('Show labels at zoom 18+')}
         <span aria-hidden="true" style={{display:'flex',flex:'none',alignItems:'center',justifyContent:labels?'flex-end':'flex-start',width:32,height:18,boxSizing:'border-box',borderRadius:12,border:'1px solid currentColor',padding:2,background:labels?'var(--mly-theme-check,#63c38e)':'transparent'}}>

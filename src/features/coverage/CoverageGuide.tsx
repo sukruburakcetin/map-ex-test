@@ -192,7 +192,7 @@ export function CoverageGuide({
                 </>
               : <OwnedMessage source={nextCoverageStep(status, stage, turboActive)} />}</p>
             {action && status.label && !status.busy && (
-              <button type="button" className="mly-guide-next-action" onClick={() => {
+              <button type="button" className="mly-text-action mly-compact-action mly-guide-next-action" onClick={() => {
                 onCloseHelp();
                 onAction(action);
               }}>{status.label}</button>

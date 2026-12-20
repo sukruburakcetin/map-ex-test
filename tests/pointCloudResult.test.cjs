@@ -17,12 +17,27 @@ function setup(kind,{batched=false}={}){
  const w=bindEnglish(new classes[kind]()),trace=[],pending=[],points=[point(),point(5,10),point(100,100)],result={imageId:'A',points,totalPoints:3,wasDownsampled:false,sfmClusterUrl:'cluster?new',clusterCount:2,duplicatesRemoved:4,computedImageLocation:{lon:0,lat:0},mapImageLocation:{lon:0,lat:0}};
  w.state={pointCloudFollowImages:false,pointCloudLength:20,pointCloudWidth:10,pointCloudActualLength:75,isLassoMode:false};w._cameraLon=0;w._cameraLat=0;w._nudgeX=1;w._nudgeY=-2;w._nudgeZ=3;w._baseAlt=0;w.bearing=30;
  w._pointCloudAcquisition={result:{sfmClusterUrl:'cluster?old'},retain:r=>{trace.push(['retain',r]);w._pointCloudAcquisition.result=r},resetFailures:()=>trace.push(['resetFailures'])};
- let onMap=()=>{};w.setState=patch=>{trace.push(['state',structuredClone(patch)]);const run=()=>Object.assign(w.state,patch);if(batched)pending.push(run);else run()};w.getStreetBearing=()=>{trace.push(['bearing',w.bearing]);return w.bearing};w.clearLasso=()=>trace.push(['lasso']);w.recordPointCloudIssue=(...args)=>trace.push(['issue',...args]);w.showToast=(...args)=>trace.push(['toast',...args]);w.renderPointCloudMapLayer=silent=>{trace.push(['map',silent]);onMap()};w.drawConcentricRings=radius=>trace.push(['rings',radius]);w._filteredPointCloudPoints=[];
+ let onMap=()=>{};w.highlightPointCloudMapSelection=id=>assert.equal(id,null);w.setState=patch=>{trace.push(['state',structuredClone(patch)]);const run=()=>Object.assign(w.state,patch);if(batched)pending.push(run);else run()};w.getStreetBearing=()=>{trace.push(['bearing',w.bearing]);return w.bearing};w.clearLasso=()=>trace.push(['lasso']);w.recordPointCloudIssue=(...args)=>trace.push(['issue',...args]);w.showToast=(...args)=>trace.push(['toast',...args]);w.renderPointCloudMapLayer=silent=>{trace.push(['map',silent]);onMap()};w.drawConcentricRings=radius=>trace.push(['rings',radius]);w._filteredPointCloudPoints=[];
  w._pointCloudViewerRenderer={ready:true,setHighlight:i=>trace.push(['highlight',i]),updatePoints:p=>{assert.strictEqual(p,w._filteredPointCloudPoints);trace.push(['points',p])}};w.mapillaryViewer={resize:()=>trace.push(['resize'])};w.addViewerPointCloudRenderer=(r,id)=>trace.push(['attach',r,id]);
  const session={imageId:'A',sequenceImages:[{id:'A',lon:0,lat:0}],automatic:false,finishProgress:()=>trace.push(['finish'])};
  return{w,trace,points,result,session,apply:()=>w.acceptPointCloudResult(result,session),flush:()=>pending.splice(0).forEach(fn=>fn()),onMap:fn=>onMap=fn};
 }
-function compare(run,options){const a=setup('baseline',options),b=setup('working',options);run(a);run(b);assert.deepEqual(feedbackTrace(b.trace),feedbackTrace(a.trace));assert.deepEqual(b.w.state,a.w.state);assert.deepEqual([b.w._cameraLon,b.w._cameraLat,b.w._baseAlt,b.w._nudgeX,b.w._nudgeY,b.w._nudgeZ],[a.w._cameraLon,a.w._cameraLat,a.w._baseAlt,a.w._nudgeX,a.w._nudgeY,a.w._nudgeZ]);return b}
+function compare(run,options){const a=setup('baseline',options),b=setup('working',options);run(a);run(b);const expected=feedbackTrace(a.trace);
+for(const event of expected){
+ const spinner=event[0]==='toast' && event[3]==='point-cloud-progress' && event[1].children[0];
+ if(spinner){
+   const body=event[1],caption=body.children[1],title=caption.children[0];
+   body.props.style.gap='5px';
+   caption.props.style={minWidth:0};
+   title.props.style={display:'block'};
+   title.children[0]=title.children[0].replace(/:$/,'');
+   caption.children[1]={tag:'span',props:{style:{opacity:0.8}},children:[caption.children[1]]};
+   spinner.tag='span';spinner.props['aria-hidden']='true';
+   delete spinner.props.style.width;
+   Object.assign(spinner.props.style,{height:'8px',flex:'0 0 8px'});
+ }
+}
+assert.deepEqual(feedbackTrace(b.trace),expected);assert.deepEqual(b.w.state,a.w.state);assert.deepEqual([b.w._cameraLon,b.w._cameraLat,b.w._baseAlt,b.w._nudgeX,b.w._nudgeY,b.w._nudgeZ],[a.w._cameraLon,a.w._cameraLat,a.w._baseAlt,a.w._nudgeX,a.w._nudgeY,a.w._nudgeZ]);return b}
 test('null result reports unavailable and does not mutate retained cloud or render',()=>{compare(h=>{h.w.acceptPointCloudResult(null,h.session);assert.deepEqual(h.trace,[['issue','Cloud unavailable for this image. Try the next image or retry.',false]])})});
 test('ready renderer retains full result and ordered subset, clears highlight then uploads/resizes',()=>{compare(h=>{h.apply();assert.strictEqual(h.w._pointCloudAcquisition.result,h.result);assert.strictEqual(h.result.points,h.points);const names=h.trace.map(x=>x[0]);assert(names.indexOf('retain')<names.indexOf('map'));assert.deepEqual(names.slice(names.indexOf('highlight'),names.indexOf('highlight')+3),['highlight','points','resize']);assert(names.indexOf('finish')<names.indexOf('toast'))})});
 test('unready/absent renderer attaches a shallow result with borrowed subset points',()=>{for(const missing of ['unready','absent'])compare(h=>{if(missing==='absent')h.w._pointCloudViewerRenderer=null;else h.w._pointCloudViewerRenderer.ready=false;h.apply();const attached=h.trace.find(x=>x[0]==='attach')[1];assert.notStrictEqual(attached,h.result);assert.strictEqual(attached.points,h.w._filteredPointCloudPoints);assert.strictEqual(h.w._pointCloudAcquisition.result.points,h.points)})});

@@ -61,7 +61,7 @@ export const QualityToolsSection: React.FC<QualityToolsSectionProps> = props => 
           ).map(([color, label, range, band]) => {
             const isSelected = selectedQualityBand === band;
             return (
-              <button type="button" aria-pressed={isSelected}
+              <button className="mly-text-action mly-compact-action" type="button" aria-pressed={isSelected}
                 key={band}
                 onClick={() => onQualityLegendClick(band)}
                 title={(band === 'unscored' ? t('uiPurpleMeansScoreUnavailableNotPoorQuality') : '') + (isSelected ? t('uiClickToShowAllQualityBands') : owned("Show only {value0} captures",{value0:String(label)}))}

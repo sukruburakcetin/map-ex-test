@@ -13,12 +13,49 @@ function setup(kind,{hold=false,state={}}={}){
  class Graphic{constructor(properties){if(throwGraphic)throw Error('graphic failed');Object.assign(this,properties)}}
  class Layer{constructor(properties){Object.assign(this,properties);this.idNumber=layers.length;this.graphics=[];layers.push(this);trace.push(['create',structuredClone(properties)])}add(g){this.graphics.push(g);trace.push(['graphic',structuredClone(g)])}removeAll(){this.graphics=[];trace.push(['removeAll',this.idNumber])}destroy(){this.destroyed=true;trace.push(['destroy',this.idNumber])}}
  const load=names=>{trace.push(['load',names]);const d=deferred();loads.push(d);if(!hold)d.resolve([Layer]);return d.promise};const Harness=classes[kind](PointCloudRings,load,{warn:(...args)=>warnings.push(args.map(x=>x instanceof Error?x.message:x))});const w=new Harness();
- function view(){const v={destroyed:false};const items=[];v.map={layers:{includes:layer=>items.includes(layer)},add(layer){items.push(layer);trace.push(['add',views.indexOf(v),layer.idNumber])},remove(layer){const i=items.indexOf(layer);if(i>=0)items.splice(i,1);trace.push(['remove',views.indexOf(v),layer.idNumber])}};views.push(v);return v}
+ function view(){const v={type:'3d',destroyed:false};const items=[];v.map={layers:{includes:layer=>items.includes(layer)},add(layer){items.push(layer);trace.push(['add',views.indexOf(v),layer.idNumber])},remove(layer){const i=items.indexOf(layer);if(i>=0)items.splice(i,1);trace.push(['remove',views.indexOf(v),layer.idNumber])}};views.push(v);return v}
  w.state={jimuMapView:{view:view()},pointCloudWidth:20,pointCloudActualLength:100,pointCloudActualWidth:30,...state};w._pointCloudAcquisition={result:{imageId:'A'}};w.ArcGISModules={Graphic};w._cameraLon=10;w._cameraLat=20;w._nudgeX=1.2;w._nudgeY=-2.3;w.bearing=30;w._gridLayer=null;w._gridLayerReady=null;w._ringGeneration=0;w._rings=null;w.getStreetBearing=()=>{trace.push(['bearing',w.bearing]);return w.bearing};
  return{kind,w,trace,layers,views,loads,warnings,view,Layer,draw:radius=>w.drawConcentricRings(radius),owner:()=>w.ensureRingsOwner(),setGraphicFailure:value=>{throwGraphic=value}};
 }
-async function compare(run,options){const a=setup('baseline',options),b=setup('working',options);await run(a);await run(b);assert.deepEqual(b.trace,a.trace);assert.deepEqual(b.warnings,a.warnings);assert.deepEqual(b.layers.map(l=>l.graphics.map(g=>structuredClone(g))),a.layers.map(l=>l.graphics.map(g=>structuredClone(g))));return{a,b}}
-test('layer properties, ellipse vertices, graphic/label values and bearing reads match baseline exactly',async()=>{await compare(async h=>{await h.draw(100);assert.equal(h.layers.length,1);assert(h.layers[0].graphics.some(g=>g.symbol.type==='text'));assert(h.layers[0].graphics.filter(g=>g.geometry.type==='polyline').every(g=>g.geometry.paths[0].length===122))})});
+// Geometry remains identical. Labels now show forward distance and full width.
+function geometryTrace(h) {
+ return h.trace.flatMap(event=>{
+   if(event[0]!=='graphic')return [event];
+   return event[1].geometry.type==='polyline' ? [['ring',event[1].geometry]] : [];
+ });
+}
+async function compare(run,options){
+ const a=setup('baseline',options),b=setup('working',options);
+ await run(a);await run(b);
+ assert.deepEqual(geometryTrace(b),geometryTrace(a));
+ assert.deepEqual(b.warnings,a.warnings);
+ for(const layer of b.layers){
+   const rings=layer.graphics.filter(g=>g.geometry.type==='polyline');
+   const labels=layer.graphics.filter(g=>g.symbol.type==='text');
+   rings.forEach((ring,i)=>{
+     const outer=i===rings.length-1;
+     assert.deepEqual(ring.symbol,{type:'simple-line',style:'solid',width:outer?2:1,
+       color:outer?[174,113,36,0.9]:[73,108,125,0.48]});
+   });
+   for(const {geometry,symbol} of labels){
+     const width=symbol.text.startsWith('↔');
+     const index=width?30:0;
+     const matches=ring=>ring.geometry.paths[0][index][0]===geometry.longitude &&
+       ring.geometry.paths[0][index][1]===geometry.latitude;
+     assert.ok(rings.some(matches));
+     if(width)assert.ok(matches(rings.at(-1)));
+     assert.deepEqual(symbol.haloColor,[255,255,255,0.95]);
+     assert.deepEqual(symbol.color,symbol.font.weight==='bold'?[117,72,23,1]:[48,73,86,1]);
+   }
+ }
+ return {a,b};
+}
+test('100 m corridor shows forward distances and one full-width label',async()=>{
+ const {b}=await compare(async h=>{await h.draw(100);assert.equal(h.layers.length,1);
+   assert(h.layers[0].graphics.filter(g=>g.geometry.type==='polyline').every(g=>g.geometry.paths[0].length===122))});
+ assert.deepEqual(b.layers[0].graphics.filter(g=>g.symbol.type==='text').map(g=>g.symbol.text),
+   ['20 m','25 m','50 m','75 m','100 m','↔ 40 m']);
+});
 test('dimensions, interval steps and boundary/label colors match across narrow, equal and large corridors',async()=>{for(const [length,width]of [[5,5],[20,20],[100,25],[25,100],[1000,30],[5000,5000],[0,0]])await compare(async h=>{await h.draw(length);assert(h.layers[0].graphics.every(g=>g.geometry.spatialReference.wkid===4326))},{state:{pointCloudWidth:width}})});
 test('nonpositive dimensions use actual extents; nullish extents keep 100-meter fallback',async()=>{for(const extents of [[123,47],[0,0],[null,undefined]])await compare(async h=>{await h.draw(0)},{state:{pointCloudWidth:0,pointCloudActualLength:extents[0],pointCloudActualWidth:extents[1]}})});
 test('negative/positive coordinates, rotated bearing and calibration retain exact label/vertex precision',async()=>{for(const latitude of [-75,0,67,85])for(const bearing of [0,90,180,359.9])await compare(async h=>{h.w._cameraLat=latitude;h.w._cameraLon=-170;h.w._nudgeX=-4.2;h.w._nudgeY=3.1;h.w.bearing=bearing;await h.draw(60)})});

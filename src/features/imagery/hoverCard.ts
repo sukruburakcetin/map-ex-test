@@ -13,9 +13,24 @@ type HoverBounds = { left: number; right: number; top: number; bottom: number };
 // A notice may arrive after the last pointer event.
 const anchors = new WeakMap<HTMLElement, { bounds: HoverBounds; x: number; y: number }>();
 const notices = new WeakMap<HTMLElement, string>();
-interface RetainedHoverImage { id: string; url: string; image: HTMLImageElement; preview: HTMLElement }
+interface RetainedHoverImage { sequenceOwner?: AbortSignal; id: string; url: string; image: HTMLImageElement; preview: HTMLElement }
 // One current thumbnail per tooltip host. Detached/changed cards cannot reuse it.
 const retainedHoverImages = new WeakMap<HTMLElement, RetainedHoverImage>();
+interface PreviewSwap {
+  signal: AbortSignal;
+  current(): boolean;
+  held?(): void;
+  replaced?(): void;
+}
+interface PendingSwap {
+  signal: AbortSignal;
+  id: string;
+  url: string;
+  image: HTMLImageElement;
+  release(): void;
+}
+const pendingSwaps = new WeakMap<HTMLElement, PendingSwap>();
+
 // Retain only already-loaded small thumbnails. Fresh metadata must still supply the exact image ID/URL.
 const decodedHoverImages = new WeakMap<HTMLElement, Map<string, HTMLImageElement>>();
 const decodedKey = (id: string, url: string): string => JSON.stringify([id, url]);
@@ -56,6 +71,7 @@ function rememberDecoded(host: HTMLElement, id: string, url: string, image: HTML
 }
 // Pending images are detached until load. Drop their callbacks before replacing the card.
 function retireThumbnail(host: HTMLElement): void {
+  pendingSwaps.get(host)?.release();
   const current = retainedHoverImages.get(host);
   if (!current) return;
   current.image.onload = null;
@@ -87,7 +103,8 @@ export function clearImageryHoverCardCache(host: HTMLElement | null | undefined,
  * Same-image enrichment keeps the existing loading/decoded image; target changes
  * never borrow another target's pixels. A pixel-budgeted host-owned decoded-image cache makes exact revisits immediate.
  */
-export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDate?: unknown, loading = false, l10n: Presentation = englishPresentation, onSettled?: () => void, notice?: string, onThumbnailShown?: () => void, thumbnailLabel?: string, report?: (event: string) => void, unavailable = false, onImageSource?: () => void): void {
+export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDate?: unknown, loading = false, l10n: Presentation = englishPresentation, onSettled?: () => void, notice?: string, onThumbnailShown?: () => void, thumbnailLabel?: string, report?: (event: string) => void, unavailable = false, onImageSource?: () => void,
+  swap?: PreviewSwap, prepared?: { image: HTMLImageElement; failed: boolean }): void {
   const id = data?.id == null ? '' : String(data.id);
   const url = typeof data?.thumb_256_url === 'string' ? data.thumb_256_url : '';
   const previous = retainedHoverImages.get(host);
@@ -95,6 +112,56 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
     previous.preview.parentNode === host && host.style.display !== 'none' &&
     (!previous.image.complete || previous.image.naturalWidth > 0);
   const recalled = reuse ? undefined : recallDecoded(host, id, url);
+  // Only the same hover may retain its labelled sequence card. Stage the
+  // actual img node so committing the photo and its text never reassigns src.
+  if (swap && !thumbnailLabel && !prepared && previous && previous.sequenceOwner === swap.signal &&
+      previous.preview.parentNode === host && previous.image.parentNode === previous.preview && host.style.display !== 'none') {
+    if (swap.signal.aborted || !swap.current()) return;
+    if (id && url && !reuse && !recalled && !notice) {
+      const old = pendingSwaps.get(host);
+      const same = old?.signal === swap.signal && old.id === id && old.url === url;
+      const image = same ? old.image : host.ownerDocument.createElement('img');
+      old?.release();
+      const release = () => {
+        if (pendingSwaps.get(host) !== pending) return;
+        pendingSwaps.delete(host);
+        swap.signal.removeEventListener('abort', abort);
+        image.onload = image.onerror = null;
+      };
+      const abort = () => {
+        if (pendingSwaps.get(host) === pending) hideImageryHoverCard(host, l10n);
+      };
+      const pending: PendingSwap = { signal: swap.signal, id, url, image, release };
+      const commit = (failed: boolean) => {
+        if (pendingSwaps.get(host) !== pending) return;
+        release();
+        if (swap.signal.aborted || retainedHoverImages.get(host) !== previous ||
+            previous.preview.parentNode !== host || host.style.display === 'none' || !swap.current()) return;
+        swap.replaced?.();
+        renderImageryHoverCard(host, data, fallbackDate, loading, l10n, onSettled, notice, onThumbnailShown,
+          undefined, report, unavailable, undefined, undefined, { image, failed });
+      };
+      pendingSwaps.set(host, pending);
+      swap.signal.addEventListener('abort', abort, { once: true });
+      image.decoding = 'async';
+      const ready = () => {
+        if (typeof image.decode !== 'function') { commit(false); return; }
+        // Keep the old card through async decoding. A loaded image remains
+        // usable if the optional decode hint rejects.
+        void image.decode().then(() => commit(false), () => commit(!image.naturalWidth));
+      };
+      image.onload = ready;
+      image.onerror = () => commit(true);
+      if (!same) {
+        swap.held?.();
+        report?.('thumbnailSourceSet');
+        onImageSource?.();
+        image.src = url;
+      } else if (image.complete && image.naturalWidth) ready();
+      return;
+    }
+    swap.replaced?.();
+  }
   retireThumbnail(host);
   Object.assign(host.style, styles.shell); if (!host.style.width || host.style.width === 'max-content') host.style.width = '240px'; host.style.display = 'block'; host.setAttribute('role', 'tooltip');
   l10n.release(host); l10n.bind(host,'dir',()=>l10n.locale==='ar'?'rtl':'ltr'); host.textContent = ''; const doc = host.ownerDocument;
@@ -141,10 +208,10 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
   if (!url) report?.(loading ? 'previewPendingMetadata' : 'previewMissingUrl');
   const preview = doc.createElement('div'); Object.assign(preview.style, styles.preview); l10n.bind(preview,"textContent",()=>loading || data?.thumb_256_url ? l10n.text("Loading preview…") : unavailable ? l10n.text("This image is unavailable. Choose another point.") : l10n.text("Preview unavailable")); host.appendChild(preview);
   if (data?.thumb_256_url) {
-    report?.(reuse ? 'thumbnailLiveReuse' : recalled ? 'thumbnailRestored' : 'thumbnailSourceSet');
-    const image = reuse ? previous!.image : recalled || doc.createElement('img');
+    if (!prepared) report?.(reuse ? 'thumbnailLiveReuse' : recalled ? 'thumbnailRestored' : 'thumbnailSourceSet');
+    const image = prepared?.image ?? (reuse ? previous!.image : recalled || doc.createElement('img'));
     Object.assign(image.style, styles.image); image.decoding = 'async';
-    const retained = { id, url, image, preview }; retainedHoverImages.set(host, retained);
+    const retained = { id, url, image, preview, sequenceOwner: thumbnailLabel ? swap?.signal : undefined }; retainedHoverImages.set(host, retained);
     const current = () => retainedHoverImages.get(host) === retained && preview.parentNode === host;
     const show = () => {
       if (!current()) return;
@@ -172,7 +239,7 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
       onSettled?.();
     };
     image.onload = show;
-    image.onerror = () => {
+    const fail = () => {
       if (!current()) return;
       report?.('thumbnailError');
       retireThumbnail(host);
@@ -181,7 +248,9 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
       l10n.bind(preview, "textContent", () => l10n.text("Preview unavailable"));
       onSettled?.();
     };
-    if (reuse || recalled) { if (image.complete && image.naturalWidth > 0) show(); }
+    image.onerror = fail;
+    if (prepared) { if (prepared.failed) fail(); else show(); }
+    else if (reuse || recalled) { if (image.complete && image.naturalWidth > 0) show(); }
     else {
       onImageSource?.();
       image.src = data.thumb_256_url;
@@ -190,6 +259,8 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
 }
 /** Return the capture whose thumbnail is currently shown in the hover card. */
 export function visibleImageryHoverId(host: HTMLElement | null | undefined): string | undefined {
+  // The retained photo is provisional and cannot become the click target.
+  if (host && (pendingSwaps.has(host) || retainedHoverImages.get(host)?.sequenceOwner)) return;
   if (!host || host.style.display === 'none') return;
   const retained = retainedHoverImages.get(host);
   if (retained?.preview.parentNode === host && retained.image.parentNode === retained.preview) return retained.id;

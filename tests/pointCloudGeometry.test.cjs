@@ -22,7 +22,7 @@ function at(east,north,alt=12,extra={},lon=0,lat=0){return {lon:lon+east/(111320
 function result(points,lon=0,lat=0){return {imageId:'A',points,computedImageLocation:{lon,lat},mapImageLocation:{lon,lat},sfmClusterUrl:'cluster',clusterCount:2,totalPoints:points.length,wasDownsampled:false,duplicatesRemoved:0}}
 function setup(kind,{points=[at(0,0),at(8,12)],lon=0,lat=0,state={},batched=false}={}){
  const w=bindEnglish(new Harness[kind]()),trace=[],pending=[],r=result(clone(points),lon,lat);
- w.state={imageId:'A',sequenceImages:[{id:'A',lon,lat}],jimuMapView:{view:{map:{},destroyed:false}},pointCloudLength:0,pointCloudWidth:0,pointCloudActualLength:300,pointCloudMaxLength:300,pointCloudColorMode:'rgb',pointCloudVisible:true,...state};
+ w.state={imageId:'A',sequenceImages:[{id:'A',lon,lat}],jimuMapView:{view:{type:'3d',map:{},destroyed:false}},pointCloudLength:0,pointCloudWidth:0,pointCloudActualLength:300,pointCloudMaxLength:300,pointCloudColorMode:'rgb',pointCloudVisible:true,...state};
  w._pointCloudAcquisition={result:r,retain(next){this.result=next;trace.push(['retain',next])},resetFailures(){trace.push(['resetFailures'])}};
  Object.assign(w,{_cameraLon:lon,_cameraLat:lat,_nudgeX:1.2,_nudgeY:-2.3,_nudgeZ:.4,_baseAlt:10,_groundMode:false,bearing:30});
  w.setState=(p,callback)=>{trace.push(['setState',clone(p)]);const run=()=>{Object.assign(w.state,p);callback?.()};if(batched)pending.push(run);else run()};w.flush=()=>{while(pending.length)pending.shift()()};
@@ -48,3 +48,15 @@ test('floor switches to nearby sample only above 50 points and never mutates sou
 test('empty cloud retains zero extents, undefined floor and empty feature/viewer arrays',()=>{compare(h=>{h.commit();assert.equal(h.w.state.pointCloudActualLength,0);assert.equal(h.w.state.pointCloudActualWidth,0);assert.equal(h.w._baseAlt,undefined);assert.deepEqual(h.w._filteredPointCloudPoints,[])},{points:[]})});
 test('extent caps, 10-meter extent rounding and source-height precision remain unchanged',()=>{compare(h=>{h.commit();assert.equal(h.w.state.pointCloudActualLength,300);assert.equal(h.w.state.pointCloudActualWidth,30);h.w._baseAlt=12.345;h.w._nudgeZ=.006;h.render()},{points:[at(0,0,-12.346),at(1000,1000,123.456)]})});
 test('geometry borrows input points without copying/mutating them or source order',()=>{const points=[at(0,0),at(100,100)],r=result(points);const basis=Object.freeze(geometry.pointCloudCorridorBasis(0));const filtered=geometry.filterPointCloudCorridor(Object.freeze(points),0,0,basis,5,5);assert.notEqual(filtered,points);assert.equal(filtered[0],points[0]);assert.equal(filtered.length,1);const before=clone(r);geometry.preparePointCloudMapGeometry(r,{cameraLon:0,cameraLat:0,basis,length:5,halfWidth:5,baseAltitude:10,nudgeX:1,nudgeY:2,nudgeZ:3});assert.deepEqual(r,before)});
+
+test('a 2D view skips scene geometry and the same result renders after switching to 3D', () => {
+ const h=setup('working');
+ const view=h.w.state.jimuMapView.view;
+ view.type='2d';
+ h.render();
+ assert.deepEqual(h.trace,[]);
+ view.type='3d';
+ h.render();
+ assert.equal(h.w.lastMap.result,h.r);
+ assert.equal(h.w.lastMap.features.length,2);
+});

@@ -42,6 +42,10 @@ export class CaptureAvailability {
   constructor(private readonly now = Date.now) {}
   clear(): void { this.entries.clear(); }
   forget(id: string): void { this.entries.delete(id); }
+  peekReason(id: string) {
+    const entry = this.entries.get(id);
+    return entry && entry.until > this.now() ? entry.reason : undefined;
+  }
   reason(id: string) {
     const entry = this.entries.get(id);
     if (!entry) return;

@@ -21,6 +21,117 @@ interface TileRequest {
   started: boolean;
   release?: ReturnType<typeof setTimeout>;
 }
+interface HoldSample {
+  since: number;
+  result?: 'expired' | 'rescued' | 'completed' | 'failed' | 'invalidated' | 'evicted';
+  released?: number;
+  stop?: number;
+  returned?: number;
+  priority?: Priority;
+  dispatched?: boolean;
+  clickAt?: number;
+  pressure?: number;
+}
+
+// Observe actual holds and first subsequent demand. Only tile coordinates are
+// used internally. The owner clears the lookup on token/view invalidation.
+class RetentionAudit {
+  private rows: HoldSample[] = [];
+  private pending = new Map<string, HoldSample>();
+  private holds = new WeakMap<TileRequest, HoldSample>();
+  private repeats = new WeakMap<TileRequest, HoldSample>();
+  private dropped = 0;
+
+  private tile(task: TileRequest) {
+    return /(?:^|:)(14\/\d+\/\d+)$/.exec(task.key)?.[1];
+  }
+  hold(task: TileRequest) {
+    if (!this.tile(task)) return;
+    const row = { since: performance.now() };
+    this.holds.set(task, row);
+    if (this.rows.length >= 256) {
+      const old = this.rows.shift();
+      for (const [key, sample] of this.pending) if (sample === old) this.pending.delete(key);
+      this.dropped++;
+    }
+    this.rows.push(row);
+  }
+  release(task: TileRequest, result: NonNullable<HoldSample['result']>, click = false) {
+    const row = this.holds.get(task);
+    if (!row) return;
+    this.holds.delete(task);
+    row.result = result;
+    row.released = performance.now();
+    if (click) row.clickAt = row.released;
+    if (result === 'expired') this.pending.set(this.tile(task)!, row);
+  }
+  request(task: TileRequest) {
+    const key = this.tile(task);
+    if (!key) return;
+    const row = this.pending.get(key);
+    if (!row) return;
+    this.pending.delete(key);
+    const now = performance.now();
+    if (now - row.since > 1500) return;
+    row.returned = now;
+    row.priority = task.priority;
+    if (task.priority === 2) row.clickAt = now;
+    this.repeats.set(task, row);
+  }
+  promote(task: TileRequest) {
+    const row = this.repeats.get(task);
+    if (row) row.clickAt ??= performance.now();
+  }
+  start(task: TileRequest, occupied: number, capacity: number) {
+    const repeat = this.repeats.get(task);
+    if (repeat) repeat.dispatched = true;
+    if (!this.pending.size) return;
+    const now = performance.now();
+    for (const [key, row] of this.pending) {
+      if (now - row.since > 1500) this.pending.delete(key);
+      // An extra running producer could have filled the last available slot.
+      else if (occupied >= capacity) row.pressure ??= now;
+    }
+  }
+  invalidate() {
+    const now = performance.now();
+    for (const row of this.pending.values()) row.stop = now;
+    this.pending.clear();
+  }
+  snapshot() {
+    const now = performance.now();
+    const expired = this.rows.filter(r => r.result === 'expired');
+    const rescued = this.rows.filter(r => r.result === 'rescued');
+    const windows = [300, 500, 750, 1000, 1500].map(ms => {
+      let extraReturns = 0, clickReturns = 0, restarted = 0, prefetchReturns = 0;
+      let extraHoldMs = 0, noReturn = 0, incomplete = 0, pressureRisk = 0;
+      for (const row of expired) {
+        const end = row.since + ms;
+        const until = Math.min(end, row.stop ?? now, row.returned ?? now);
+        extraHoldMs += Math.max(0, until - row.released!);
+        if (row.pressure != null && row.pressure <= until) pressureRisk++;
+        if (row.returned != null && row.returned <= end) {
+          extraReturns++;
+          if (row.priority === 0) prefetchReturns++;
+          if (row.clickAt != null && row.clickAt <= end) clickReturns++;
+          if (row.dispatched) restarted++;
+        } else if ((row.stop ?? now) < end) incomplete++;
+        else noReturn++;
+      }
+      return { ms, extraReturns, clickReturns, prefetchReturns, restarted, noReturn, incomplete,
+        pressureRisk, extraHoldMs: Math.round(extraHoldMs) };
+    });
+    return { version: 1, layer: 'image', held: this.rows.length, dropped: this.dropped,
+      rescued: rescued.length, clickRescued: rescued.filter(r => r.clickAt != null).length,
+      expired: expired.length, windows,
+      repeatDelays: expired.filter(r => r.returned != null).map(r => ({
+        idleMs: Math.round(r.returned! - r.since), afterAbortMs: Math.round(r.returned! - r.released!),
+        priority: r.priority === 2 ? 'click' : r.priority === 0 ? 'prefetch' : 'normal',
+        dispatched: !!r.dispatched
+      })) };
+  }
+}
+
 const cancelled = () => new DOMException('Cancelled', 'AbortError');
 
 /** Share only in-flight work. The host owns cache, transport, retries and key scope.
@@ -38,7 +149,11 @@ export class SharedTileRequests {
 
   // Only the coverage owner opts into admission control. Map-feature
   // downloads retain their existing unrestricted scheduling.
-  constructor(private readonly scheduling?: { limit: number; reserved: number }) {}
+  constructor(private readonly scheduling?: { limit: number; reserved: number; retentionAudit?: boolean }) {
+    if (scheduling?.retentionAudit) this.audit = new RetentionAudit();
+  }
+  private audit?: RetentionAudit;
+  get retentionStats() { return this.audit?.snapshot(); }
   private running = 0;
   private waiting = new Set<TileRequest>();
   private scheduled = false;
@@ -64,6 +179,7 @@ export class SharedTileRequests {
   promote(key: string, click = true): void {
     const task = this.tasks.get(key);
     if (!task || task.settled) return;
+    if (click) this.audit?.promote(task);
     if (task.started) {
       if (click) ++this.traffic.joinedActive;
       return;
@@ -116,6 +232,7 @@ export class SharedTileRequests {
         }
         const run = next.run!;
         next.run = undefined;
+        this.audit?.start(next, this.running, next.priority === 2 ? limit : ordinary);
         run();
       }
       if (this.waiting.size) {
@@ -136,6 +253,7 @@ export class SharedTileRequests {
   get reuseStats() { return { ...this.reuse, idle: this.idle.size }; }
   resetReuseStats(): void {
     for (const key of Object.keys(this.traffic) as (keyof typeof this.traffic)[]) this.traffic[key] = 0;
+    if (this.audit) this.audit = new RetentionAudit();
     this.traffic.peakActive = this.running;
     this.traffic.peakQueued = this.waiting.size;
     for (const key of Object.keys(this.reuse) as (keyof typeof this.reuse)[]) this.reuse[key] = 0;
@@ -154,6 +272,7 @@ export class SharedTileRequests {
     let entry = this.tasks.get(key);
     if (!entry || entry.settled || entry.controller.signal.aborted) {
       entry = { key, priority: click ? 2 : prefetch ? 0 : 1, controller: new AbortController(), subscribers: new Set(), settled: false, started: false };
+      this.audit?.request(entry);
       this.tasks.set(key, entry); ++this.started;
       const task = entry;
       // Install the entry and subscribers before invoking host code, including
@@ -172,6 +291,7 @@ export class SharedTileRequests {
       ++this.shared;
       if (click) ++this.reuse.clickJoined;
       if (this.idle.has(entry)) {
+        this.audit?.release(entry, 'rescued', click);
         ++this.reuse.rescued;
         if (click) ++this.reuse.clickRescued;
       }
@@ -195,6 +315,7 @@ export class SharedTileRequests {
         // Evict by time of departure, independent of original request order.
         if (this.idle.size >= 4) this.cancel(this.idle.values().next().value!, 'evicted');
         this.idle.add(task);
+        this.audit?.hold(task);
         ++this.reuse.held;
         task.release = setTimeout(() => this.cancel(task, 'expired'), 300);
       };
@@ -211,12 +332,14 @@ export class SharedTileRequests {
   }
 
   clearHandoffs(): void {
+    this.audit?.invalidate();
     for (const task of [...this.idle]) this.cancel(task);
   }
 
   private finish(task: TileRequest, outcome: TileOutcome): void {
     if (task.settled) return;
     if (task.controller.signal.aborted) { this.cancel(task); return; }
+    this.audit?.release(task, outcome.ok ? 'completed' : 'failed');
     if (this.idle.has(task)) ++this.reuse[outcome.ok ? 'completedIdle' : 'failedIdle'];
     task.settled = true;
     this.retire(task);
@@ -227,6 +350,7 @@ export class SharedTileRequests {
 
   private cancel(task: TileRequest, reason: 'expired' | 'evicted' | 'invalidated' = 'invalidated'): void {
     if (task.settled) return;
+    this.audit?.release(task, reason);
     if (this.idle.has(task)) ++this.reuse[reason];
     task.settled = true;
     this.retire(task);
@@ -239,6 +363,7 @@ export class SharedTileRequests {
 
   /** Reject subscribers promptly even when an obsolete transport ignores abort. */
   clear(): void {
+    this.audit?.invalidate();
     for (const task of [...this.tasks.values()]) this.cancel(task);
   }
 }

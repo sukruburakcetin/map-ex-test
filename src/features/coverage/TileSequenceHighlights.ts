@@ -10,6 +10,11 @@ interface TileFeature {
 }
 interface TileSource { length: number; feature(i: number): TileFeature }
 export interface TileHighlightHost {
+  selectedNavigation?: {
+    moving(): boolean;
+    watch(listener: () => void): () => void;
+    reconcile(): void;
+  };
   setSelectedVisible?(visible: boolean): void;
   native?: (role: 'selected' | 'hover', id: string | null) => void | Promise<void>;
   tiles(): HighlightTile[];
@@ -18,9 +23,9 @@ export interface TileHighlightHost {
   resolution?(): number;
   rotation?(): number;
   styles: any[];
-  load(tile: HighlightTile, signal: AbortSignal): Promise<ArrayBuffer>;
+  load(tile: HighlightTile, signal: AbortSignal, role: Role): Promise<ArrayBuffer>;
   decode(buffer: ArrayBuffer): { layers: Record<string, TileSource> };
-  index?(buffer: ArrayBuffer, signal: AbortSignal, decode: () => ReturnType<TileHighlightHost['decode']>): Promise<SequenceFeatureIndex>;
+  index?(buffer: ArrayBuffer, signal: AbortSignal, decode: () => ReturnType<TileHighlightHost['decode']>, role: Role): Promise<SequenceFeatureIndex>;
   create(properties: any): any;
   symbol?(properties: any): any;
   replace(role: 'selected' | 'hover', graphics: any[]): void;
@@ -75,18 +80,49 @@ export class TileSequenceHighlights {
   private circleSymbols = new Map<string, CircleSymbolEntry>();
   private graphicCircleEntries = new WeakMap<object, CircleSymbolEntry>();
 
-  bind(host: TileHighlightHost): void { this.detach(); this.host = host; }
+  private stopWatching?: () => void;
+  private settleTimer?: ReturnType<typeof setTimeout>;
+  get navigationEnabled(): boolean { return !!this.stopWatching; }
+
+  bind(host: TileHighlightHost): void {
+    this.detach(); this.host = host;
+    const nav = !host.native && host.selectedNavigation;
+    if (nav) this.stopWatching = nav.watch(() => {
+      if (this.host !== host || !this.roles.selected.id) return;
+      if (nav.moving()) this.pauseSelection();
+      else if (this.settleTimer === undefined) {
+        this.settleTimer = setTimeout(() => {
+          this.settleTimer = undefined;
+          // Re-read the widget selection and opening state, never replay a captured id.
+          if (this.host === host && this.roles.selected.id && !nav.moving()) nav.reconcile();
+        }, 125);
+      }
+    });
+  }
+
+  private clearSettle(): void {
+    if (this.settleTimer !== undefined) clearTimeout(this.settleTimer);
+    this.settleTimer = undefined;
+  }
+
+  private pauseSelection(): void {
+    this.clearSettle();
+    // A completed viewport keeps its signature and all displayed graphics.
+    if (this.roles.selected.pending) this.cancelPending('selected');
+  }
   setSelectedVisible(visible: boolean): void { this.host?.setSelectedVisible?.(visible); }
   select(id: string | null): Promise<void> { return this.setTarget('selected', id); }
   hover(id: string | null): Promise<void> { return this.setTarget('hover', id); }
   /** Image opening can cancel selection alone; teardown cancels both roles. */
   cancelPending(role?: Role): void {
+    if (role !== 'hover') this.clearSettle();
     for (const name of role ? [role] : ['selected', 'hover'] as const) {
       const state = this.roles[name];
       state.pending?.abort(); state.pending = null; state.signature = '';
     }
   }
   detach(): void {
+    this.stopWatching?.(); this.stopWatching = undefined;
     this.cancelPending(); this.host?.dispose(); this.host = null;
     this.geometryTasks.forEach(task => task.controller.abort()); this.geometryTasks.clear();
     this.roles = { selected: createRole(), hover: createRole() };
@@ -131,6 +167,9 @@ export class TileSequenceHighlights {
     if (!host) return Promise.resolve();
     this.refreshSymbols();
     const state = this.roles[role], id = state.id, zoom = host.zoom();
+    const nav = role === 'selected' && id && !host.native && host.selectedNavigation;
+    if (nav && nav.moving()) { this.pauseSelection(); return Promise.resolve(); }
+    if (nav && this.settleTimer !== undefined) return Promise.resolve();
     const tiles = !host.native && id ? host.tiles() : [];
     const signature = host.native ? JSON.stringify(id) : JSON.stringify([id, zoom, host.resolution?.(), host.rotation?.(), tiles]);
     if (signature === state.signature) return state.task;
@@ -167,8 +206,9 @@ export class TileSequenceHighlights {
       try {
         // Cache residency is scheduling state, never part of the viewport signature.
         for (const tile of host.orderTiles?.(tiles) ?? tiles) {
-          const shapes = await this.shapes(host, tile, id, signal);
+          const shapes = await this.shapes(host, tile, id, signal, role);
           if (!current()) return;
+          if (nav && nav.moving()) { this.pauseSelection(); return; }
           for (const shape of shapes) {
             if (role === 'hover' && shape.source !== 'sequence') continue;
             const applicable = host.styles.filter(style => style['source-layer'] === shape.source && zoom >= (style.minzoom ?? 0)
@@ -198,7 +238,7 @@ export class TileSequenceHighlights {
   }
 
   /** Same-sequence roles share geometry work; cancellation releases only its subscriber. */
-  private shapes(host: TileHighlightHost, tile: HighlightTile, id: string, signal: AbortSignal): Promise<Shape[]> {
+  private shapes(host: TileHighlightHost, tile: HighlightTile, id: string, signal: AbortSignal, role: Role): Promise<Shape[]> {
     if (signal.aborted) return Promise.reject(new DOMException('Cancelled', 'AbortError'));
     const key = `${tile.join('/')}:${id}`, cached = this.cache.get(key);
     if (cached) {
@@ -209,9 +249,9 @@ export class TileSequenceHighlights {
     if (!task || task.controller.signal.aborted) {
       const controller = new AbortController();
       const promise = (async () => {
-        const buffer = await host.load(tile, controller.signal);
+        const buffer = await host.load(tile, controller.signal, role);
         if (controller.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
-        const shapes = (await this.extract(host, buffer, tile, [id], controller.signal)).get(id) || [];
+        const shapes = (await this.extract(host, buffer, tile, [id], controller.signal, role)).get(id) || [];
         if (controller.signal.aborted || this.host !== host) throw new DOMException('Cancelled', 'AbortError');
         this.store(key, shapes); return shapes;
       })();
@@ -282,12 +322,12 @@ export class TileSequenceHighlights {
     this.cache.set(key, shapes); this.vertices += count;
   }
 
-  private async extract(host: TileHighlightHost, buffer: ArrayBuffer, tile: HighlightTile, ids: string[], signal: AbortSignal): Promise<Map<string, Shape[]>> {
+  private async extract(host: TileHighlightHost, buffer: ArrayBuffer, tile: HighlightTile, ids: string[], signal: AbortSignal, role: Role): Promise<Map<string, Shape[]>> {
     const result = new Map(ids.map(id => [id, [] as Shape[]]));
     if (!buffer.byteLength) return result;
     let decoded: ReturnType<TileHighlightHost['decode']> | undefined;
     const decode = () => decoded ?? (decoded = host.decode(buffer));
-    const index = host.index ? await host.index(buffer, signal, decode) : await this.tileIndex.get(buffer, decode, signal);
+    const index = host.index ? await host.index(buffer, signal, decode, role) : await this.tileIndex.get(buffer, decode, signal);
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
     // Most scanned tiles do not contain this sequence. Avoid a second PBF decode.
     if (!ids.some(id => index.indices('sequence', id).length || (tile[2] >= 14 && index.indices('image', id).length))) return result;

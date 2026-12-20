@@ -8,8 +8,18 @@ function glMock(trace){let id=0;const constants=['ARRAY_BUFFER','STATIC_DRAW','D
  for(const name of ['createShader','createProgram','createBuffer','getUniformLocation','getAttribLocation','shaderSource','compileShader','attachShader','linkProgram','bindBuffer','bufferData','deleteProgram','deleteBuffer','useProgram','uniformMatrix4fv','uniform1f','enableVertexAttribArray','vertexAttribPointer','enable','disable','depthMask','drawArrays','disableVertexAttribArray','vertexAttrib4f'])gl[name]=(...args)=>{trace.push([name,...args.map(normalize)]);if(name==='getAttribLocation')return args[1]==='aLasso'?-1:args[1]==='aPosition'?0:1;if(name.startsWith('create')||name==='getUniformLocation')return ++id};return gl}
 const points=[-1,-.5,0,1,2.5,4,7,10,15,20].map((alt,i)=>({rawLon:1+i/1000,rawLat:2-i/1000,lon:99+i,lat:88+i,alt,r:i===0?undefined:25+i,g:50+i,b:100+i}));
 function setup(kind,{add=true,groundHeight=1.5}={}){const trace=[],warnings=[],calls=[],gl=glMock(trace);const toEnu=(...a)=>{calls.push(a);return[(a[0]-a[3])*1000,(a[1]-a[4])*1000,a[2]-a[5]]};const win={devicePixelRatio:1.75};const Harness=adapters[kind](PointCloudViewerRenderer,{Opaque:1},{GROUND_MODE_HEIGHT_M:groundHeight},toEnu,win),w=new Harness();w.state={pointCloudColorMode:'rgb'};w._baseAlt=0;w._nudgeZ=0;w._groundMode=false;w._pointCloudRendererActive=false;w._pointCloudViewerRenderer=null;const viewers=[];function viewer(){const v={renderer:null,adds:0,removes:0,resizeCount:0,throwAdd:false,throwRemove:false,reference:{lng:1,lat:2,alt:3},addCustomRenderer(r){this.adds++;if(this.throwAdd)throw Error('add failed');this.renderer=r;if(add)r.onAdd(this,this.reference,gl)},removeCustomRenderer(id){this.removes++;if(this.throwRemove)throw Error('remove failed');this.renderer?.onRemove(this,gl);this.renderer=null},resize(){this.resizeCount++}};viewers.push(v);return v}w.mapillaryViewer=viewer();const oldWarn=console.warn;return{kind,w,trace,warnings,calls,gl,win,viewers,viewer,run(fn){console.warn=(...a)=>warnings.push(a.map(x=>x instanceof Error?x.message:x));try{return fn()}finally{console.warn=oldWarn}},get callback(){return w.mapillaryViewer.renderer},get owner(){return w._pointCloudViewerRenderer},ready(){return kind==='working'?this.owner?.ready:!!(w._pointCloudRendererActive&&this.owner?._gl&&this.owner?._currentReference)},projection(){return kind==='working'?this.owner?.getProjection():this.owner?._lastViewMatrix&&{viewMatrix:this.owner._lastViewMatrix,projectionMatrix:this.owner._lastProjMatrix,reference:this.owner._currentReference}},selected(){return kind==='working'?this.owner?.selectedIndex:this.owner?._selectedIndex}}}
-function compare(run,options){const old=setup('baseline',options),next=setup('working',options);old.run(()=>run(old));next.run(()=>run(next));assert.deepEqual(next.trace,old.trace);assert.deepEqual(next.calls,old.calls);assert.deepEqual(next.warnings,old.warnings);assert.equal(next.viewers[0].resizeCount,old.viewers[0].resizeCount);return{old,next}}
-test('registration, shader bytes, initial ENU/RGBA uploads and GL operation order match baseline',()=>{const {old,next}=compare(h=>h.w.addViewerPointCloudRenderer({points},'image'));assert(next.ready());assert.equal(next.viewers[0].adds,1);assert.equal(next.viewers[0].resizeCount,0);assert.equal(next.callback._points,points);assert.equal(next.calls[0][0],points[0].rawLon);assert.equal(old.trace.filter(x=>x[0]==='shaderSource').length,2)});
+// Check the revised hover and pinned marker shaders separately from GL ordering.
+const shaderHashes=['c5c9af67e539c0e61d770a15995c0d45c2fcba0aaa1f70190338cb564d0f40af', 'c276a3d3d86f1469f3dd2398a7adf90fd7601eb62c204c456855c3b99751daed'];
+function operations(trace,current){
+ let index=0;
+ return trace.map(event=>{
+   if(event[0]!=='shaderSource')return event;
+   if(current)assert.equal(require('node:crypto').createHash('sha256').update(event[2].replace(/\r\n/g,'\n')).digest('hex'),shaderHashes[index++%2]);
+   return event.slice(0,2);
+ });
+}
+function compare(run,options){const old=setup('baseline',options),next=setup('working',options);old.run(()=>run(old));next.run(()=>run(next));assert.deepEqual(operations(next.trace,true),operations(old.trace,false));assert.deepEqual(next.calls,old.calls);assert.deepEqual(next.warnings,old.warnings);assert.equal(next.viewers[0].resizeCount,old.viewers[0].resizeCount);return{old,next}}
+test('registration, revised shaders, initial ENU/RGBA uploads and GL operation order match baseline',()=>{const {old,next}=compare(h=>h.w.addViewerPointCloudRenderer({points},'image'));assert(next.ready());assert.equal(next.viewers[0].adds,1);assert.equal(next.viewers[0].resizeCount,0);assert.equal(next.callback._points,points);assert.equal(next.calls[0][0],points[0].rawLon);assert.equal(old.trace.filter(x=>x[0]==='shaderSource').length,2)});
 test('color bands, ground threshold and live height/calibration inputs retain every upload',()=>{for(const groundHeight of [0,1.5,3])compare(h=>{h.w.addViewerPointCloudRenderer({points},'image');h.w.state.pointCloudColorMode='elevation';h.owner.updateColors();h.w._baseAlt=2;h.w._nudgeZ=.25;h.w._groundMode=true;h.owner.updateColors();h.w.state.pointCloudColorMode='rgb';h.owner.updateColors()},{groundHeight})});
 test('highlight, invalid indices, lasso flags and crop-reset buffers preserve point index space',()=>{compare(h=>{h.w.addViewerPointCloudRenderer({points},'image');h.owner.setHighlight(3);assert.equal(h.selected(),3);h.owner.updateLasso([0,3,-1,100]);h.owner.updatePoints(points.slice(2,5));h.owner.setHighlight(99);h.owner.setHighlight(-1);h.owner.updateLasso([])})});
 test('reference changes and camera renders preserve matrices, draw ordering and highlighting',()=>{compare(h=>{h.w.addViewerPointCloudRenderer({points},'image');h.owner.setHighlight(2);h.callback.onReference(h.w.mapillaryViewer,{lng:-5,lat:7,alt:8});const view=new Float32Array(16).fill(2),projection=new Float32Array(16).fill(3);h.callback.render(h.gl,view,projection);const snapshot=h.projection();assert.equal(snapshot.viewMatrix[0],2);view.fill(99);projection.fill(99);assert.equal(snapshot.viewMatrix[0],2);assert.equal(snapshot.projectionMatrix[0],3);assert.equal(snapshot.reference.alt,8)})});
@@ -18,14 +28,56 @@ test('empty cloud render path preserves matrix snapshots and skips drawing',()=>
 test('same-view replacement and repeated detach preserve original GL cleanup and warning behavior',()=>{compare(h=>{h.w.addViewerPointCloudRenderer({points},'image');h.w.addViewerPointCloudRenderer({points:points.slice(0,2)},'image2');h.w.removeViewerPointCloudRenderer();h.w.removeViewerPointCloudRenderer();assert.equal(h.viewers[0].adds,2);assert.equal(h.viewers[0].removes,2);assert.equal(h.ready(),false)})});
 test('add failure does not claim active registration; removal failure remains best effort',()=>{compare(h=>{h.w.mapillaryViewer.throwAdd=true;h.w.addViewerPointCloudRenderer({points},'image');assert.equal(h.owner,null);h.w.mapillaryViewer.throwAdd=false;h.w.addViewerPointCloudRenderer({points},'image');h.w.mapillaryViewer.throwRemove=true;h.w.removeViewerPointCloudRenderer();h.w.removeViewerPointCloudRenderer();assert.equal(h.ready(),false)})});
 test('owner removes the registration from its creating viewer when host reference changes/disappears',()=>{for(const replacement of ['other','missing']){const h=setup('working');h.run(()=>{h.w.addViewerPointCloudRenderer({points},'image');const original=h.w.mapillaryViewer;h.w.mapillaryViewer=replacement==='other'?h.viewer():null;h.w.removeViewerPointCloudRenderer();assert.equal(original.removes,1);assert.equal(original.renderer,null);assert.equal(h.owner.ready,false);assert.equal(h.w.mapillaryViewer?.removes||0,0)})}});
-test('runtime retains typed renderer access, identical pure lasso math and unchanged selection commit',()=>{
+test('runtime retains typed renderer access, lasso projection math and depth capture',()=>{
  const after=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');assert(!after.includes('_pointCloudRendererActive'));assert(!/renderer\._|_pointCloudViewerRenderer\?*\._/.test(after));
  const old=runtimeMethods('baseline',['calculateLassoSelection']),next=runtimeMethods('working',['calculateLassoSelection']);
  const projection=fs.readFileSync(root+'/src/features/point-cloud/lassoProjection.ts','utf8');
  const tokens=s=>{const scan=ts.createScanner(ts.ScriptTarget.Latest,true,ts.LanguageVariant.Standard,s),out=[];while(scan.scan()!==ts.SyntaxKind.EndOfFileToken)out.push(scan.getTokenText());return out};
  const core=s=>s.slice(s.indexOf('    const selectedIndices: number[] ='),s.indexOf('    // Stable IDs belong')).replaceAll('this._filteredPointCloudPoints','points').replaceAll('geodeticToEnu(', 'toEnu(');
  const moved=projection.slice(projection.indexOf('    const selectedIndices: number[] ='),projection.indexOf('    return selectedIndices;'));
- assert.deepEqual(tokens(moved),tokens(core(old)));
- const commit=s=>s.slice(s.indexOf('    // Stable IDs belong')).replace(/\r\n/g,'\n');assert.equal(commit(next),commit(old));
+ const capture='if (onDepth) onDepth(idx, Math.hypot(vView[0], vView[1], vView[2]), screenX, screenY);';
+ assert.equal(moved.split(capture).length,2);
+ assert.deepEqual(tokens(moved.replace(capture,'')),tokens(core(old)));
+ const api={};
+ new Function('exports',compile(projection))(api);
+ const W=new Function('selectLassoIndices','geodeticToEnu','suggestLassoDepthRange',
+   compile('return class Widget{'+next+'}'))(api.selectLassoIndices,(x,y,z)=>[x,y,z],api.suggestLassoDepthRange);
+ const w=new W(),matrix=Float32Array.from({length:16},(_,i)=>Number(i%5===0));
+ const published=[];
+ Object.assign(w,{
+   state:{lassoPolygon:[[30,30],[70,30],[70,70],[30,70]]},
+   _filteredPointCloudPoints:[{rawLon:0,rawLat:0,alt:2},{rawLon:1,rawLat:0,alt:3},{rawLon:0,rawLat:0,alt:5}],
+   viewerContainer:{current:{querySelector:()=>({clientWidth:100,clientHeight:100})}},
+   _pointCloudViewerRenderer:{getProjection:()=>({viewMatrix:matrix,projectionMatrix:matrix,reference:{lng:0,lat:0,alt:0}}),updateLasso:ids=>published.push(ids)},
+   pointCloudObjectIds:ids=>ids.map(i=>100+i),setState(p,done){Object.assign(this.state,p);done()},highlightLassoInArcGIS(){}
+ });
+ w.calculateLassoSelection();
+ assert.deepEqual(w.state.lassoSelectedObjectIds,[100,102]);
+ assert.deepEqual(w.state.lassoDepth.bounds,[2,5]);
+ w.calculateLassoSelection([4,5]);
+ assert.deepEqual(w.state.lassoSelectedObjectIds,[102]);
+ w._filteredPointCloudPoints=[];
+ w.calculateLassoSelection([2,3]);
+ assert.deepEqual(published,[[0,2],[2]]);
  assert(after.includes('private _pointCloudViewerRenderer: PointCloudViewerRenderer | null'));
+});
+
+test('hover and pinned markers draw separately unless they target the same point',()=>{
+ const h=setup('working');
+ h.run(()=>{
+   h.w.addViewerPointCloudRenderer({points},'image');
+   const draw=()=>{
+     const start=h.trace.length;
+     h.callback.render(h.gl,new Float32Array(16),new Float32Array(16));
+     return h.trace.slice(start).filter(e=>e[0]==='drawArrays').map(e=>e[3]);
+   };
+   h.owner.setHighlight(1);
+   h.owner.setPinnedPoint(points[2]);
+   assert.deepEqual(draw(),[points.length,1,1]);
+   h.owner.setHighlight(2);
+   assert.deepEqual(draw(),[points.length,1]);
+   h.owner.setPinnedPoint(null);
+   h.owner.setHighlight(-1);
+   assert.deepEqual(draw(),[points.length]);
+ });
 });

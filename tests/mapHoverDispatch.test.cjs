@@ -60,16 +60,16 @@ test('motion between pointer and timer prevents a queued pick',async()=>{
  assert(!f.events.some(e=>e[0]==='sdk'||e[0]==='pointPick'));
 });
 test('motion without another pointer event aborts late results and releases the watcher',async()=>{
- let callback,removed=false;
+ const watchers=new Map(),removed=[];
  const f=fixture(false,{heldSDK:true,watch:(name,fn)=>{
-  assert.equal(name,'stationary');callback=fn;return {remove(){removed=true;}};
+  watchers.set(name,fn);return {remove(){removed.push(name);}};
  }});
  f.move();const work=f.take();await flush();
- f.view.stationary=false;callback(false);
+ f.view.stationary=false;watchers.get('stationary')(false);
  assert(f.w._turboHoverPickAbort.signal.aborted);
  f.sdk.resolve({results:[{layer:{id:'mapillary-objects-fl'},graphic:{attributes:{name:'stale'}}}]});
  await work;assert(!f.events.some(e=>e[0]==='label'));
- f.w._turboMapLeaveCleanup();assert(removed);
+ f.w._turboMapLeaveCleanup();assert.deepEqual(removed.sort(),['interacting','stationary']);
 });
 
 test('opt-in comparison measures moving hover checks and stops frame sampling',async()=>{

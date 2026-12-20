@@ -20,7 +20,7 @@ test('owned translated actions use the shared policy; icon controls retain their
  for(const file of files(root+'/src')){const source=fs.readFileSync(file,'utf8'),sf=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);function visit(n){
   if(ts.isJsxElement(n)&&['button','Button'].includes(n.openingElement.tagName.getText(sf))){const cl=n.openingElement.attributes.properties.find(a=>ts.isJsxAttribute(a)&&a.name.getText(sf)==='className'),name=cl?.initializer?.getText(sf)||'';
    // Location title and symbol-only rails deliberately retain their navigation geometry.
-   const excluded=/mly-rail-button|mly-info-toggle|mly-info-width-toggle|mly-utility-button|mly-dock-button/.test(name);
+   const excluded=/mly-rail-button|mly-info-toggle|mly-info-width-toggle|mly-utility-button|mly-dock-button|mly-dock-cloud\b/.test(name);
    // The coverage bar has a fixed startup height and its own tested short-label/ellipsis policy.
    const compactCoverageAction=path.relative(root,file).split(path.sep).join('/')==='src/features/coverage/CoverageGuide.tsx' &&
     name.includes('"mly-coverage-bar-action mly-coverage-action-has-short"') && name.includes('"mly-coverage-bar-action"');

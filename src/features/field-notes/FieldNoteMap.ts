@@ -45,6 +45,22 @@ export class FieldNoteMap<G extends NoteGroup<L>, L extends NoteGraphicsLayer<A>
   /** Borrow SDK resources for existing Enterprise grouping and pending-marker visibility only. */
   get group(): G | null { return this.currentGroup; }
   get layer(): L | null { return this.currentLayer; }
+
+  /** Return only attached note layers for this view. Unknown ownership requires full picking. */
+  pickLayers(view: V): L[] | null {
+    const group = this.currentGroup;
+    if (!group || group.destroyed || this.groupView !== view || view.destroyed) return null;
+    if ((this.dependencies.readNotes().length && !this.currentLayer) ||
+        (this.workspaceNotes.length && !this.workspaceLayer) ||
+        (this.focusedNote && !this.focusedLayer)) return null;
+    const layers: L[] = [];
+    for (const layer of [this.currentLayer, this.workspaceLayer, this.focusedLayer]) {
+      if (!layer) continue;
+      if (layer.destroyed || !group.layers.includes(layer)) return null;
+      layers.push(layer);
+    }
+    return layers.length ? layers : null;
+  }
   /** Last saved visibility, used when no current group exists. */
   get visible(): boolean { return this.groupVisible; }
 
@@ -109,6 +125,7 @@ export class FieldNoteMap<G extends NoteGroup<L>, L extends NoteGraphicsLayer<A>
 
   /** Resolve only our own note graphics, preserving external feature-pick priority. */
   noteForGraphic(graphic: { layer?: L; attributes?: { id?: string } }): FieldNote | null {
+    if (!graphic.layer) return null;
     const id = graphic.attributes?.id;
     if (graphic.layer === this.workspaceLayer) return this.workspaceNotes.find(note => note.id === id) || null;
     if (graphic.layer === this.focusedLayer && id === this.focusedNote?.id) return this.focusedNote;
