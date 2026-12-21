@@ -71,11 +71,20 @@ export function FullscreenViewer({
       return observeExpandedMinimapTop(fullscreen.current);
     }
   }, [showMinimap, minimapExpanded]);
+  const rating = quality && t(({ good: 'uiGood', fair: 'uiFair', poor: 'uiPoor', unscored: 'uiUnscored' } as const)[quality]);
   const summary = !hideInfoBox && (contributor || date || quality) ? (
     <div className="mly-frame-summary">
-      {contributor && <bdi title={contributor}>{contributor}</bdi>}
-      {date && <span>{date}</span>}
-      {quality && <span data-band={quality}><span className="mly-quality-prefix">{t('uiQuality')} · </span>{t(({ good: 'uiGood', fair: 'uiFair', poor: 'uiPoor', unscored: 'uiUnscored' } as const)[quality])}</span>}
+      {contributor && <bdi title={contributor}>
+        <svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="5" r="3"/><path d="M2.5 14a5.5 5 0 0 1 11 0"/></svg>
+        {contributor}
+      </bdi>}
+      {date && <span title={date}>
+        <svg aria-hidden="true" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M5 1v4m6-4v4M2 7h12"/></svg>
+        {date}
+      </span>}
+      {rating && <span data-band={quality} title={t('uiQuality') + ' · ' + rating}>
+        <span className="mly-quality-prefix">{t('uiQuality')} · </span>{rating}
+      </span>}
     </div>
   ) : null;
   const overlayStyle = { ...styles.overlay, ...appearanceStyle };
@@ -97,23 +106,28 @@ export function FullscreenViewer({
         onToggleMinimap={onToggleMinimap}
       />
 
-      {!(showMinimap && minimapExpanded) && summary}
-      {!hideInfoBox && image && (
-        <div className="mly-fullscreen-location">
-          <div
-            title={address || t("currentImage")}
-            style={styles.locationTitle}
-          >
-            {address || t("currentImage")}
-          </div>
-          <button
-            type="button"
-            title={t("appCopyLatitudeAndLongitude")}
-            aria-label={t("appCopyCurrentImageCoordinates")}
-            onClick={() => void onCopyCoordinates(image.lat, image.lon)}
-          >
-            {image.lat.toFixed(6)}, {image.lon.toFixed(6)}
-          </button>
+      {!hideInfoBox && (image || summary) && (
+        <div className="mly-capture-card">
+          {image && (
+            <div className="mly-fullscreen-location">
+              <div
+                title={address || t("currentImage")}
+                style={styles.locationTitle}
+              >
+                {address || t("currentImage")}
+              </div>
+              <button
+                type="button" dir="ltr"
+                title={t("appCopyLatitudeAndLongitude")}
+                aria-label={t("appCopyCurrentImageCoordinates")}
+                onClick={() => void onCopyCoordinates(image.lat, image.lon)}
+              >
+                <svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/><path d="M8 0v4m0 8v4M0 8h4m8 0h4"/></svg>
+                {image.lat.toFixed(6)}, {image.lon.toFixed(6)}
+              </button>
+            </div>
+          )}
+          {!(showMinimap && minimapExpanded) && summary}
         </div>
       )}
       {/* Minimap frame keeps React controls separate from ArcGIS-managed content. */}

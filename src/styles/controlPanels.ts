@@ -280,6 +280,38 @@ export const mapSpriteLoadingCss=`
 
 /** Keep SDK playback controls and their expanded panels inside the compact viewer lane. */
 export const viewerCompactPlaybackCss = `
+/* SDK 4.1.2 owns the bearing transforms, target sizes and compact layout. */
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) :is(.mapillary-zoom-container, .mapillary-bearing-indicator-container) {
+  --mly-nav-surface: var(--mly-theme-panel, #10231c);
+  --mly-nav-ink: var(--mly-theme-text, #effaf4);
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-zoom-container >
+  :is(.mapillary-zoom-in-button, .mapillary-zoom-out-button, .mapillary-zoom-in-button-inactive, .mapillary-zoom-out-button-inactive),
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-bearing-indicator-container
+  :is(.mapillary-bearing-indicator-background-circle, .mapillary-bearing-indicator-background-arrow) {
+  background-color: var(--mly-nav-surface);
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-zoom-container
+  :is(.mapillary-zoom-in-button, .mapillary-zoom-out-button):hover {
+  background-color: var(--mly-theme-hover, #24533d);
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-zoom-container
+  :is(.mapillary-zoom-in-icon, .mapillary-zoom-out-icon) {
+  filter: var(--mly-theme-playback-icon, none);
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-bearing-indicator-background {
+  opacity: 1;
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-bearing-north {
+  border-bottom-color: var(--mly-nav-ink);
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-bearing-indicator-container svg [stroke="#fff" i] {
+  stroke: var(--mly-nav-ink);
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-bearing-indicator-container svg [fill="#fff" i] {
+  fill: var(--mly-nav-ink);
+}
+
 :is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container {
   --mly-playback-gap: 6px;
   --mly-playback-surface: var(--mly-theme-panel, #11271e);

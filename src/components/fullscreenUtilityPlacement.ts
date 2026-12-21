@@ -47,7 +47,8 @@ export function observeFullscreenUtility(dock: HTMLElement) {
   };
   const update = () => {
     frame = 0;
-    if (fullscreen && !media.matches) return clear();
+    // Mobile fullscreen stacks above zoom. Wider layouts align beside the compass.
+    const stack = fullscreen && media.matches;
     const viewer = host.getBoundingClientRect();
     const panel = dock.getBoundingClientRect();
     if (!viewer.width || !viewer.height || !panel.width || !panel.height) return;
@@ -57,8 +58,8 @@ export function observeFullscreenUtility(dock: HTMLElement) {
       .filter(bounds => bounds.width > 0 && bounds.height > 0);
     const zoom = visibleBounds(zoomSelector)[0];
     const bearing = visibleBounds(compassSelector)[0];
-    const sideAnchor = fullscreen ? undefined : bearing;
-    if (!fullscreen && !sideAnchor) return clear();
+    const sideAnchor = stack ? undefined : bearing;
+    if (!stack && !sideAnchor) return clear();
     const scaleX = viewer.width / host.offsetWidth || 1;
     const scaleY = viewer.height / host.offsetHeight || 1;
     const anchor = zoom ?? bearing;

@@ -63,3 +63,30 @@ test('destroyed or missing host views do not start map work',async()=>{await com
 test('actual runtime clear preserves reset flags and original-map ring/layer teardown ordering',async()=>{for(const reset of [true,false])await compare(async h=>{h.render(true);await h.pending();h.w._gridLayer={number:'rings',destroy:()=>h.trace.push(['destroyRings'])};h.w._ringGeneration=0;h.w.state.jimuMapView={view:h.view()};h.w.clearPointCloud(reset);assert.equal(h.layer(),null);assert.deepEqual(h.w.pointCloudObjectIds([0]),[]);assert(h.trace.find(x=>x[0]==='remove'&&x[1]===0&&x[2]==='rings'));assert.equal(h.w._currentPointCloudResult,null);if(reset)assert.equal(h.w.state.pointCloudVisible,false)})});
 test('supersession between chunks cancels remaining old chunks while latest diff uses confirmed IDs',async()=>{await compare(async h=>{h.render(true);await until(()=>h.calls.length===1);h.w._nudgeZ=1;h.render(true);h.calls[0].finish();await until(()=>h.calls.length===2);assert.equal(Object.keys(h.calls[1].edits)[0],'updateFeatures');assert.equal(h.calls[1].edits.updateFeatures.length,5000);h.calls[1].finish();await until(()=>h.calls.length===3);assert.equal(h.calls[2].edits.addFeatures.length,1001);h.calls[2].finish();await h.pending();assert.equal(h.calls.length,3);assert.deepEqual(h.w.pointCloudObjectIds([0,6000]),[1001,7001])},{count:6001,manual:true})});
 test('null ObjectID and absent confirmations report failure while preserving independently confirmed points',async()=>{for(const nullId of [true,false])await compare(async h=>{h.render();await until(()=>h.calls.length===1);if(nullId)h.calls[0].finish((f,i)=>i===0?{objectId:null}:{objectId:50+i});else h.calls[0].resolve({});await h.pending();assert.equal(h.w.state.pointCloudIncomplete,true);assert(!h.busy());assert.deepEqual(h.w.pointCloudObjectIds([0,1,2]),nullId?[51,52]:[])},{manual:true,count:3})});
+
+test('resolve filtered points by confirmed identity and reject stale hits',()=>{
+ const owner=new PointCloudMapLayer({});
+ owner.indexByOriginal=new Map([[8,1],[3,0]]);
+ owner.viewerObjectIds=[102,801];
+ assert.equal(owner.resolveHoverIndex({originalindex:7,pointindex:0,objectid:801}),1);
+ assert.equal(owner.resolveHoverIndex({ObjectID:102}),0);
+ assert.equal(owner.resolveHoverIndex({originalIndex:2,ObjectID:801}),-1);
+ assert.equal(owner.resolveHoverIndex({pointIndex:42}),-1);
+ assert.equal(owner.resolveHoverIndex({originalIndex:9}),-1);
+});
+
+test('scene hover reuses one marker, yields to pinned selection and releases on transfer',()=>{
+ const events=[],view={map:{}};
+ const owner=new PointCloudMapLayer({readView:()=>view,createHoverMarker:()=>{
+   events.push('create');
+   return {show:g=>events.push(g.z),hide:()=>events.push('hide'),destroy:()=>events.push('destroy')};
+ }});
+ owner.currentView=view;owner.currentMap=view.map;owner.currentLayer={};
+ owner.viewerObjectIds=[101,102];
+ owner.features=new Map([[8,{geometry:{z:3}}],[10,{geometry:{z:4}}]]);
+ const first=()=>owner.showHover(0,{originalIndex:7});
+ first();first();owner.setSelectedObjectId(101);first();
+ owner.showHover(1,{originalindex:9});first();
+ owner.showHover(1,{originalindex:9});owner.beginUpdate();first();owner.invalidate();
+ assert.deepEqual(events,['create',3,'hide',4,'hide',4,'hide','destroy']);
+});

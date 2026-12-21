@@ -11,6 +11,7 @@ interface TransitionViewer {
 }
 
 interface FullscreenTransitionHost<View> {
+  isCurrent(): boolean;
   readonly fullscreen: boolean;
   readonly imageId: string | null;
   imageLocation(imageId: string): ImageLocation | undefined;
@@ -51,9 +52,12 @@ export async function transitionFullscreen<View>(host: FullscreenTransitionHost<
   if (entering) host.prepareEntry();
 
   let bearing = host.bearing || 0;
-  const imageId = host.imageId;
-  let center: [number, number] | undefined;
-  const location = imageId ? host.imageLocation(imageId) : undefined;
+  const outgoing = host.viewer;
+  // A superseding transition owns its own cleanup. If only the viewer
+  // changed, the existing fullscreen layout still needs its minimap.
+  const interrupted = () => {
+    if (!entering && host.isCurrent() && host.fullscreen) host.createMinimap();
+  };
   host.clearMapFeedback();
 
   if (!entering && host.minimapOpen) {
@@ -61,14 +65,19 @@ export async function transitionFullscreen<View>(host: FullscreenTransitionHost<
     await wait(200);
   }
 
-  if (host.viewer) {
+  if (!host.isCurrent() || host.viewer !== outgoing) return interrupted();
+  // Playback can advance during the minimap shutdown delay.
+  const imageId = host.imageId;
+  const location = imageId ? host.imageLocation(imageId) : undefined;
+  let center: [number, number] | undefined;
+  const ownsOutgoing = () => host.isCurrent() && host.viewer === outgoing && host.imageId === imageId;
+  if (outgoing) {
     try {
-      const outgoing = host.viewer;
       const [value, pose] = await Promise.all([
         outgoing.getBearing().catch(() => undefined),
         imageId ? readCenter(outgoing, imageId) : undefined,
       ]);
-      if (host.viewer !== outgoing || host.imageId !== imageId) return;
+      if (!ownsOutgoing()) return interrupted();
       if (typeof value === 'number' && Number.isFinite(value)) {
         bearing = value;
         host.bearing = value;
@@ -77,40 +86,49 @@ export async function transitionFullscreen<View>(host: FullscreenTransitionHost<
 
       host.detachViewerTools();
       outgoing.remove();
-      await wait(100);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if ((error as { name?: string }).name !== 'CancelMapillaryError' && !message.includes('aborted')) {
         console.warn('Error removing viewer:', error);
       }
     }
+    if (host.viewer !== outgoing) return interrupted();
     host.viewer = null;
+    await wait(100);
+    if (!host.isCurrent() || host.viewer || host.imageId !== imageId) return interrupted();
   }
 
   // React owns this callback. The toggle promise completes after scheduling it.
   host.commitLayout(entering, async () => {
     await wait(50);
+    if (!host.isCurrent() || host.fullscreen !== entering) return;
+    // The minimap belongs to the layout even if a cold-start selection
+    // has already supplied a viewer or is still resolving its image.
+    if (entering) {
+      setTimeout(() => {
+        if (host.isCurrent() && host.fullscreen) host.createMinimap();
+      }, 300);
+    }
     const container = host.container;
-    if (container && imageId) {
+    if (container && imageId && host.imageId === imageId && !host.viewer) {
       host.createViewer(container, imageId);
+      const replacement = host.viewer;
+      const ownsLayout = () => host.isCurrent() && host.viewer === replacement && host.fullscreen === entering;
       host.bearing = bearing;
       host.bindViewer();
       if (location) host.restoreMapFeedback(location, bearing);
       host.restoreViewerTools(imageId, center);
 
-      if (host.fullscreen) {
-        setTimeout(() => {
-          if (host.fullscreen) host.createMinimap();
-        }, 300);
-      }
-
       const view = host.fullscreen ? undefined : host.mapView;
       if (view && location) {
         await wait(200);
-        await host.centerMap(view, location);
-        host.reportMapCentered(location);
+        const canCenter = () => ownsLayout() && host.imageId === imageId && host.mapView === view;
+        if (canCenter()) {
+          await host.centerMap(view, location);
+          if (canCenter()) host.reportMapCentered(location);
+        }
       }
     }
-    if (!host.fullscreen) host.finishExit();
+    if (host.isCurrent() && !host.fullscreen) host.finishExit();
   });
 }

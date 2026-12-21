@@ -23,7 +23,21 @@ test('registration, revised shaders, initial ENU/RGBA uploads and GL operation o
 test('color bands, ground threshold and live height/calibration inputs retain every upload',()=>{for(const groundHeight of [0,1.5,3])compare(h=>{h.w.addViewerPointCloudRenderer({points},'image');h.w.state.pointCloudColorMode='elevation';h.owner.updateColors();h.w._baseAlt=2;h.w._nudgeZ=.25;h.w._groundMode=true;h.owner.updateColors();h.w.state.pointCloudColorMode='rgb';h.owner.updateColors()},{groundHeight})});
 test('highlight, invalid indices, lasso flags and crop-reset buffers preserve point index space',()=>{compare(h=>{h.w.addViewerPointCloudRenderer({points},'image');h.owner.setHighlight(3);assert.equal(h.selected(),3);h.owner.updateLasso([0,3,-1,100]);h.owner.updatePoints(points.slice(2,5));h.owner.setHighlight(99);h.owner.setHighlight(-1);h.owner.updateLasso([])})});
 test('reference changes and camera renders preserve matrices, draw ordering and highlighting',()=>{compare(h=>{h.w.addViewerPointCloudRenderer({points},'image');h.owner.setHighlight(2);h.callback.onReference(h.w.mapillaryViewer,{lng:-5,lat:7,alt:8});const view=new Float32Array(16).fill(2),projection=new Float32Array(16).fill(3);h.callback.render(h.gl,view,projection);const snapshot=h.projection();assert.equal(snapshot.viewMatrix[0],2);view.fill(99);projection.fill(99);assert.equal(snapshot.viewMatrix[0],2);assert.equal(snapshot.projectionMatrix[0],3);assert.equal(snapshot.reference.alt,8)})});
-test('updates before SDK onAdd retain no-op behavior and preserve the original point array',()=>{compare(h=>{h.w.addViewerPointCloudRenderer({points},'image');assert.equal(h.ready(),false);h.owner.updatePoints(points.slice(0,1));h.owner.updateColors();h.owner.updateLasso([0]);h.owner.setHighlight(1);h.callback.onAdd(h.w.mapillaryViewer,h.w.mapillaryViewer.reference,h.gl);assert.equal(h.callback._vertexCount,points.length)},{add:false})});
+test('hover before SDK onAdd uploads the selected ENU point on first draw',()=>{
+ const h=setup('working',{add:false});
+ h.run(()=>{
+   h.w.addViewerPointCloudRenderer({points},'image');
+   assert.equal(h.ready(),false);
+   h.owner.updatePoints(points.slice(0,1));
+   h.owner.updateColors();h.owner.updateLasso([0]);h.owner.setHighlight(1);
+   h.callback.onAdd(h.w.mapillaryViewer,h.w.mapillaryViewer.reference,h.gl);
+   assert.equal(h.callback._vertexCount,points.length);
+   assert.equal(h.calls.length,points.length+1);
+   assert.deepEqual(h.calls.at(-1).slice(0,3),[points[1].rawLon,points[1].rawLat,points[1].alt]);
+   h.owner.setHighlight(points.length);
+   assert.equal(h.selected(),-1);
+ });
+});
 test('empty cloud render path preserves matrix snapshots and skips drawing',()=>{compare(h=>{h.w.addViewerPointCloudRenderer({points:[]},'image');h.callback.render(h.gl,new Float32Array(16),new Float32Array(16));assert(h.projection());assert.equal(h.trace.filter(x=>x[0]==='drawArrays').length,0)})});
 test('same-view replacement and repeated detach preserve original GL cleanup and warning behavior',()=>{compare(h=>{h.w.addViewerPointCloudRenderer({points},'image');h.w.addViewerPointCloudRenderer({points:points.slice(0,2)},'image2');h.w.removeViewerPointCloudRenderer();h.w.removeViewerPointCloudRenderer();assert.equal(h.viewers[0].adds,2);assert.equal(h.viewers[0].removes,2);assert.equal(h.ready(),false)})});
 test('add failure does not claim active registration; removal failure remains best effort',()=>{compare(h=>{h.w.mapillaryViewer.throwAdd=true;h.w.addViewerPointCloudRenderer({points},'image');assert.equal(h.owner,null);h.w.mapillaryViewer.throwAdd=false;h.w.addViewerPointCloudRenderer({points},'image');h.w.mapillaryViewer.throwRemove=true;h.w.removeViewerPointCloudRenderer();h.w.removeViewerPointCloudRenderer();assert.equal(h.ready(),false)})});

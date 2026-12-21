@@ -35,3 +35,36 @@ test('warning callback failure retains propagation',()=>assert.equal(compare({fa
 test('token is read after copying the active layers',()=>{const r=compare({late:true});const style=r.result.at(-1).style;assert(Object.values(style.sources)[0].tiles[0].endsWith('access_token=late-token'));});
 test('native point context and style IDs retain original values',()=>{const r=compare({active:[false,false,false]}),coverage=r.result[0];const image=coverage.style.layers.find(l=>l.type==='circle');assert.equal(image.paint['circle-opacity'],1);assert.equal(image.paint['circle-stroke-opacity'],1);assert.equal(image.paint['circle-radius'],2);});
 test('map insertion and tracking reordering stay after construction and readiness',()=>{const ready=source.lastIndexOf('if (!current() || this.minimapView !== view || view.destroyed) return;',a),remove=source.indexOf('minimap.remove(this.minimapGraphicsLayer)',b),add=source.indexOf('minimap.add(this.minimapGraphicsLayer)',remove),track=source.indexOf('this.updateMinimapTracking()',add);assert(ready>0&&ready<a&&remove>b&&add>remove&&track>add);});
+
+test('the existing context follows the selected native sequence across playback and tile boundaries',async()=>{
+ const changes=[];
+ let select;
+ const main={style:{layers:[
+   {id:'roads',filter:['all',['==','kind','road'],['!in','id','old']]},
+   {id:'roads-sequence-blue',filter:['in','id','old']}
+ ]}};
+ const result=buildMinimapLayers({
+   mainLayers:{includes:l=>l===main},coverage:()=>main,trafficSigns:()=>null,objects:()=>null,
+   accessToken:()=>'',warn:assert.fail,
+   selection:{id:'A',bind:fn=>{select=fn;}},
+   VectorTileLayer:class {
+     constructor(options){Object.assign(this,options);}
+     when(){return Promise.resolve();}
+     setStyleLayer(style){changes.push(style);}
+   }
+ });
+ assert.equal(result.length,2);
+ assert.deepEqual(main.style.layers[0].filter,['all',['==','kind','road'],['!in','id','old']]);
+ assert.deepEqual(result[0].style.layers,[{id:'roads',filter:['==','kind','road']}]);
+ const layers=result[1].style.layers;
+ assert.deepEqual(layers.slice(-2).map(l=>l.filter),[['in','id','A'],['in','sequence_id','A']]);
+ select('B');select('C');
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(changes.map(l=>l.filter),[['in','id','C'],['in','sequence_id','C']]);
+ select('C');
+ assert.equal(changes.length,2);
+ select(null);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(changes.length,4);
+ assert.ok(changes.slice(-2).every(l=>l.filter[2]===''));
+});

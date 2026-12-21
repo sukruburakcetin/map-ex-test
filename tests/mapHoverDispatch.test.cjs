@@ -169,3 +169,50 @@ for(const [zoom,step,expected] of [[16,1,70],[16,6,120],[16,10,undefined],[16,20
   await f.drain();await flush();
   assert.deepEqual(delays,[expected]);
  });
+
+const cloudHit={layer:{id:'point-cloud-layer'},graphic:{attributes:{originalIndex:7,pointIndex:2,ObjectID:801}}};
+test('cloud hover uses confirmed point and one native redraw per change',async()=>{
+ const hits=[cloudHit],f=fixture(false,{hits});let draws=0;
+ f.w.mapillaryViewer.triggerRerender=()=>draws++;
+ f.w._pointCloudMapLayer.resolveHoverIndex=()=>4;
+ for(let i=0;i<2;i++){f.move();await f.drain();}
+ assert.equal(f.w._pointCloudViewerRenderer.selectedIndex,4);
+ assert.equal(draws,1);
+ hits.length=0;f.move();await f.drain();
+ assert.equal(draws,2);
+ assert.equal(f.events.filter(e=>e[0]==='resize').length,0);
+});
+for(const superseded of [false,true])test('cloud edit replay respects pointer ownership '+superseded,async()=>{
+ const f=fixture(false,{hits:[]}), layer=f.w._pointCloudMapLayer;
+ let resolve;
+ layer.updating=true;
+ layer.pending=new Promise(r=>resolve=r);
+ f.move();await f.drain();
+ if(superseded)f.w._turboHoverPickAbort.abort();
+ let retries=0;
+ f.w.hitTestHoverLayers=async()=>{retries++;return {results:[cloudHit]};};
+ layer.updating=false;resolve();await flush();
+ assert.equal(retries,superseded?0:1);
+ assert.equal(f.w._pointCloudViewerRenderer.selectedIndex,superseded?-1:2);
+});
+test('edit settlement during the original SDK hit requires a fresh cloud hit',async()=>{
+ const f=fixture(false,{heldSDK:true}),layer=f.w._pointCloudMapLayer;
+ layer.updating=true;layer.pending=Promise.resolve();
+ f.move();const work=f.take();await flush();
+ layer.updating=false;
+ let retries=0;
+ f.w.hitTestHoverLayers=async()=>{retries++;return {results:[cloudHit]};};
+ f.sdk.resolve({results:[]});await work;await flush();
+ assert.equal(retries,1);
+ assert.equal(f.w._pointCloudViewerRenderer.selectedIndex,2);
+});
+
+test('3D ring follows the existing hit and clears on leave without changing selection',async()=>{
+ const f=fixture(false,{hits:[cloudHit]}), events=[];
+ f.view.type='3d';
+ f.w._pointCloudMapLayer.showHover=i=>events.push(i);
+ f.w._pointCloudMapLayer.clearHover=()=>events.push('clear');
+ f.move();await f.drain();
+ f.container.dispatchEvent(new Event('mouseleave'));
+ assert.deepEqual(events,[2,'clear']);
+});

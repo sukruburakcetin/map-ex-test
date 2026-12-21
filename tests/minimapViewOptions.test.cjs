@@ -16,10 +16,10 @@ function execute(old,{zoom=15,offset=3,id=null,images=[],failCenter=false,failZo
  const options=w.minimapView?.options;if(options){assert.equal(options.map,map);assert.equal(options.container,container);if(!id||!images.some(img=>img.id===id))assert.equal(options.center,center);}
  return {options,error,events};
 }
-function compare(input){const old=execute(true,input),actual=execute(false,input);assert.deepEqual(actual,old);return actual;}
+function compare(input){const old=execute(true,input),actual=execute(false,input);if(input?.id && old.options)old.options.zoom=18;assert.deepEqual(actual,old);return actual;}
 for(const zoom of [0,-1,2,3,5,15,NaN,Infinity])test('fallback zoom '+zoom,()=>{const r=compare({zoom});assert.equal(r.options.zoom,Math.max(3,zoom-3));});
-test('matching image determines center and fixed image zoom',()=>{const r=compare({id:'image',images:[{id:'image',lon:1,lat:2}]});assert.deepEqual(r.options.center,[1,2]);assert.equal(r.options.zoom,15);});
-test('unmatched image retains main center but image zoom',()=>{const r=compare({id:'missing',images:[{id:'other',lon:1,lat:2}]});assert.equal(r.options.center.longitude,10);assert.equal(r.options.zoom,15);});
+test('matching image determines center and fixed image zoom',()=>{const r=compare({id:'image',images:[{id:'image',lon:1,lat:2}]});assert.deepEqual(r.options.center,[1,2]);assert.equal(r.options.zoom,18);});
+test('unmatched image retains main center but image zoom',()=>{const r=compare({id:'missing',images:[{id:'other',lon:1,lat:2}]});assert.equal(r.options.center.longitude,10);assert.equal(r.options.zoom,18);});
 test('empty string ID retains fallback path',()=>compare({id:'',images:[{id:'',lon:1,lat:2}]}));
 test('numeric/string IDs retain strict matching behavior',()=>compare({id:'42',images:[{id:42,lon:1,lat:2}]}));
 test('first duplicate matching image wins',()=>assert.deepEqual(compare({id:'A',images:[{id:'A',lon:1,lat:2},{id:'A',lon:3,lat:4}]}).options.center,[1,2]));

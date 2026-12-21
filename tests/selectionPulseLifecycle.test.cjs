@@ -55,6 +55,7 @@ function setup(type = '2d') {
   w.ensureImageViewer = () => {}; w.checkForTimeTravel = () => {}; w.updateNativeSequenceSelection = () => {};
   w.refreshSequenceMarkerWindow = w.showCachedSequencePreview = w.refreshLocalSequence = async () => {};
   w.updateProfileIndicator = () => {}; w.renderLiveSequenceLine = async () => events.push('route-ready');
+  w.syncMinimapMount = () => w.createMinimap();
   w.stateCallbacks = [];
   w.setState = (patch, callback) => { const next = typeof patch === 'function' ? patch(w.state) : patch; if (next) Object.assign(w.state, next); const work = callback?.(); if (work?.then) w.stateCallbacks.push(work); };
   w.mapillaryViewer = { moveTo: id => { const wait = deferred(); moves.set(id, wait); return wait.promise; }, getBearing: async () => 37, remove: () => events.push('viewer-remove') };
@@ -144,4 +145,161 @@ test('fullscreen restoration ignores a different image on the replacement viewer
   viewer.events.get('image')[1]({ image: { id: 'different-image' } });
   assert.equal(viewer.center, null);
   assert.equal(viewer.events.get('image').length, 1);
+});
+
+function holdLayout(w) {
+  const update = w.setState;
+  let restore;
+  w.setState = (patch, callback) => {
+    update(patch);
+    if (callback) restore = callback;
+  };
+  return () => restore();
+}
+
+for (const tab of ['nearby', 'object']) test('fullscreen commits the correct tray state for ' + tab, async () => {
+  const { w } = setup();
+  Object.assign(w.state, { nearbyStripOpen: true, imageTrayTab: tab });
+  const pins = [];
+  w.highlightNearbyPin = pin => pins.push(pin);
+  await w.toggleFullscreen();
+  await Promise.all(w.stateCallbacks);
+  assert.deepEqual(pins, tab === 'nearby' ? [null] : []);
+  assert.equal(w.state.nearbyStripOpen, tab === 'object');
+  assert.equal(w.state.imageId, 'old-image');
+});
+
+test('late layout callback cannot overwrite a newer viewer for the same image', async () => {
+  const { w } = setup();
+  const restore = holdLayout(w);
+  await w.toggleFullscreen();
+  const next = w.mapillaryViewer = new Viewer({});
+  await restore();
+  assert.equal(w.mapillaryViewer, next);
+});
+
+test('late layout callback cannot reopen a superseded capture', async () => {
+  const { w } = setup();
+  const restore = holdLayout(w);
+  await w.toggleFullscreen();
+  w.state.imageId = 'next';
+  await restore();
+  assert.equal(w.mapillaryViewer, null);
+});
+
+test('exit overtaking delayed entry creates only one embedded viewer', async () => {
+  const { w } = setup();
+  const entry = holdLayout(w);
+  const start = newViewerEvents.length;
+  await w.toggleFullscreen();
+  const exit = holdLayout(w);
+  await w.toggleFullscreen();
+  await entry();
+  await exit();
+  assert.equal(w.state.isFullscreen, false);
+  assert.equal(newViewerEvents.length - start, 1);
+});
+
+test('teardown invalidation blocks pending fullscreen restoration', async () => {
+  const { w } = setup();
+  const restore = holdLayout(w);
+  await w.toggleFullscreen();
+  w._fullscreenTransition = undefined;
+  await restore();
+  assert.equal(w.mapillaryViewer, null);
+});
+
+test('exit does not remove a viewer adopted while the minimap closes', async () => {
+  const { w } = setup();
+  w.state.isFullscreen = true;
+  w.minimapView = {};
+  const pending = w.toggleFullscreen();
+  const replacement = w.mapillaryViewer = new Viewer({});
+  await pending;
+  await Promise.all(w.stateCallbacks);
+  assert.equal(w.mapillaryViewer, replacement);
+});
+
+for (const scenario of ['pending image','replacement viewer','changed capture']) {
+  test('fullscreen still requests a minimap with ' + scenario, async () => {
+    const { w } = setup();
+    let requests = 0;
+    w.createMinimap = () => requests++;
+    if (scenario === 'pending image') w.state.imageId = null;
+    const restore = holdLayout(w);
+    await w.toggleFullscreen();
+    if (scenario === 'replacement viewer') w.mapillaryViewer = new Viewer({});
+    if (scenario === 'changed capture') w.state.imageId = 'new';
+    await restore();
+    await flush();
+    assert.equal(requests, 1);
+  });
+}
+
+test('exit retires a pending minimap mount before its modules can attach',async()=>{
+  const {w}=setup();
+  w.state.isFullscreen=true;
+  w._minimapMount={container:{},owner:w.state.jimuMapView};
+  w.destroyMinimap=()=>{ w._minimapMount=undefined; };
+  await w.toggleFullscreen();
+  await Promise.all(w.stateCallbacks);
+  assert.equal(w._minimapMount,undefined);
+  assert.equal(w.state.isFullscreen,false);
+});
+
+test('playback advancing during minimap shutdown exits on the latest capture',async()=>{
+  const {w}=setup();
+  w.state.isFullscreen=true;
+  w.minimapView={};
+  const pending=w.toggleFullscreen();
+  w.state.imageId='next';
+  await pending;
+  await Promise.all(w.stateCallbacks);
+  assert.equal(w.state.isFullscreen,false);
+  assert.equal(w.mapillaryViewer.options.imageId,'next');
+});
+
+test('a new viewer interrupting exit keeps fullscreen minimap demand',async()=>{
+  const {w}=setup();
+  w.state.isFullscreen=true;
+  w.minimapView={};
+  const pending=w.toggleFullscreen();
+  const replacement=w.mapillaryViewer=new Viewer({});
+  await pending;
+  assert.equal(w.mapillaryViewer,replacement);
+  assert.equal(w.state.isFullscreen,true);
+  assert.equal(w._minimapRequested,true);
+});
+
+test('20 fullscreen cycles across 2D and 3D retain one viewer and release every minimap',async()=>{
+  const {w,view}=setup();
+  let maps=0, released=0;
+  const live=new Set([w.mapillaryViewer]);
+  w.createMinimap=()=>{
+    assert.equal(w.minimapView,null);
+    w.minimapView={};
+    maps++;
+  };
+  w.minimapView=null;
+  w.destroyMinimap=()=>{assert.ok(w.minimapView); w.minimapView=null; released++;};
+  for(let i=0;i<40;i++){
+    const entering=i%2===0;
+    const previous=w.mapillaryViewer;
+    previous.getBearing=async()=>i;
+    previous.getCenter=async()=>[0.2,0.6];
+    previous.getImage=async()=>({id:w.state.imageId});
+    previous.remove=()=>assert.ok(live.delete(previous));
+    w.state.jimuMapView={view:{...view,type:Math.floor(i/2)%2?'3d':'2d'}};
+    await w.toggleFullscreen();
+    await Promise.all(w.stateCallbacks.splice(0));
+    await flush();
+    assert.equal(w.state.isFullscreen,entering);
+    assert.equal(live.size,0);
+    live.add(w.mapillaryViewer);
+    assert.equal(w.mapillaryViewer.options.imageId,w.state.imageId);
+    assert.equal(maps-released,Number(entering));
+    assert.equal(w._lastBearing,i);
+  }
+  assert.equal(released,20);
+  assert.equal(live.size,1);
 });

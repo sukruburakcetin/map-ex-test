@@ -24,10 +24,10 @@ test('new frames move existing dot/cone and trigger one navigation per ID',()=>{
  f.w._liveSequenceFrames.current={id:'B',lon:3,lat:4};f.w.state.imageId='B';f.w.updateMinimapTracking();f.w.updateMinimapTracking();
  assert.equal(f.graphics.length,2);assert.equal(f.moves.length,2);assert.equal(f.w._minimapFrameDot,dot);assert.notEqual(dot.geometry,point);assert.equal(dot.geometry.longitude,3);assert.deepEqual(f.moves[1].properties.center,[3,4]);assert.deepEqual(f.moves[1].options,{animate:false});
 });
-test('unchanged sequence geometry is retained; changed geometry replaces only its line',()=>{
+test('unchanged sequence geometry is retained; changed geometry updates the line in place',()=>{
  const f=fixture(),first={id:'geometry-1'};f.w._liveSequenceLine={sequenceId:'S',geometry:first};f.w.updateMinimapTracking();const line=f.w._minimapSequenceLine;
  for(let i=0;i<5;i++)f.w.updateMinimapTracking();assert.equal(f.graphics.length,3);assert.equal(f.w._minimapSequenceLine,line);
- const next={id:'geometry-2'};f.w._liveSequenceLine={sequenceId:'S',geometry:next};f.w.updateMinimapTracking();assert.equal(f.graphics.length,4);assert(!f.layer.items.includes(line));assert.equal(f.w._minimapSequenceLine.geometry,next);assert.deepEqual(f.events.at(-1),['reorder','simple-line',0]);
+ const next={id:'geometry-2'};f.w._liveSequenceLine={sequenceId:'S',geometry:next};f.w.updateMinimapTracking();assert.equal(f.graphics.length,3);assert(f.layer.items.includes(line));assert.equal(f.w._minimapSequenceLine,line);assert.equal(f.w._minimapSequenceLine.geometry,next);assert.deepEqual(f.events.at(-1),['reorder','simple-line',0]);
 });
 test('mismatched sequence removes the stale line and preserves frame graphics',()=>{
  const f=fixture();f.w._liveSequenceLine={sequenceId:'S',geometry:{}};f.w.updateMinimapTracking();f.w.state.sequenceId='other';f.w.updateMinimapTracking();assert.equal(f.w._minimapSequenceLine,null);assert.equal(f.layer.items.length,2);assert.equal(f.graphics.length,3);
@@ -40,7 +40,7 @@ for(const reason of ['not-ready','no-layer','no-view','sdk-not-ready','destroyed
  if(reason==='not-ready')f.w._minimapReady=false;if(reason==='no-layer')f.w.minimapGraphicsLayer=null;if(reason==='no-view')f.w.minimapView=null;if(reason==='sdk-not-ready')f.view.ready=false;if(reason==='destroyed')f.view.destroyed=true;if(reason==='no-modules')f.w.ArcGISModules=null;if(reason==='no-id')f.w.state.imageId=null;if(reason==='no-image')f.w._liveSequenceFrames.current=null;
  f.w.updateMinimapTracking();assert.equal(f.graphics.length,0);assert.equal(f.moves.length,0);assert.equal(f.cones.length,0);assert.equal(f.w._minimapFrameId,null);
 });
-for(const [zoom,expected] of [[0,15],[NaN,15],[-1,14],[14,14],[16,16],[20,18]])test('zoom '+zoom+' retains navigation clamp '+expected,()=>{const f=fixture();f.view.zoom=zoom;f.w.updateMinimapTracking();assert.equal(f.moves[0].properties.zoom,expected);});
+for(const [zoom,expected] of [[0,0],[NaN,18],[-1,18],[14,14],[16,16],[20,20],[21,20],[Infinity,18],[0.5,0.5]])test('zoom '+zoom+' retains valid zoom or falls back to '+expected,()=>{const f=fixture();f.view.zoom=zoom;f.w.updateMinimapTracking();assert.equal(f.moves[0].properties.zoom,expected);});
 for(const reason of ['abort','other','changed-view','destroyed'])test('navigation rejection '+reason+' retains warning guard',async()=>{
  const f=fixture();f.w.updateMinimapTracking();const error=new Error('navigation failed');if(reason==='abort')error.name='AbortError';if(reason==='changed-view')f.w.minimapView={};if(reason==='destroyed')f.view.destroyed=true;f.moves[0].reject(error);await flush();assert.equal(f.warnings.length,reason==='other'?1:0);if(reason==='other')assert.equal(f.warnings[0][1],error);
 });
@@ -52,3 +52,22 @@ test('teardown clears before destroying view/layer and blocks reentrant tracking
 test('frame lookup falls back to live cache before stored sequence images',()=>{const f=fixture();f.w._liveSequenceFrames.current=null;f.w._liveSequenceFrames.find=()=>({id:'cache',lon:5,lat:6});f.w.state.sequenceImages=[{id:'A',lon:7,lat:8}];f.w.updateMinimapTracking();assert.deepEqual(f.moves[0].properties.center,[5,6]);});
 test('stored sequence fallback retains string-normalized ID lookup',()=>{const f=fixture();f.w._liveSequenceFrames.current=null;f.w.state.imageId='42';f.w.state.sequenceImages=[{id:42,lon:7,lat:8}];f.w.updateMinimapTracking();assert.deepEqual(f.moves[0].properties.center,[7,8]);});
 test('missing/nonfinite bearing retains zero fallback',()=>{const f=fixture();f.w._lastBearing=NaN;f.w.updateMinimapTracking();assert.deepEqual(f.cones[0],[1,2,0,30,60]);});
+
+test('hidden minimap skips bearing and frame work until resumed at the latest frame',()=>{
+  const f=fixture(), w=f.w;
+  w.updateMinimapTracking();
+  w.state.showMinimap=false;
+  for(let i=1;i<=100;i++){
+    w._lastBearing=i;
+    w.state.imageId=String(i);
+    w._liveSequenceFrames.current={id:String(i),lon:i,lat:1};
+    w.updateMinimapTracking();
+  }
+  assert.equal(f.cones.length,1);
+  assert.equal(f.moves.length,1);
+  w.state.showMinimap=true;
+  w.updateMinimapTracking();
+  assert.equal(f.cones.length,2);
+  assert.equal(f.moves.length,2);
+  assert.deepEqual(f.moves.at(-1).properties.center,[100,1]);
+});

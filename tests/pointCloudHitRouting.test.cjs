@@ -31,3 +31,11 @@ test('missing renderer or viewer preserves hit consumption and miss navigation',
 test('center completion reads replacement viewer and contains cleared-viewer errors',async()=>{for(const clear of [false,true])await compare(async h=>{h.click([hit()]);h.w.mapillaryViewer=clear?null:{setCenter:c=>h.trace.push(['setCenter','replacement',c])};h.center.resolve([.3,.7]);await flush();assert.equal(h.trace.some(x=>x[0]==='setCenter'),!clear)},{hold:true})});
 test('center rejection stays silent and synchronous resize failure retains outer-handler propagation',async()=>{await compare(async h=>{h.click([hit()]);h.center.reject(Error('viewer offline'));await flush();assert.equal(h.trace.length,3)},{hold:true});await compare(async h=>{h.throwResize();assert.throws(()=>h.click([hit()]),{message:'resize failed'});await flush();assert(!h.trace.some(x=>x[0]==='navigate'))})});
 test('measurement state callback retains live update target and borrowed point data stays unmodified',async()=>{await compare(async h=>{h.w.state.isMeasureMode=true;const before=structuredClone(h.points);h.points.forEach(Object.freeze);h.click([hit()]);h.w.updateMeasurementGraphics=()=>h.trace.push(['replacementMeasurement']);h.flushState();assert.equal(h.trace.at(-1)[0],'replacementMeasurement');assert.deepEqual(h.points,before)},{batched:true})});
+
+test('native redraw keeps camera unchanged for point selection and clear',()=>{
+ const h=setup('working');let frames=0;
+ h.viewer.triggerRerender=()=>frames++;
+ h.click([hit()]);h.click([]);
+ assert.equal(frames,2);
+ assert.ok(!h.trace.some(e=>['resize','getCenter','setCenter'].includes(e[0])));
+});

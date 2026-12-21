@@ -45,9 +45,15 @@ export interface MapHoverHost {
   readonly previewStatus: Pick<DelayedHoverStatus, 'begin'> | null;
   readonly nerfHover?: { pick(point: { x: number; y: number }, signal: AbortSignal): Promise<boolean> };
   readonly pendingHover: Pick<PendingCoverageHover<HoverView>, 'begin'> | null;
-  readonly cloudMap: { readonly updating: boolean } | null;
+  readonly cloudMap: {
+    readonly updating: boolean;
+    readonly pending?: Promise<void>;
+    clearHover?(): void;
+    showHover?(index: number, attrs?: Record<string, unknown>, geometry?: any): void;
+    resolveHoverIndex?(attrs: Record<string, unknown>): number;
+  } | null;
   readonly cloudRenderer: { readonly selectedIndex: number; setHighlight(index: number): void } | null;
-  readonly viewer: { resize(): void } | null;
+  readonly viewer: { resize(): void; triggerRerender?(): void } | null;
   readonly tilePlacesOwner: Places | null;
   clearTurboHoverDetails(): void;
   clearTurboHover(): void;
@@ -150,8 +156,10 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
   let hoverHitTestTimeout: ReturnType<typeof setTimeout> | null = null;
 
   const diagnostics = panDiagnostics(view);
+  let disposed = false;
   let suspended = false;
   const suspend = () => {
+    host.cloudMap?.clearHover?.();
     if (suspended) return;
     suspended = true;
     if (hoverHitTestTimeout !== null) clearTimeout(hoverHitTestTimeout);
@@ -205,6 +213,7 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
   host.hoverResume = hoverResume;
   if (mapContainer) {
     const onMapLeave = () => {
+      host.cloudMap?.clearHover?.();
       host.forgetPointer?.();
       hoverResume.leave();
       host.places?.setHover(null);
@@ -257,6 +266,8 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
     host.leaveCleanup = () => {
       host.forgetPointer?.();
       interaction?.remove();
+      disposed = true;
+      if (host.currentView === view) host.cloudMap?.clearHover?.();
       movement?.remove();
       diagnostics?.stop();
       touchHover.dispose();
@@ -325,6 +336,7 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
           const ownsHover = await nerfHover.pick(screenPoint, hoverController.signal);
           if (hoverController.signal.aborted || host.currentView !== view) return;
           if (ownsHover) {
+            host.cloudMap?.clearHover?.();
             host.clearTurboHoverDetails();
             host.places?.setHover(null);
             host.tilePlaces?.cancelHover();
@@ -349,36 +361,47 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
           if (picked) host.updateTurboHover(picked, globalX, globalY, dwellMs, pointerAt);
           else host.clearTurboHoverDetails();
         }).catch(() => { if (!hoverController.signal.aborted && !featureOwnsHover) host.clearTurboHoverDetails(); }).finally(() => { finishPending?.(); finishCoveragePreview?.(); });
+        const startingCloud = host.cloudMap;
+        const startingTask = startingCloud?.pending;
+        const editingAtPick = startingCloud?.updating;
         const check = host.hitTestHoverLayers(view, screenPoint);
         diagnostics?.check(check);
         const hit = await check;
         if (hoverController.signal.aborted || host.currentView !== view) return;
 
         // 1. POINT CLOUD HOVER SYNC (Dual-Hover Feature)
-        const pcHit = hit.results.find((r: any) => {
-          const l = r.layer || (r.graphic && r.graphic.layer);
-          return l && l.id === "point-cloud-layer";
-        });
-
-        if (pcHit && (pcHit as any).graphic && !host.cloudMap?.updating) {
-          const attrs = (pcHit as any).graphic.attributes || {};
-          const rawPointIdx = attrs.pointIndex ?? attrs.pointindex;
-          const rawObjectId = attrs.ObjectID ?? attrs.objectid;
-          const idx = rawPointIdx !== undefined ? rawPointIdx : (rawObjectId || 1) - 1;
-
-          if (host.cloudRenderer && host.cloudRenderer.selectedIndex !== idx) {
-            host.cloudRenderer.setHighlight(idx);
-
-            if (host.viewer) {
-              host.viewer.resize();
-            }
-          }
-        } else {
-          // Clear point cloud highlight if mouse moves off the cloud
-          if (host.cloudRenderer && host.cloudRenderer.selectedIndex !== -1) {
-            host.cloudRenderer.setHighlight(-1);
-            if (host.viewer) host.viewer.resize();
-          }
+        const cloud = host.cloudMap;
+        const syncCloud = (results: any[]) => {
+          const renderer = host.cloudRenderer;
+          if (disposed || (!renderer && !cloud?.showHover)) return;
+          const point = results.find(r => (r.layer || r.graphic?.layer)?.id === "point-cloud-layer");
+          const attrs = point?.graphic?.attributes;
+          const idx = !attrs || cloud?.updating ? -1 : cloud?.resolveHoverIndex
+            ? cloud.resolveHoverIndex(attrs)
+            : attrs.pointIndex ?? attrs.pointindex ?? ((attrs.ObjectID ?? attrs.objectid ?? 0) - 1);
+          if (view.type === "3d") cloud?.showHover?.(idx, attrs, point?.graphic?.geometry);
+          if (!renderer || renderer.selectedIndex === idx) return;
+          renderer.setHighlight(idx);
+          const viewer = host.viewer;
+          if (viewer?.triggerRerender) viewer.triggerRerender();
+          else viewer?.resize();
+        };
+        const stale = cloud !== startingCloud || editingAtPick || cloud?.pending !== startingTask;
+        syncCloud(stale ? [] : hit.results);
+        // Only retry the SDK hit, without restarting coverage, card or detection work.
+        if (cloud?.pending && (stale || cloud.updating) && host.cloudRenderer) {
+          const current = () => !hoverController.signal.aborted && host.currentView === view &&
+            host.cloudMap === cloud;
+          const pending = cloud.pending;
+          void pending.then(async () => {
+            if (!current()) return;
+            // A second filter edit can supersede the first while the pointer rests.
+            const latest = cloud.pending;
+            if (latest !== pending) await latest;
+            if (!current() || cloud.updating || latest !== cloud.pending) return;
+            const replay = await host.hitTestHoverLayers(view, screenPoint);
+            if (current() && !cloud.updating && latest === cloud.pending) syncCloud(replay.results);
+          }).catch(() => { /* Optional hover feedback must not interrupt exploration. */ });
         }
 
         // 2. STANDARD OBJECT / TRAFFIC SIGN HOVER LOGIC

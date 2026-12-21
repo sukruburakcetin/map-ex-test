@@ -21,7 +21,7 @@ export interface PointCloudHitRoutingDependencies<G extends PointCloudHitGeometr
   readSight(): { readonly ready: boolean; place(geometry: G): void } | null;
   placeViewshed(geometry: G): Promise<unknown>;
   readRenderer(): { setHighlight(index: number): void; setPinnedPoint?(point: PointCloudPoint | null): void } | null;
-  readViewer(): { resize(): void; getCenter(): Promise<number[]>; setCenter(center: number[]): void } | null;
+  readViewer(): { triggerRerender?(): void; resize(): void; getCenter(): Promise<number[]>; setCenter(center: number[]): void } | null;
   notifyUpdating(): void;
   highlightMapSelection?(objectId: number | null): void;
 }
@@ -78,7 +78,9 @@ export class PointCloudHitRouting<G extends PointCloudHitGeometry> {
       if (renderer) {
         if (renderer.setPinnedPoint) renderer.setPinnedPoint(d.readResult()?.points[originalIdx] ?? null);
         else renderer.setHighlight(idx);
-        if (d.readViewer()) {
+        const viewer = d.readViewer();
+        if (viewer?.triggerRerender) viewer.triggerRerender();
+        else if (viewer) {
           d.readViewer()!.resize();
           d.readViewer()!.getCenter().then(c => {
             // Keep the original live-viewer read and swallowed refresh failure after getCenter.
@@ -93,7 +95,9 @@ export class PointCloudHitRouting<G extends PointCloudHitGeometry> {
     if (renderer) {
       renderer.setPinnedPoint?.(null);
       renderer.setHighlight(-1);
-      if (d.readViewer()) d.readViewer()!.resize();
+      const viewer = d.readViewer();
+      if (viewer?.triggerRerender) viewer.triggerRerender();
+      else viewer?.resize();
     }
     return false;
   }

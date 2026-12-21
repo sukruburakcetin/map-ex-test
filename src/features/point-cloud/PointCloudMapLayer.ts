@@ -34,6 +34,11 @@ export interface PointCloudMapUpdate<V, R> {
   silent: boolean;
 }
 export interface PointCloudMapDependencies<L, V, R> {
+  createHoverMarker?(view: V, layer: L): {
+    show(geometry: PointCloudFeature['geometry']): void;
+    hide(): void;
+    destroy(): void;
+  };
   createLayer(properties: Record<string, unknown>): L;
   attachLayer?(map: NonNullable<V['map']>, layer: L): void;
   detachLayer?(map: NonNullable<V['map']>, layer: L): void;
@@ -64,6 +69,48 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
   private indexByOriginal = new Map<number, number>();
   private viewerObjectIds: number[] = [];
 
+  private marker?: ReturnType<NonNullable<PointCloudMapDependencies<L, V, R>['createHoverMarker']>>;
+  private hoverId: number | null = null;
+  private pinnedId: number | null = null;
+
+  setSelectedObjectId(id: number | null): void {
+    this.pinnedId = id;
+    if (id === this.hoverId) this.clearHover();
+  }
+
+  clearHover(): void {
+    if (this.hoverId === null) return;
+    this.hoverId = null;
+    this.marker?.hide();
+  }
+
+  private releaseMarker(): void {
+    this.hoverId = this.pinnedId = null;
+    this.marker?.destroy();
+    this.marker = undefined;
+  }
+
+  showHover(index: number, attrs?: Record<string, unknown>, hitGeometry?: PointCloudFeature['geometry']): void {
+    const view = this.currentView, layer = this.currentLayer;
+    const id = this.viewerObjectIds[index];
+    if (!view || view.destroyed || view.map !== this.currentMap || this.dependencies.readView() !== view ||
+        !layer || layer.destroyed || layer.visible === false || this.editing || !Number.isFinite(id) ||
+        id === this.pinnedId) return this.clearHover();
+    if (this.hoverId === id) return;
+    const original = attrs?.originalIndex ?? attrs?.originalindex;
+    const geometry = typeof original === 'number' ? this.features.get(original + 1)?.geometry : hitGeometry;
+    if (!geometry) return this.clearHover();
+    try {
+      this.marker ??= this.dependencies.createHoverMarker?.(view, layer);
+      if (!this.marker) return;
+      this.marker.show(geometry);
+      this.hoverId = id;
+    } catch {
+      // An unavailable scene overlay must never interrupt photo hover.
+      this.clearHover();
+    }
+  }
+
   /** Bind live host readers and SDK operations once; do not pass the Widget itself. */
   constructor(private readonly dependencies: PointCloudMapDependencies<L, V, R>) {}
 
@@ -79,19 +126,35 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
   get pending(): Promise<void> { return this.task; }
 
   /** Mark the scene busy before synchronous feature preparation, preserving hover gating. */
-  beginUpdate(): number { this.editing = true; return ++this.request; }
+  beginUpdate(): number { this.clearHover(); this.editing = true; return ++this.request; }
 
   /** Reject queued work on view transfer without changing layer/index identity yet.
    * In-flight applyEdits cannot be aborted; confirmation reconciliation still uses
    * the live layer/result/view predicate, exactly as before this extraction.
    */
-  invalidate(): void { ++this.request; }
+  invalidate(): void { this.releaseMarker(); ++this.request; }
 
   /** Resolve filtered viewer indices to confirmed SDK ObjectIDs; omit unconfirmed points.
    * originalIndex + 1 is a logical ID, while an assigned ObjectID may differ.
    */
   objectIds(indices: readonly number[]): number[] {
     return indices.map(index => this.viewerObjectIds[index]).filter(Number.isFinite);
+  }
+
+  /** ObjectIDs are assigned by ArcGIS. A filtered index can change during an edit. */
+  resolveHoverIndex(attrs: Record<string, unknown>): number {
+    if (this.editing) return -1;
+    const original = attrs.originalIndex ?? attrs.originalindex;
+    const objectId = attrs.ObjectID ?? attrs.objectid ?? attrs.OBJECTID;
+    const filtered = attrs.pointIndex ?? attrs.pointindex;
+    let index: number;
+    if (typeof original === 'number') index = this.indexByOriginal.get(original + 1) ?? -1;
+    else if (typeof filtered === 'number') index = filtered;
+    else if (typeof objectId === 'number') index = this.viewerObjectIds.indexOf(objectId);
+    else return -1;
+    const confirmed = this.viewerObjectIds[index];
+    return Number.isInteger(index) && Number.isFinite(confirmed) &&
+      (objectId == null || objectId === confirmed) ? index : -1;
   }
 
   /** Replace/reuse a layer, then serialize delete/update/add edits in 5,000-point chunks.
@@ -109,6 +172,7 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
     layer.legendEnabled = false;
     this.dependencies.onSummary(result, features.length);
     if (!reuse) {
+      this.releaseMarker();
       if (this.currentLayer) { this.detachLayer(this.currentLayer); this.currentLayer.destroy(); }
       if (this.dependencies.attachLayer) this.dependencies.attachLayer(map, layer);
       else map.add(layer);

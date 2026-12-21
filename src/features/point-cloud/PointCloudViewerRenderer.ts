@@ -357,7 +357,7 @@ export class PointCloudViewerRenderer {
 
       /** Retain the selected filtered-array index and update its separate position buffer. */
       setHighlight(index: number) {
-        this._selectedIndex = index;
+        this._selectedIndex = this._points[index] ? index : -1;
         this.updateHighlightBuffer();
       },
 
@@ -437,6 +437,9 @@ export class PointCloudViewerRenderer {
         this._highlightBuffer = gl.createBuffer()!;
         gl.bindBuffer(gl.ARRAY_BUFFER, this._highlightBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 0]), gl.DYNAMIC_DRAW);
+
+        // A map hit may precede the SDK's first GL frame.
+        if (this._selectedIndex >= 0) this.updateHighlightBuffer();
 
         this._lassoBuffer = gl.createBuffer()!;
         gl.bindBuffer(gl.ARRAY_BUFFER, this._lassoBuffer);

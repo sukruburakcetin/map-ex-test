@@ -45,10 +45,10 @@ const components = {
   ...load(root + '/src/features/imagery/ImageTray.tsx')
 };
 const sharedStyles = load(root + '/src/utils/styles.ts');
-const names = ['appearanceStyle','jsx', 'React', 'Icons', 'OwnedMessage', 'ImageryLoading', 'FullscreenControls', 'glassStyles', 'fullscreenOverlayStyle', 'getMinimapContainerStyle', 'children', 'viewerArea', 'fullscreenImage', ...Object.keys(components)];
+const names = ['appearanceStyle','jsx', 'React', 'Icons', 'OwnedMessage', 'ImageryLoading', 'FullscreenControls', 'glassStyles', 'fullscreenOverlayStyle', 'getMinimapContainerStyle', 'children', 'viewerArea', 'fullscreenImage', 'summary', ...Object.keys(components)];
 function evaluate(expression, owner, image) {
   const module = { exports: {} };
-  const values = [{},jsx, { Fragment: 'Fragment' }, Icons, OwnedMessage, ImageryLoading, FullscreenControls, sharedStyles.glassStyles, sharedStyles.fullscreenOverlayStyle, sharedStyles.getMinimapContainerStyle, 'content', 'content', image, ...Object.values(components)];
+  const values = [{},jsx, { Fragment: 'Fragment' }, Icons, OwnedMessage, ImageryLoading, FullscreenControls, sharedStyles.glassStyles, sharedStyles.fullscreenOverlayStyle, sharedStyles.getMinimapContainerStyle, 'content', 'content', image, owner.summary, ...Object.values(components)];
   new Function(...names, 'exports', compile('export function render() { return (' + expression + '); }'))(...values, module.exports);
   return module.exports.render.call(owner);
 }
@@ -188,4 +188,34 @@ test('presentation allows only the fullscreen layout observer and no requests or
   for (const file of ['src/components/ViewerSurface.tsx', 'src/components/FullscreenViewer.tsx', 'src/features/imagery/ImageTray.tsx']) {
     const source = fs.readFileSync(root + '/' + file, 'utf8'); assert(!/\b(?:fetch|setTimeout|setInterval|useEffect|createPortal)\s*\(/.test(source)); assert.equal((source.match(/useLayoutEffect\(/g)||[]).length, file.endsWith('FullscreenViewer.tsx')?1:0); assert(!/style=\{\{/.test(source));
   }
+});
+
+for (const [showMinimap, minimapExpanded] of [[false,false],[true,false],[true,true]]) {
+  for (const hideInfoBox of [true,false]) {
+    test(`fullscreen contributor visibility map=${showMinimap} expanded=${minimapExpanded} hidden=${hideInfoBox}`, () => {
+      const { current } = compare('fullscreen', { showMinimap, minimapExpanded }, w => {
+        w.props.config.hideInfoBox = hideInfoBox;
+        w.summary = { contributor: 'Test contributor' };
+      }, { lat: 1, lon: 2 });
+      const count = hideInfoBox ? 0 : showMinimap && !minimapExpanded ? 2 : 1;
+      assert.equal(nodes(current, n => n.props?.title === 'Test contributor').length, count);
+      assert.equal(nodes(current, n => n.props?.className === 'mly-mini-caption').length,
+        Number(!hideInfoBox && showMinimap && !minimapExpanded));
+    });
+  }
+}
+
+test('fullscreen card groups location and metadata, preserving exact coordinates on copy',()=>{
+  const image = {lat:40.43099812, lon:-123.41686478};
+  const {current,b}=compare('fullscreen', {address:'Test address'}, w=>{
+    w.summary={contributor:'Example',capturedAt:1661644800000};
+  },image);
+  const cards=nodes(current,n=>n.props?.className==='mly-capture-card');
+  assert.equal(cards.length,1);
+  assert.equal(nodes(cards[0],n=>n.props?.className==='mly-frame-summary').length,1);
+  assert.equal(nodes(cards[0],n=>n.props?.title==='Test address').length,1);
+  const copy=nodes(cards[0],n=>n.props?.['aria-label']==='appCopyCurrentImageCoordinates')[0];
+  assert.equal(copy.props.dir,'ltr');
+  copy.props.onClick();
+  assert.deepEqual(b.events.at(-1),['copyImageCoordinates',image.lat,image.lon]);
 });

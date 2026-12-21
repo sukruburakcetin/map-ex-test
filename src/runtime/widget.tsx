@@ -358,6 +358,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private resizeObserver: ResizeObserver | null = null;
   private mapClickHandle: IHandle | null = null;
   private pointerMoveHandle: IHandle | null = null;
+  private selectMinimapSequence?: (id: string | null) => void;
   private minimapCoverageCopies: __esri.Layer[] = [];
   private minimapRotationTimer: ReturnType<typeof setTimeout> | null = null;
   private minimapOrientationHandle: __esri.WatchHandle | null = null;
@@ -1693,6 +1694,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private pointCloudMapSelectionRevision = 0;
 
   private highlightPointCloudMapSelection(objectId: number | null): void {
+    this._pointCloudMapLayer?.setSelectedObjectId?.(objectId);
     const revision = ++this.pointCloudMapSelectionRevision;
     this.pointCloudMapSelection?.remove();
     this.pointCloudMapSelection = null;
@@ -1855,6 +1857,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   // UI elements
   private tooltipDiv: HTMLDivElement | null = null;
   private minimapView: __esri.MapView | null = null;
+  private _minimapRequested = false;
+  private _minimapMount?: { container: HTMLDivElement; owner: JimuMapView; failed?: boolean };
+
   private _minimapRevision = 0;
   private _minimapReady = false;
   private minimapGraphicsLayer: __esri.GraphicsLayer | null = null;
@@ -2439,7 +2444,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private ensureDirectionHoverMarker(): DirectionHoverMarker<__esri.Graphic> {
     return this._directionHighlight ??= new DirectionHoverMarker({
       getView: () => this.state.jimuMapView?.view,
-      getMinimap: () => this._minimapReady ? this.minimapGraphicsLayer : null,
+      getMinimap: () => this._minimapReady && this.state.showMinimap !== false ? this.minimapGraphicsLayer : null,
       minimapCone: (lon, lat, heading) => {
         const resolution = this.minimapView?.resolution;
         const radius = resolution && resolution > 0 ? 25 * resolution * Math.cos(lat * Math.PI / 180) : 10;
@@ -3917,6 +3922,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const revision = this._minimapRevision;
     const container = this.minimapContainer.current;
     const owner = this.state.jimuMapView;
+    this._minimapMount = { container, owner };
     const current = () => revision === this._minimapRevision && this.state.isFullscreen &&
       this.minimapContainer.current === container && this.state.jimuMapView === owner;
 
@@ -3956,6 +3962,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
       const layersToAdd = buildMinimapLayers<__esri.Layer>({
         coverageCopies: this.minimapCoverageCopies,
+        selection: this.state.turboModeActive ? {
+          id: this.state.sequenceId ?? null,
+          bind: select => { this.selectMinimapSequence = select; },
+        } : undefined,
         mainLayers: this.state.jimuMapView.view.map.layers,
         coverage: () => this.mapillaryVTLayer,
         trafficSigns: () => this.mapillaryTrafficSignsLayer,
@@ -3973,13 +3983,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       minimap.add(this.minimapGraphicsLayer);
 
       this.updateMinimapTracking();
-      this._directionHighlight?.syncMinimap();
+      if (this.state.showMinimap !== false) this._directionHighlight?.syncMinimap();
       // Restore the selected orientation after a manual rotate or pinch.
       this.minimapOrientationHandle = view.watch?.("interacting", interacting => {
         if (!interacting && current() && this.minimapView === view) this.syncMinimapOrientation();
       }) ?? null;
       this.minimapWatchHandle = view.watch?.("resolution", () => {
-        if (this.minimapView !== view || !this._minimapReady) return;
+        if (this.minimapView !== view || !this._minimapReady || this.state.showMinimap === false) return;
         this.updateMinimapTracking();
         this._directionHighlight?.syncMinimap();
       }) ?? null;
@@ -4007,18 +4017,22 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (!current()) return;
       console.error("Error creating minimap:", err);
       this.destroyMinimap();
+      // Do not loop on persistent SDK errors. A manual hide/show allows another attempt.
+      this._minimapMount = { container, owner, failed: true };
     }
   }
 
 
   /** Release the minimap view, its tracking handles and references before fullscreen exit or recreation. */
-  private destroyMinimap() {
+  private destroyMinimap(publishState = true) {
+    this._minimapMount = undefined;
     ++this._minimapRevision;
     this._minimapReady = false;
     if (this.minimapRotationTimer != null) clearTimeout(this.minimapRotationTimer);
     this.minimapRotationTimer = null;
     this.minimapOrientationHandle?.remove();
     this.minimapOrientationHandle = null;
+    this.selectMinimapSequence = undefined;
     this.minimapCoverageCopies = [];
     this._directionHighlight?.detachMinimap();
     this._minimapTrackingOwner = null; this._minimapFrameDot = null; this._minimapFrameCone = null;
@@ -4072,13 +4086,14 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.minimapContainer.current.innerHTML = "";
     }
 
-    this.setState({ minimapView: null, minimapPaused: false, minimapHeadingUp: false, minimapCoverageHidden: false });
+    if (publishState) this.setState({ minimapView: null, minimapPaused: false, minimapHeadingUp: false, minimapCoverageHidden: false });
     this.log("Minimap destroyed");
   }
 
 
   /** Synchronize the minimap marker, route and camera with the current image while reusing existing graphics where possible. */
   private updateMinimapTracking(forceCenter = false) {
+    if (this.state.showMinimap === false) return;
     const layer = this.minimapGraphicsLayer, view = this.minimapView;
     if (!this._minimapReady || !layer || !view || !view.ready || view.destroyed || !this.ArcGISModules || !this.state.imageId) return;
     const image = this._liveSequenceFrames.current || this._liveSequenceFrames.find(this.state.imageId) || this.state.sequenceImages.find(p => String(p.id) === String(this.state.imageId));
@@ -4109,9 +4124,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     } else if (this._minimapFrameId !== String(image.id)) this._minimapFrameDot.geometry = point as any;
     const route = this._liveSequenceLine?.sequenceId === this.state.sequenceId ? this._liveSequenceLine.geometry : null;
     if (route !== this._minimapSequenceGeometry) {
-      if (this._minimapSequenceLine) layer.remove(this._minimapSequenceLine);
-      this._minimapSequenceGeometry = route; this._minimapSequenceLine = null;
-      if (route) {
+      this._minimapSequenceGeometry = route;
+      if (!route) {
+        if (this._minimapSequenceLine) layer.remove(this._minimapSequenceLine);
+        this._minimapSequenceLine = null;
+      } else if (this._minimapSequenceLine) {
+        this._minimapSequenceLine.geometry = route;
+      } else {
         this._minimapSequenceLine = new Graphic({ geometry: route, symbol: { type: 'simple-line', color: [0, 0, 255, .8], width: 2 } });
         layer.add(this._minimapSequenceLine!); layer.graphics.reorder(this._minimapSequenceLine!, 0);
       }
@@ -4129,7 +4148,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   private syncMinimapOrientation = () => {
     const view = this.minimapView;
-    if (!this._minimapReady || !view?.ready || view.destroyed || view.interacting) return;
+    if (this.state.showMinimap === false || !this._minimapReady || !view?.ready || view.destroyed || view.interacting) return;
     const bearing = this.state.minimapHeadingUp ? this._lastBearing : 0;
     if (!Number.isFinite(bearing)) return;
     // ArcGIS rotates the map clockwise. Counter-rotate to place the viewing direction at the top.
@@ -4169,9 +4188,14 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   // #endregion MINIMAP
 
   // #region FULLSCREEN & RESIZE
+  private _fullscreenTransition?: symbol;
   private toggleFullscreen = () => {
+    const token = Symbol();
+    this._fullscreenTransition = token;
+    this._minimapRequested = false;
     const widget = this;
     return transitionFullscreen({
+      isCurrent: () => widget._fullscreenTransition === token,
       get fullscreen() { return widget.state.isFullscreen; },
       get imageId() { return widget.state.imageId; },
       imageLocation: imageId => {
@@ -4179,7 +4203,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         return image && { lon: image.lon, lat: image.lat };
       },
       get container() { return widget.viewerContainer.current; },
-      get minimapOpen() { return !!widget.minimapView; },
+      get minimapOpen() { return !!widget.minimapView || !!widget._minimapMount; },
       get mapView() { return widget.state.jimuMapView?.view; },
       get bearing() { return widget._lastBearing; },
       set bearing(value) { widget._lastBearing = value; },
@@ -4248,7 +4272,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           this.updateSolarGraphics();
         }
       },
-      createMinimap: () => { void this.createMinimap(); },
+      createMinimap: () => {
+        this._minimapRequested = true;
+        this.syncMinimapMount();
+      },
       centerMap: (view, location) => view.goTo(
         { center: [location.lon, location.lat], zoom: view.zoom },
         { animate: true, duration: 1000 },
@@ -8811,6 +8838,35 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         }
         return layer;
       },
+      createHoverMarker: (view, cloud) => {
+        const map = view.map;
+        const ring = (color: number[], size: string) => ({
+          type: "icon", resource: { primitive: "circle" }, size: "11px",
+          material: { color: [0, 0, 0, 0] }, outline: { color, size }
+        });
+        const graphic = new this.ArcGISModules.Graphic({
+          visible: false,
+          symbol: { type: "point-3d", symbolLayers: [
+            ring([32, 24, 10, 0.95], "3px"), ring([255, 190, 70, 1], "1.6px")
+          ] }
+        });
+        const overlay = new this.ArcGISModules.GraphicsLayer({
+          listMode: "hide", legendEnabled: false, popupEnabled: false,
+          elevationInfo: { mode: cloud.elevationInfo.mode, offset: cloud.elevationInfo.offset }, graphics: [graphic]
+        });
+        map.add(overlay);
+        const visibility = cloud.watch?.("visible", (visible: boolean) => {
+          if (!visible) this._pointCloudMapLayer?.clearHover();
+        });
+        return {
+          show: geometry => { graphic.geometry = geometry; graphic.visible = true; },
+          hide: () => { graphic.visible = false; },
+          destroy: () => {
+            visibility?.remove();
+            if (!overlay.destroyed) { map.remove(overlay); overlay.destroy(); }
+          }
+        };
+      },
       attachLayer: (map, layer) => this.ArcGISModules?.GroupLayer ? this.attachPointCloudLayer(map, layer) : map.add(layer),
       detachLayer: (map, layer) => this.ArcGISModules?.GroupLayer ? this.detachPointCloudLayer(map, layer) : map.remove(layer),
       applyEdits: (layer, edits) => layer.applyEdits(edits as __esri.FeatureLayerApplyEditsEdits),
@@ -10116,7 +10172,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private readonly _arcGISModuleInitialization = new ArcGISModuleInitialization({
     ready: () => !!this.ArcGISModules?.VectorTileLayer,
     load: ids => loadArcGISJSAPIModules(ids),
-    publish: modules => { this.ArcGISModules = modules; },
+    publish: modules => {
+      this.ArcGISModules = modules;
+      if (this._minimapRequested) this.syncMinimapMount();
+    },
     loaded: () => this.log("ArcGIS API modules loaded"),
   });
 
@@ -10209,6 +10268,28 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * Reconcile feature demand and configuration changes with the currently active view and viewer.
    * Handle close/reopen, fullscreen resize observation and background-work priority without owning feature implementation details.
    */
+  // React may commit the portal before the active view or SDK is available.
+  // Only start once per mount, including while view.when() is pending.
+  private syncMinimapMount(previouslyVisible?: boolean) {
+    const { isFullscreen, showMinimap, jimuMapView } = this.state;
+    const container = this.minimapContainer.current;
+    if (isFullscreen && previouslyVisible && !showMinimap) {
+      if (this.minimapRotationTimer != null) clearTimeout(this.minimapRotationTimer);
+      this.minimapRotationTimer = null;
+      this._directionHighlight?.detachMinimap();
+    }
+    if (!isFullscreen || !showMinimap || !container || !jimuMapView?.view?.map || !this.ArcGISModules) return;
+    if (this._minimapMount?.container === container && this._minimapMount.owner === jimuMapView) {
+      if (previouslyVisible === false && this._minimapReady) {
+        // Reuse the view and respect manual pan, zoom and follow preferences.
+        this.updateMinimapTracking();
+        this._directionHighlight?.syncMinimap();
+      }
+      return;
+    }
+    void this.createMinimap();
+  }
+
   componentDidUpdate(prevProps: AllWidgetProps<any>, prevState: State) {
     if (this._sceneTrial === 'sceneOnly') {
       if (prevProps.id !== this.props.id) this._sequenceDiagnostics.clear(prevProps.id);
@@ -10223,6 +10304,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (this.tooltipDiv) appearance.applyWidgetThemeVariables(this.tooltipDiv, theme);
       this.nerfSiteLayer?.hoverPreview?.setTheme(theme);
       this.nerfPlayer?.setTheme(theme);
+    }
+    if (this._minimapRequested) {
+      if (!prevState.showMinimap && this.state.showMinimap && this._minimapMount?.failed) {
+        this._minimapMount = undefined;
+      }
+      this.syncMinimapMount(prevState.showMinimap);
+      if (this.state.showMinimap && (!prevState.showMinimap || prevState.sequenceId !== this.state.sequenceId)) {
+        this.selectMinimapSequence?.(this.state.sequenceId ?? null);
+      }
     }
     reconcileWidgetUpdate(prevProps, prevState, this.widgetUpdateHost());
     if (prevProps.config !== this.props.config || prevState.jimuMapView !== this.state.jimuMapView ||
@@ -10313,10 +10403,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * This is the final teardown path; minimize/close cleanup is handled separately.
    */
   componentWillUnmount() {
+    this._fullscreenTransition = undefined;
     this._turboTileCache.clear();
     this._tileWorker?.clear();
     if (this._sceneTrial === 'sceneOnly') { this.clearSequenceDiagnostics(); return; }
     this.disposeStartupResources();
+    this._minimapRequested = false;
+    if (this._minimapMount || this.minimapView) this.destroyMinimap(false);
     this._directionDiscovery?.cancel();
     this.releasePanoramaHeadingRenderer();
     this.clearNerfSite();
