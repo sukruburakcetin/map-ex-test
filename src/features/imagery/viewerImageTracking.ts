@@ -37,6 +37,7 @@ export interface ViewerImageTrackingHost<Viewer extends object, View extends obj
   readonly bearing: { image(viewer: Viewer | null, id: string): void } | null;
   confirmedViewer: Viewer | null;
   confirmedImageId: string | null;
+  captureSummary?(image: ViewerImageEvent['image']): void;
   readonly initialImage: boolean;
   readonly noteReview: { cancel(): void } | null;
   readonly stopRoute: (() => void) | null;
@@ -101,6 +102,7 @@ export async function trackViewerImage<Viewer extends object, View extends objec
   const firstImageForViewer = host.confirmedViewer !== profileEventViewer;
   host.confirmedViewer = profileEventViewer;
   host.confirmedImageId = String(event.image.id);
+  host.captureSummary?.(event.image);
   host.updateProfileIndicator();
   // Apply custom angle if set in config
   // Only apply custom angle on the initial load, not during sequence navigation

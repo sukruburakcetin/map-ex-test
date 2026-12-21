@@ -44,7 +44,7 @@ export interface WidgetUpdateState<Map> {
   placesPanelOpen?: boolean;
   pointCloudAdaptive?: boolean;
   qualityViewActive?: boolean;
-  selectedQualityBand?: 'good' | 'fair' | 'poor' | 'unscored' | null;
+  selectedQualityBand?: import("../../utils/turboCoverageUtils").QualitySelection;
   selectedSequenceId?: string | null;
   sequenceId?: string | null;
   sequenceImages?: unknown;
@@ -133,7 +133,7 @@ export interface WidgetUpdateHost<View extends object, Map extends { view: View 
   disableTurboCoverageLayer(): void;
   onActiveViewChange(map: Map): unknown;
   getUserIdFromUsername(username: string): Promise<number | undefined>;
-  initMapillaryLayer(id: number | undefined, start: string | undefined, end: string | undefined, pano: boolean | undefined, quality: boolean | undefined, band: 'good' | 'fair' | 'poor' | 'unscored' | null | undefined): void;
+  initMapillaryLayer(id: number | undefined, start: string | undefined, end: string | undefined, pano: boolean | undefined, quality: boolean | undefined, band: import("../../utils/turboCoverageUtils").QualitySelection | undefined): void;
   toggleMapillaryTrafficSigns(): void;
   toggleMapillaryObjects(): void;
   resetOrganizationSelection(): void;

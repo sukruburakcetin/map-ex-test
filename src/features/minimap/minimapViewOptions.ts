@@ -21,7 +21,7 @@ export function buildMinimapViewOptions<P, M, C>({
   }
   return {
     container: container(), map, center: initialCenter,
-    zoom: state().imageId ? 15 : Math.max(3, state().jimuMapView!.view.zoom - zoomOffset),
+    zoom: state().imageId ? 18 : Math.max(3, state().jimuMapView!.view.zoom - zoomOffset),
     ui: { components: [] },
     constraints: { rotationEnabled: true, snapToZoom: true, minZoom: 0, maxZoom: 20 },
     navigation: { mouseWheelZoomEnabled: true, browserTouchPanEnabled: true },

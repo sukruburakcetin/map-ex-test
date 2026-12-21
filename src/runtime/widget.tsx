@@ -250,7 +250,7 @@ import { FieldNotesOverlay } from "../features/field-notes/FieldNotesOverlay";
 import type { RouteTargetSegment } from "../utils/routeOptimizer";
 import type { RoutingProvider, CaptureTravelMode } from "../utils/routingTypes";
 import type { RoutingEngine } from "../config";
-import { TURBO_LIMITS, TurboSpatialIndex, TurboIndexCache, TurboTileCache, turboTiles, visitTurboImageLayer, turboPointMatches, turboTileStyle, turboFootprintBboxes, TurboMetadataCache, detectionThumbnailBounds } from "../utils/turboCoverageUtils";
+import { coverageQualityBand, visibleQualityStyle, regionalQualityStyle, toggleQualityBand, type QualitySelection, TURBO_LIMITS, TurboSpatialIndex, TurboIndexCache, TurboTileCache, turboTiles, visitTurboImageLayer, turboPointMatches, turboTileStyle, turboFootprintBboxes, TurboMetadataCache, detectionThumbnailBounds } from "../utils/turboCoverageUtils";
 import { CoverageGuide, type CoverageGuideStatus } from "../features/coverage/CoverageGuide";
 import type { TurboBbox, TurboFilters, TurboPoint } from "../utils/turboCoverageUtils";
 import { coverageTileDistanceLowerBound, findNearbySequenceFrame } from "../features/coverage/nearbySequenceFrame";
@@ -358,6 +358,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private resizeObserver: ResizeObserver | null = null;
   private mapClickHandle: IHandle | null = null;
   private pointerMoveHandle: IHandle | null = null;
+  private minimapCoverageCopies: __esri.Layer[] = [];
+  private minimapRotationTimer: ReturnType<typeof setTimeout> | null = null;
+  private minimapOrientationHandle: __esri.WatchHandle | null = null;
   private minimapWatchHandle: __esri.WatchHandle | null = null;
 
   // Missing layer handles
@@ -2037,6 +2040,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   // Elevation Profile
   private _elevationProfile: ElevationProfileController | null = null;
+  private _fullscreenSummary?: import('../features/image-information/ImageInformation').ImageInformation;
   private _profileConfirmedImageId: string | null = null;
   private _profileConfirmedViewer: any = null;
   private _sceneTerrain: SceneTerrainController | null = null;
@@ -2255,6 +2259,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       get bearing() { return widget._currentImageBearing; },
       get confirmedViewer() { return widget._profileConfirmedViewer; },
       set confirmedViewer(value) { widget._profileConfirmedViewer = value; },
+      captureSummary(image) {
+        // Keep only scalar values. Do not retain SDK images or request Graph enrichment.
+        widget._fullscreenSummary = undefined;
+        try {
+          const summary = viewerImageInformation(image);
+          widget._fullscreenSummary = summary;
+          const score = (image as { qualityScore?: number }).qualityScore;
+          if (typeof score === 'number' && score >= 0 && score <= 1) summary.quality = score;
+        } catch { /* Optional SDK getters may be unavailable during playback. */ }
+      },
       get confirmedImageId() { return widget._profileConfirmedImageId; },
       set confirmedImageId(value) {
         widget._profileConfirmedImageId = value;
@@ -2425,7 +2439,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private ensureDirectionHoverMarker(): DirectionHoverMarker<__esri.Graphic> {
     return this._directionHighlight ??= new DirectionHoverMarker({
       getView: () => this.state.jimuMapView?.view,
-      getMinimap: () => this.minimapGraphicsLayer,
+      getMinimap: () => this._minimapReady ? this.minimapGraphicsLayer : null,
+      minimapCone: (lon, lat, heading) => {
+        const resolution = this.minimapView?.resolution;
+        const radius = resolution && resolution > 0 ? 25 * resolution * Math.cos(lat * Math.PI / 180) : 10;
+        return createConeGeometry(lon, lat, heading, radius, 50);
+      },
       createGraphic: properties => new this.ArcGISModules.Graphic(properties),
       createGroundMarker: presented => new ScreenDirectionCone(
         properties => new this.ArcGISModules.Point(properties), () => document.createElement('div'),
@@ -3936,6 +3955,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this._minimapReady = true;
 
       const layersToAdd = buildMinimapLayers<__esri.Layer>({
+        coverageCopies: this.minimapCoverageCopies,
         mainLayers: this.state.jimuMapView.view.map.layers,
         coverage: () => this.mapillaryVTLayer,
         trafficSigns: () => this.mapillaryTrafficSignsLayer,
@@ -3953,9 +3973,25 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       minimap.add(this.minimapGraphicsLayer);
 
       this.updateMinimapTracking();
+      this._directionHighlight?.syncMinimap();
+      // Restore the selected orientation after a manual rotate or pinch.
+      this.minimapOrientationHandle = view.watch?.("interacting", interacting => {
+        if (!interacting && current() && this.minimapView === view) this.syncMinimapOrientation();
+      }) ?? null;
+      this.minimapWatchHandle = view.watch?.("resolution", () => {
+        if (this.minimapView !== view || !this._minimapReady) return;
+        this.updateMinimapTracking();
+        this._directionHighlight?.syncMinimap();
+      }) ?? null;
       if (this.state.sequenceId && this._selectionAbort && !this._liveSequenceFrames.complete)
         void this.showCachedSequencePreview(this.state.sequenceId, this._selectionRequestId, this._selectionAbort.signal);
 
+      // The view owns this listener. Programmatic goTo and wheel zoom do not emit drag.
+      view.on("drag", event => {
+        if (event.action !== "start" || event.button > 0 || !current() || this.minimapView !== view) return;
+        if (((event.native as unknown as TouchEvent)?.touches?.length ?? 0) > 1 || this.state.minimapPaused) return;
+        this.setState({ minimapPaused: true });
+      });
       this.minimapView.on("click", createMinimapClickHandler({
         state: () => this.state,
         accessToken: () => this.accessToken,
@@ -3979,6 +4015,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private destroyMinimap() {
     ++this._minimapRevision;
     this._minimapReady = false;
+    if (this.minimapRotationTimer != null) clearTimeout(this.minimapRotationTimer);
+    this.minimapRotationTimer = null;
+    this.minimapOrientationHandle?.remove();
+    this.minimapOrientationHandle = null;
+    this.minimapCoverageCopies = [];
+    this._directionHighlight?.detachMinimap();
     this._minimapTrackingOwner = null; this._minimapFrameDot = null; this._minimapFrameCone = null;
     this._minimapSequenceLine = null; this._minimapSequenceGeometry = null; this._minimapFrameId = null;
     this.log("Destroying minimap...");
@@ -4030,32 +4072,41 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.minimapContainer.current.innerHTML = "";
     }
 
-    this.setState({ minimapView: null });
+    this.setState({ minimapView: null, minimapPaused: false, minimapHeadingUp: false, minimapCoverageHidden: false });
     this.log("Minimap destroyed");
   }
 
 
   /** Synchronize the minimap marker, route and camera with the current image while reusing existing graphics where possible. */
-  private updateMinimapTracking() {
+  private updateMinimapTracking(forceCenter = false) {
     const layer = this.minimapGraphicsLayer, view = this.minimapView;
     if (!this._minimapReady || !layer || !view || !view.ready || view.destroyed || !this.ArcGISModules || !this.state.imageId) return;
     const image = this._liveSequenceFrames.current || this._liveSequenceFrames.find(this.state.imageId) || this.state.sequenceImages.find(p => String(p.id) === String(this.state.imageId));
     if (!image) return;
+    if (this.state.minimapHeadingUp && this.minimapRotationTimer == null) {
+      // Coalesce rapid viewer bearing events, reading the latest heading at flush.
+      this.minimapRotationTimer = setTimeout(() => {
+        this.minimapRotationTimer = null;
+        if (this.minimapView === view) this.syncMinimapOrientation();
+      }, 50);
+    }
     if (this._minimapTrackingOwner !== layer) {
       this._minimapTrackingOwner = layer; this._minimapFrameDot = null; this._minimapFrameCone = null;
       this._minimapSequenceLine = null; this._minimapSequenceGeometry = null; this._minimapFrameId = null;
     }
     const { Graphic } = this.ArcGISModules;
     const point = { type: 'point', longitude: image.lon, latitude: image.lat, spatialReference: { wkid: 4326 } };
+    // Convert Web Mercator map units per pixel to local metres for a stable fan.
+    const radius = view.resolution > 0 ? 32 * view.resolution * Math.cos(image.lat * Math.PI / 180) : 30;
+    const cone = createConeGeometry(image.lon, image.lat, this._lastBearing || 0, radius, 60);
+    if (!this._minimapFrameCone) {
+      this._minimapFrameCone = new Graphic({ geometry: cone, symbol: { type: 'simple-fill', color: [255, 179, 0, .55], outline: { color: [255, 165, 0, 1], width: 1 } } });
+      layer.add(this._minimapFrameCone!);
+    } else this._minimapFrameCone.geometry = cone;
     if (!this._minimapFrameDot) {
       this._minimapFrameDot = new Graphic({ geometry: point, symbol: { type: 'simple-marker', color: '#00ff00', size: 10, outline: { color: 'white', width: 2 } } });
       layer.add(this._minimapFrameDot!);
     } else if (this._minimapFrameId !== String(image.id)) this._minimapFrameDot.geometry = point as any;
-    const cone = createConeGeometry(image.lon, image.lat, this._lastBearing || 0, 30, 60);
-    if (!this._minimapFrameCone) {
-      this._minimapFrameCone = new Graphic({ geometry: cone, symbol: { type: 'simple-fill', color: [255, 165, 0, .6], outline: { color: [255, 165, 0, 1], width: 1 } } });
-      layer.add(this._minimapFrameCone!);
-    } else this._minimapFrameCone.geometry = cone;
     const route = this._liveSequenceLine?.sequenceId === this.state.sequenceId ? this._liveSequenceLine.geometry : null;
     if (route !== this._minimapSequenceGeometry) {
       if (this._minimapSequenceLine) layer.remove(this._minimapSequenceLine);
@@ -4065,13 +4116,56 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         layer.add(this._minimapSequenceLine!); layer.graphics.reorder(this._minimapSequenceLine!, 0);
       }
     }
-    if (this._minimapFrameId !== String(image.id)) {
+    if (forceCenter || this._minimapFrameId !== String(image.id)) {
       this._minimapFrameId = String(image.id);
-      void view.goTo({ center: [image.lon, image.lat], zoom: Math.max(14, Math.min(18, view.zoom || 15)) }, { animate: false }).catch(error => {
+      // Continue moving the graphics while the user explores independently.
+      if (this.state.minimapPaused) return;
+      const zoom = Number.isFinite(view.zoom) && view.zoom >= 0 ? Math.min(20, view.zoom) : 18;
+      void view.goTo({ center: [image.lon, image.lat], zoom }, { animate: false }).catch(error => {
         if (!(view as any).destroyed && this.minimapView === view && (error as any)?.name !== 'AbortError') console.warn('[Mapillary minimap] Tracking unavailable:', error);
       });
     }
   }
+
+  private syncMinimapOrientation = () => {
+    const view = this.minimapView;
+    if (!this._minimapReady || !view?.ready || view.destroyed || view.interacting) return;
+    const bearing = this.state.minimapHeadingUp ? this._lastBearing : 0;
+    if (!Number.isFinite(bearing)) return;
+    // ArcGIS rotates the map clockwise. Counter-rotate to place the viewing direction at the top.
+    const rotation = ((-bearing % 360) + 360) % 360;
+    const delta = Math.abs(((rotation - view.rotation + 540) % 360) - 180);
+    if (!Number.isFinite(delta) || delta > (this.state.minimapHeadingUp ? 0.1 : 0)) view.rotation = rotation;
+  };
+
+  private toggleMinimapCoverage = () => {
+    const view = this.minimapView;
+    if (!view || view.destroyed || !this._minimapReady) return;
+    this.setState(prev => ({ minimapCoverageHidden: !prev.minimapCoverageHidden }), () => {
+      if (view !== this.minimapView || view.destroyed) return;
+      for (const layer of this.minimapCoverageCopies) {
+        if (!layer.destroyed) layer.visible = !this.state.minimapCoverageHidden;
+      }
+    });
+  };
+
+  private toggleMinimapOrientation = () => {
+    this.setState(prev => ({ minimapHeadingUp: !prev.minimapHeadingUp }), this.syncMinimapOrientation);
+  };
+
+  private toggleMinimapFollow = () => {
+    const view = this.minimapView;
+    if (!view || view.destroyed || !this._minimapReady) return;
+    this.setState(prev => ({ minimapPaused: !prev.minimapPaused }), () => {
+      if (this.minimapView === view && !this.state.minimapPaused) this.updateMinimapTracking(true);
+    });
+  };
+
+  private zoomMinimap = (step: number) => {
+    const view = this.minimapView;
+    if (!view || view.destroyed || !this._minimapReady || !Number.isFinite(view.zoom)) return;
+    view.zoom = Math.max(0, Math.min(20, Math.round(view.zoom) + step));
+  };
   // #endregion MINIMAP
 
   // #region FULLSCREEN & RESIZE
@@ -4105,7 +4199,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         this._lasso?.cancelGesture();
         this._measurement?.detachViewer();
       },
-      commitLayout: (isFullscreen, restore) => this.setState({ isFullscreen }, restore),
+      commitLayout: (isFullscreen, restore) => {
+        // Nearby and object results share a tray. Close only the Nearby tab.
+        if (isFullscreen && this.state.nearbyStripOpen && this.state.imageTrayTab !== 'object') {
+          this.highlightNearbyPin(null);
+          this.setState({ isFullscreen, nearbyStripOpen: false }, restore);
+        } else this.setState({ isFullscreen }, restore);
+      },
       createViewer: (container, imageId) => {
         this._isInitialImageLoad = true;
         this._viewerImageTiling = this.props.config.imageTiling !== false;
@@ -4686,11 +4786,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     filterEndDate?: string,
     filterIsPano?: boolean | null,
     qualityViewActive?: boolean,
-    qualityBandFilter?: CoverageQualityBand | null,
+    qualityBandFilter?: QualitySelection,
   ) {
     const { VectorTileLayer } = this.ArcGISModules;
-    const style = nativeCoverageStyle(this.accessToken, this.getTurboOrganizationId(),
+    const baseStyle = nativeCoverageStyle(this.accessToken, this.getTurboOrganizationId(),
       filterCreatorId, filterStartDate, filterEndDate, filterIsPano, qualityViewActive, qualityBandFilter);
+    const style = qualityViewActive ? regionalQualityStyle(visibleQualityStyle(baseStyle, this.state.qualityLayers), "sequence-unscored") : baseStyle;
     this._mapillaryCoverageStyle = style;
     this.mapillaryVTLayer = new VectorTileLayer({
       id: LAYER_IDS.COVERAGE_VT,
@@ -4750,7 +4851,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     endDate?: string,
     isPano?: boolean | null,
     qualityViewActive?: boolean,
-    qualityBandFilter?: CoverageQualityBand | null,
+    qualityBandFilter?: QualitySelection,
   ) {
     const mapView = this.state.jimuMapView;
     if (!mapView) return;
@@ -5812,7 +5913,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (this.getTurboOrganizationId() === -1) this.showZoomWarning("Enter a valid numeric organization ID.", 3000);
     const filters = this.getTurboFilters();
     const colorByDate = !!this.state.turboColorByDate;
-    const key = JSON.stringify({ ...filters, colorByDate, points: "native" });
+    const sceneQuality = view.type === '3d' && !!filters.qualityActive;
+    const qualityLayers = filters.qualityActive ? this.state.qualityLayers ?? 'both' : undefined;
+    const key = JSON.stringify({ ...filters, qualityLayers, colorByDate, points: "native", ...(sceneQuality ? { sceneQuality } : {}) });
     let layer = view.map.findLayerById(LAYER_IDS.COVERAGE_VT) as __esri.VectorTileLayer | undefined;
     if (layer?.destroyed) { view.map.remove(layer); layer = undefined; }
     // Retire layers created by older hybrid builds; native circles never hand off to Graphics.
@@ -5836,7 +5939,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     // Year colors need no viewport scan: use Mapillary's capture-year range.
     const years = colorByDate ? Array.from({ length: new Date().getFullYear() - 2007 + 1 }, (_, i) => String(2007 + i)) : [];
     this.turboCoverageLayer = layer;
-    const style = turboTileStyle(`${TILE_URLS.COVERAGE}?access_token=${this.accessToken}`, filters, colorByDate, years, YEAR_COLOR_PALETTE);
+    const baseStyle = turboTileStyle(`${TILE_URLS.COVERAGE}?access_token=${this.accessToken}`, filters, colorByDate, years, YEAR_COLOR_PALETTE, false, sceneQuality);
+    const style = qualityLayers ? visibleQualityStyle(baseStyle, qualityLayers) : baseStyle;
     const attachmentCause = changedLayer || !this._loadedTurboFiltersKey ? 'nativeInitial'
       : this._loadedTurboFiltersKey !== key ? 'nativeFilterChange' : undefined;
     if (changedLayer || this._loadedTurboFiltersKey !== key) {
@@ -5846,8 +5950,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this._nativeSequenceSelection.detach();
       const measure = this._sequenceDiagnostics?.measureSync;
       const coverageLayer = layer;
-      if (measure) await measure('coverageStyle', () => coverageLayer.loadStyle(style as any));
-      else await coverageLayer.loadStyle(style as any);
+      const rendered = filters.qualityActive ? regionalQualityStyle(style, 'turbo-sequences-unscored') : style;
+      if (measure) await measure('coverageStyle', () => coverageLayer.loadStyle(rendered as any));
+      else await coverageLayer.loadStyle(rendered as any);
       if (!current()) return;
       this.bindTileSequenceHighlights(view, style.layers);
       this.updateNativeSequenceSelection();
@@ -5942,13 +6047,18 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       let settledFootprint = footprint();
       let firstCause = layerView.updating ? attachmentCause : undefined;
       let cause = 'nativeStationary';
-      let delayed = false, published = false;
+      let delayed = false, published = false, publishedQuality = false;
       const publishCoverageStatus = () => {
         if (this._sharedNotesDisposed) return;
-        const coverageTilesUpdating = delayed && current() && layer.visible && cause !== 'nativeStationary';
-        if (published === coverageTilesUpdating) return;
+        const updating = !!(delayed && current() && layer.visible);
+        const coverageTilesUpdating = updating && cause !== 'nativeStationary';
+        // A quality style can start drawing after attachment, with no camera change.
+        // Keep stationary redraws quiet unless a preview is also pending.
+        const qualityRedrawPending = updating && !!filters.qualityActive && cause === 'nativeStationary';
+        if (published === coverageTilesUpdating && publishedQuality === qualityRedrawPending) return;
         published = coverageTilesUpdating;
-        this.setState({ coverageTilesUpdating });
+        publishedQuality = qualityRedrawPending;
+        this.setState({ coverageTilesUpdating, qualityRedrawPending });
       };
       const navigation = () => view.stationary === false || footprint() !== settledFootprint;
       watchCoverageTileUpdates(layerView, controller.signal, visible => {
@@ -6471,6 +6581,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (this.state.turboModeActive && this.state.coverageTilesUpdating && this.turboCoverageLayer?.visible) {
       return { text: coverageStatus(this._owned('Updating map coverage…')), busy: true };
     }
+    if (previewBusy && this.state.qualityViewActive && this.state.qualityRedrawPending && this.turboCoverageLayer?.visible)
+      return { text: coverageStatus(this._t('appLoadingCoverage')), busy: true };
     if (previewBusy) return { text: previewLabel, busy: true };
     if (this.state.turboModeActive && this.state.turboFilterOnFoot !== undefined && zoom < 6) return { text: this._t('appZoomCloserForTravelMethodCoverage'), action: "show", label: findImagery ?? this._t('appZoomToImages'), shortLabel: findImagery };
     if ((this.state.trafficSignsActive || this.state.objectsActive) && zoom + 1e-4 < this.getDetectionGuidanceZoom(view?.type)) {
@@ -6519,7 +6631,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (this.state.turboFilterIsPano === true) context.push(this._t('uiPanoOnly'));
     else if (this.state.turboFilterIsPano === false) context.push(this._t('uiNonPanoOnly'));
     if (this.state.turboColorByDate) context.push(this.state.selectedTurboYear ? this._t('uiYear', { year: this.state.selectedTurboYear }) : this._t('uiColorYear'));
-    if (this.state.qualityViewActive) context.push(this.state.selectedQualityBand ? this._t('uiQualityBand', { band: this.state.selectedQualityBand }) : this._t('uiQualityOn'));
+    if (this.state.qualityViewActive) {
+      const selection = this.state.selectedQualityBand;
+      const labels = { good: this._t('uiGood'), fair: this._t('uiFair'), poor: this._t('uiPoor'), unscored: this._t('uiUnscored') };
+      context.push(selection ? this._t('uiQualityBand', { band: (Array.isArray(selection) ? selection : [selection]).map(b => labels[b]).join(', ') }) : this._t('uiQualityOn'));
+    }
     if (this.state.trafficSignsActive) {
       const code = this._mapFeatureFilterCodes.get("signs");
       const codes = selectedCategoryCodes(code, DEFAULT_FILTER_LABELS.TRAFFIC_SIGNS);
@@ -7909,33 +8025,40 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     });
   };
 
-  // Toggles which quality band the Quality legend isolates on the coverage VTL.
-  // Like the year legend, the quality
-  // bands are separate style layers baked into the VTL's style JSON, so
-  // isolating one means rebuilding the layer with only that band's
-  // sequence/image entries, see initMapillaryLayer's showBand() gate.
-  private handleQualityLegendClick = (band: "good" | "fair" | "poor" | "unscored") => {
-    const newBand = this.state.selectedQualityBand === band ? null : band;
-    this.setState({ selectedQualityBand: newBand }, async () => {
-      if (!this.state.qualityViewActive) return;
-      if (this.state.turboModeActive) { await this.enableTurboCoverageLayer(); return; }
-      if (!this.state.tilesActive) return;
+  private handleQualityLayerToggle = (layer: 'image' | 'sequence') => {
+    this.setState(previous => {
+      const mode = previous.qualityLayers ?? 'both';
+      if (mode === layer) return null;
+      return { qualityLayers: mode !== 'both' ? 'both' : layer === 'image' ? 'sequence' : 'image' };
+    }, this.refreshQualityCoverage);
+  };
 
-      let creatorId: number | undefined;
-      const username = this.state.turboFilterUsername?.trim() || this.props.config.turboCreator;
-      if (username) {
-        creatorId = (await this.getUserIdFromUsername(username)) || undefined;
-      }
+  // Functional updates preserve rapid successive band toggles.
+  private handleQualityLegendClick = (band: CoverageQualityBand) => {
+    this.setState(previous => ({
+      selectedQualityBand: toggleQualityBand(previous.selectedQualityBand, band)
+    }), this.refreshQualityCoverage);
+  };
 
-      this.rebuildCoverageLayer(
-        creatorId,
-        this.state.turboFilterStartDate || undefined,
-        this.state.turboFilterEndDate || undefined,
-        this.state.turboFilterIsPano,
-        this.state.qualityViewActive,
-        newBand,
-      );
-    });
+  private refreshQualityCoverage = async () => {
+    if (!this.state.qualityViewActive) return;
+    if (this.state.turboModeActive) { await this.enableTurboCoverageLayer(); return; }
+    if (!this.state.tilesActive) return;
+
+    let creatorId: number | undefined;
+    const username = this.state.turboFilterUsername?.trim() || this.props.config.turboCreator;
+    if (username) {
+      creatorId = (await this.getUserIdFromUsername(username)) || undefined;
+    }
+
+    this.rebuildCoverageLayer(
+      creatorId,
+      this.state.turboFilterStartDate || undefined,
+      this.state.turboFilterEndDate || undefined,
+      this.state.turboFilterIsPano,
+      this.state.qualityViewActive,
+      this.state.selectedQualityBand,
+    );
   };
 
   // #endregion TURBO MODE
@@ -11633,7 +11756,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     view: () => this.state.jimuMapView?.view,
     cancelDiscovery: () => this._nearbyDiscovery?.cancel(),
     select: id => { this.highlightNearbyPin(null); this._nearbySelectedId = id; this.forceUpdate(); },
-    heading: (heading, view) => { this._lastBearing = heading; if (view) this.requestConeRedraw(view); },
+    heading: (heading, view) => { this._lastBearing = heading; if (view) this.requestConeRedraw(view); if (this._minimapReady) this.updateMinimapTracking(); },
     warn: error => this.log('[Mapillary nearby] Image selection failed:', error),
   });
 
@@ -12094,6 +12217,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             enableQualityView={this.props.config.enableQualityView}
             qualityViewActive={this.state.qualityViewActive}
             onToggleQualityView={this.toggleQualityView}
+            qualityLayers={this.state.qualityLayers}
+            onQualityLayerToggle={this.handleQualityLayerToggle}
             selectedQualityBand={this.state.selectedQualityBand}
             onQualityLegendClick={this.handleQualityLegendClick}
             nearbyCount={this.state.nearbyImages?.length ?? 0}
@@ -12347,11 +12472,25 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
      */
     const fullscreenImage = this.state.sequenceImages.find(image => image.id === this.state.imageId)
       || this._lastSuccessfulSelection?.sequenceImages.find(image => image.id === this.state.imageId);
+    const summaryId = this.state.isFullscreen && !this.props.config.hideInfoBox && !this.state.isLoading &&
+      this._profileConfirmedViewer === this.mapillaryViewer && this._profileConfirmedImageId === this.state.imageId
+      ? this.state.imageId : null;
+    const summary = summaryId ? {
+      ...normalizeImageInformation(summaryId, this._turboMetadataCache.peek(summaryId)),
+      ...(this._fullscreenSummary?.id === summaryId ? this._fullscreenSummary : {})
+    } : undefined;
     const fullscreenMode = ReactDOM.createPortal(
       <FullscreenViewer appearanceStyle={appearanceStyle} direction={this._runtimeLocale?.direction || "ltr"}
         formatLocale={this._runtimeLocale?.formatLocale || "en-US"}
         showMinimap={this.state.showMinimap} minimapExpanded={this.state.minimapExpanded}
+        contributor={summary?.contributor} captureTime={summary ? summary.capturedAt ?? fullscreenImage?.captured_at : undefined}
+        quality={summary?.quality == null ? undefined : coverageQualityBand(summary.quality)}
         hideInfoBox={this.props.config.hideInfoBox} address={this.state.address} image={fullscreenImage}
+        compact={this.state.minimapCompact} coverageHidden={this.state.minimapCoverageHidden}
+        onToggleCoverage={this.toggleMinimapCoverage}
+        onToggleCompact={() => this.setState(prev => ({ minimapCompact: !prev.minimapCompact }))}
+        headingUp={this.state.minimapHeadingUp} onToggleOrientation={this.toggleMinimapOrientation}
+        minimapPaused={this.state.minimapPaused} onToggleFollow={this.toggleMinimapFollow} onZoomMap={this.zoomMinimap}
         minimapRef={this.minimapContainer} t={this._t} onExit={this.toggleFullscreen}
         onToggleMinimap={() => this.setState(prev => ({ showMinimap: !prev.showMinimap }))}
         onToggleExpanded={() => this.setState(prev => ({ minimapExpanded: !prev.minimapExpanded }))}

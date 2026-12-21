@@ -7,13 +7,14 @@ export interface MinimapLayerInput<L> {
   trafficSigns(): SourceLayer | null | undefined;
   objects(): SourceLayer | null | undefined;
   accessToken(): string;
+  coverageCopies?: L[];
   VectorTileLayer: new (properties: { style: unknown; opacity: number }) => L;
   warn: (...args: unknown[]) => void;
 }
 
 /** Copy layer styles only; map insertion and tracking-layer order belong to the caller. */
 export function buildMinimapLayers<L>({
-  mainLayers, coverage, trafficSigns, objects, accessToken, VectorTileLayer, warn,
+  mainLayers, coverage, coverageCopies, trafficSigns, objects, accessToken, VectorTileLayer, warn,
 }: MinimapLayerInput<L>): L[] {
   const layersToAdd: L[] = [];
   const isLayerActive = (layer: SourceLayer | null | undefined) => layer && mainLayers.includes(layer);
@@ -21,7 +22,9 @@ export function buildMinimapLayers<L>({
     if (isLayerActive(read())) {
       try {
         const styleCopy = JSON.parse(JSON.stringify(read()!.style));
-        layersToAdd.push(new VectorTileLayer({ style: styleCopy, opacity: 0.6 }));
+        const copy = new VectorTileLayer({ style: styleCopy, opacity: 0.6 });
+        layersToAdd.push(copy);
+        if (read === coverage) coverageCopies?.push(copy);
       } catch (e) { }
     }
   }
@@ -46,7 +49,9 @@ export function buildMinimapLayers<L>({
         },
       ],
     };
-    layersToAdd.push(new VectorTileLayer({ style, opacity: 0.8 }));
+    const context = new VectorTileLayer({ style, opacity: 0.8 });
+    layersToAdd.push(context);
+    coverageCopies?.push(context);
   } catch (error) {
     warn("Could not add coverage layer to minimap:", error);
   }

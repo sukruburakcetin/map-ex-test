@@ -12,7 +12,7 @@ export function nativeCoverageStyle(
   filterEndDate?: string,
   filterIsPano?: boolean | null,
   qualityViewActive?: boolean,
-  qualityBandFilter?: CoverageQualityBand | null,
+  qualityBandFilter?: import("../../utils/turboCoverageUtils").QualitySelection,
 ) {
   const vectorTileSourceUrl = `${TILE_URLS.COVERAGE}?access_token=${accessToken}`;
   const { overviewFilter, sequenceFilter, imageFilter, hasPanoFilter } = buildAllFilters({
@@ -82,8 +82,11 @@ export function nativeCoverageStyle(
       };
     };
 
-    const showBand = (band: "good" | "fair" | "poor" | "unscored") => !qualityBandFilter || qualityBandFilter === band;
+    const showBand = (band: "good" | "fair" | "poor" | "unscored") => !qualityBandFilter || qualityBandFilter.includes(band);
 
+    if (showBand("unscored")) {
+      layers.push(seqBand(STYLE_LAYER_IDS.SEQUENCE_UNSCORED, [["any", ["!has", "quality_score"], ["==", "quality_score", 0]]], "#8491A3", 0.85));
+    }
     if (showBand("good")) {
       layers.push(seqBand(STYLE_LAYER_IDS.SEQUENCE_GOOD, [[">=", "quality_score", QUALITY_SCORE.GOOD]], "#35AF6D"));
     }
@@ -111,9 +114,6 @@ export function nativeCoverageStyle(
         ),
       );
     }
-    if (showBand("unscored")) {
-      layers.push(seqBand(STYLE_LAYER_IDS.SEQUENCE_UNSCORED, [["any", ["!has", "quality_score"], ["==", "quality_score", 0]]], "#A855F7", 0.85));
-    }
 
     {
       const imgBand = (id: string, qualityConditions: any[], color: string, opacity = 0.85) => {
@@ -136,6 +136,9 @@ export function nativeCoverageStyle(
         };
       };
 
+      if (showBand("unscored")) {
+        layers.push(imgBand(STYLE_LAYER_IDS.IMAGE_UNSCORED, [["any", ["!has", "quality_score"], ["==", "quality_score", 0]]], "#8491A3", 0.85));
+      }
       if (showBand("good")) {
         layers.push(imgBand(STYLE_LAYER_IDS.IMAGE_GOOD, [[">=", "quality_score", QUALITY_SCORE.GOOD]], "#35AF6D"));
       }
@@ -162,9 +165,6 @@ export function nativeCoverageStyle(
             "#D0021B",
           ),
         );
-      }
-      if (showBand("unscored")) {
-        layers.push(imgBand(STYLE_LAYER_IDS.IMAGE_UNSCORED, [["any", ["!has", "quality_score"], ["==", "quality_score", 0]]], "#A855F7", 0.85));
       }
     }
   } else {

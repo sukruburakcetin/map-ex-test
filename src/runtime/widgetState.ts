@@ -82,6 +82,7 @@ export interface WidgetState {
   turboLoading?: boolean;
   turboUpdatingVisible?: boolean;
   coverageTilesUpdating?: boolean;
+  qualityRedrawPending?: boolean;
   hoverPreviewLoading?: boolean;
   hoverPreviewSlow?: boolean;
   coverageHelpOpen?: boolean;
@@ -106,8 +107,9 @@ export interface WidgetState {
   turboFilterOnFoot?: boolean;
   turboFilterIsPano?: boolean; // true = only panoramas, false = only non-panos, undefined/empty = no filter
   turboColorByDate?: boolean;
-  qualityViewActive?: boolean; // Which quality band the legend has isolated ("good"|"fair"|"poor"|"unscored"), or null/undefined = show all bands
-  selectedQualityBand?: "good" | "fair" | "poor" | "unscored" | null;
+  qualityViewActive?: boolean;
+  qualityLayers?: import("../utils/turboCoverageUtils").QualityLayers;
+  selectedQualityBand?: import("../utils/turboCoverageUtils").QualitySelection;
   turboYearLegend?: {
     year: string;
     color: string;
@@ -169,6 +171,10 @@ export interface WidgetState {
   selectedTurboYear?: string | null;
   showMinimap: boolean;
   minimapExpanded?: boolean;
+  minimapCompact?: boolean;
+  minimapCoverageHidden?: boolean;
+  minimapPaused?: boolean;
+  minimapHeadingUp?: boolean;
   detectionsActive: boolean;
   showAiTags: boolean;
   detectionExplorer: DetectionExplorerOptions;

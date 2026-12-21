@@ -13,6 +13,18 @@ export interface FullscreenViewerProps {
   formatLocale: string;
   showMinimap: boolean;
   minimapExpanded?: boolean;
+  minimapPaused?: boolean;
+  compact?: boolean;
+  coverageHidden?: boolean;
+  onToggleCoverage(): void;
+  onToggleCompact(): void;
+  headingUp?: boolean;
+  onToggleOrientation(): void;
+  onToggleFollow(): void;
+  onZoomMap(step: number): void;
+  contributor?: string | null;
+  captureTime?: number | null;
+  quality?: 'good' | 'fair' | 'poor' | 'unscored';
   hideInfoBox?: boolean;
   address: string | null;
   image?: {
@@ -33,8 +45,9 @@ export function FullscreenViewer({
   direction,
   formatLocale,
   showMinimap,
-  minimapExpanded,
-  hideInfoBox,
+  compact, coverageHidden, onToggleCoverage, onToggleCompact,
+  minimapExpanded, headingUp, onToggleOrientation, minimapPaused, onToggleFollow, onZoomMap,
+  hideInfoBox, contributor, captureTime, quality,
   address,
   image,
   minimapRef,
@@ -44,12 +57,27 @@ export function FullscreenViewer({
   onToggleExpanded,
   onCopyCoordinates,
 }: FullscreenViewerProps) {
+  const date = React.useMemo(() => {
+    if (captureTime == null || !Number.isFinite(new Date(captureTime).getTime())) return '';
+    return new Date(captureTime).toLocaleDateString(formatLocale, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  }, [captureTime, formatLocale]);
+  const coverageLabel = coverageHidden ? t("uiMiniShowCoverage") : t("uiMiniHideCoverage");
+  const sizeLabel = compact ? t("uiMiniStandard") : t("uiMiniCompact");
+  const orientationLabel = headingUp ? t("uiMiniNorthUp") : t("uiMiniHeadingUp");
+  const followLabel = minimapPaused ? t("uiMapResume") : t("uiMapPause");
   const fullscreen = React.useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
     if (showMinimap && minimapExpanded && fullscreen.current) {
       return observeExpandedMinimapTop(fullscreen.current);
     }
   }, [showMinimap, minimapExpanded]);
+  const summary = !hideInfoBox && (contributor || date || quality) ? (
+    <div className="mly-frame-summary">
+      {contributor && <bdi title={contributor}>{contributor}</bdi>}
+      {date && <span>{date}</span>}
+      {quality && <span data-band={quality}><span className="mly-quality-prefix">{t('uiQuality')} · </span>{t(({ good: 'uiGood', fair: 'uiFair', poor: 'uiPoor', unscored: 'uiUnscored' } as const)[quality])}</span>}
+    </div>
+  ) : null;
   const overlayStyle = { ...styles.overlay, ...appearanceStyle };
   return (
     <div
@@ -69,6 +97,7 @@ export function FullscreenViewer({
         onToggleMinimap={onToggleMinimap}
       />
 
+      {!(showMinimap && minimapExpanded) && summary}
       {!hideInfoBox && image && (
         <div className="mly-fullscreen-location">
           <div
@@ -90,6 +119,7 @@ export function FullscreenViewer({
       {/* Minimap frame keeps React controls separate from ArcGIS-managed content. */}
       <div
         className="minimap-container"
+        data-compact={!!compact && !minimapExpanded}
         style={styles.getMinimapContainerStyle(showMinimap)}
         data-has-image-coordinates={!hideInfoBox && !!image ? "true" : undefined}
       >
@@ -116,7 +146,43 @@ export function FullscreenViewer({
             )}
           </div>
         )}
+        {showMinimap && minimapExpanded && summary}
+        <div className="mly-mini-nav">
+          <button type="button" title={followLabel} aria-label={followLabel} onClick={onToggleFollow}
+            data-paused={!!minimapPaused}>
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7">
+              <circle cx="10" cy="10" r="6.4" />
+              <path d="M10 0v4M10 16v4M0 10h4M16 10h4" />
+              {!minimapPaused && <circle cx="10" cy="10" r="2.5" fill="currentColor" stroke="none" />}
+            </svg>
+          </button>
+          <button type="button" title={orientationLabel} aria-label={orientationLabel}
+            data-heading={!!headingUp} onClick={onToggleOrientation}>
+            {headingUp ? (
+              <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="currentColor">
+                <path d="M10 1L18 18L10 14L2 18Z" />
+              </svg>
+            ) : <span aria-hidden="true" className="mly-mini-north">N</span>}
+          </button>
+          <button type="button" title={coverageLabel} aria-label={coverageLabel}
+            data-coverage={!coverageHidden} onClick={onToggleCoverage}>
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+              <path d="M2 7l8-4 8 4-8 4zM2 11l8 4 8-4M2 15l8 4 8-4" />
+              {coverageHidden && <path d="M2 2l16 16" strokeWidth="2.3" />}
+            </svg>
+          </button>
+          {!minimapExpanded && <button type="button" title={sizeLabel} aria-label={sizeLabel}
+            className="mly-mini-size" onClick={onToggleCompact}>
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <rect x="1.5" y="3" width="17" height="14" rx="2" />
+              <rect x="4" y={compact ? 6 : 9} width={compact ? 11 : 7} height={compact ? 8 : 5} fill="currentColor" stroke="none" />
+            </svg>
+          </button>}
+          <button type="button" title={t("uiMiniZoomOut")} aria-label={t("uiMiniZoomOut")} onClick={() => onZoomMap(-1)}>−</button>
+          <button type="button" title={t("uiMiniZoomIn")} aria-label={t("uiMiniZoomIn")} onClick={() => onZoomMap(1)}>+</button>
+        </div>
         <div ref={minimapRef} className="mly-fullscreen-map-viewport" style={styles.minimapViewport(minimapExpanded)} />
+        {showMinimap && !minimapExpanded && summary && <div className="mly-mini-caption">{summary}</div>}
         <button
           type="button"
           aria-label={

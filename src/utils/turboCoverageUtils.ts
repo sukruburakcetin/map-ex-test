@@ -2,6 +2,17 @@
 import { organizationCondition, organizationMatches } from './organizationFilter';
 export const TURBO_LIMITS = { tileCacheBytes: 8 * 1024 * 1024, decodeYield: 500, pickRadiusPx: 8, hoverRadiusPx: 8, closeZoom: 24, closeBufferPx: 32, closeMaxGraphics: 40000, closeLayerId: "mapillary-turbo-close", hoverDetailsDelayMs: 150, coverageColor: [53, 175, 109, 0.9] } as const;
 export type TurboBbox = [number, number, number, number];
+export type QualityBand = "good" | "fair" | "poor" | "unscored";
+export type QualitySelection = QualityBand | QualityBand[] | null;
+
+/** Keep legacy single-band inputs valid. A cleared legend shows every band. */
+export function toggleQualityBand(current: QualitySelection | undefined, band: QualityBand): QualitySelection {
+  const picked = Array.isArray(current) ? current : current ? [current] : [];
+  const order: QualityBand[] = ["good", "fair", "poor", "unscored"];
+  const next = order.filter(item => picked.includes(item) !== (item === band));
+  return next.length ? next : null;
+}
+
 export interface TurboFilters {
   onFoot?: boolean;
   creatorId?: number;
@@ -11,7 +22,7 @@ export interface TurboFilters {
   isPano?: boolean;
   selectedYear?: string | null;
   qualityActive?: boolean;
-  qualityBand?: "good" | "fair" | "poor" | "unscored" | null;
+  qualityBand?: QualitySelection;
 }
 export interface TurboPoint {
   lon: number; lat: number; imageId: string; sequenceId?: string; capturedAt: number | null; year: string | null; qualityScore?: number | null; onFoot?: boolean;
@@ -154,11 +165,11 @@ export function coverageQualityBand(score: unknown): "good" | "fair" | "poor" | 
   return Number(score) >= 0.7 ? "good" : Number(score) >= 0.45 ? "fair" : "poor";
 }
 export function coverageQualityColor(score: unknown): number[] {
-  return { good: [53,175,109,0.9], fair: [245,166,35,0.9], poor: [208,2,27,0.9], unscored: [168,85,247,0.9] }[coverageQualityBand(score)];
+  return { good: [53,175,109,0.9], fair: [245,166,35,0.9], poor: [208,2,27,0.9], unscored: [132,145,163,0.9] }[coverageQualityBand(score)];
 }
 export function turboPointMatches(props: Record<string, any>, filters: TurboFilters): boolean {
   if (filters.onFoot !== undefined && props.foot !== filters.onFoot) return false;
-  if (filters.qualityActive && filters.qualityBand && coverageQualityBand(props.quality_score) !== filters.qualityBand) return false;
+  if (filters.qualityActive && filters.qualityBand && !filters.qualityBand.includes(coverageQualityBand(props.quality_score))) return false;
   if (filters.creatorId !== undefined && Number(props.creator_id) !== filters.creatorId) return false;
   if (!organizationMatches(props.organization_id, filters.organizationId)) return false;
   const pano = props.is_pano === true || props.is_pano === 1 || props.is_pano === 'true';
@@ -204,8 +215,37 @@ export async function visitTurboImageLayer(
   }
 }
 
+export type QualityLayers = 'both' | 'image' | 'sequence';
+
+export function visibleQualityStyle<T extends { layers: any[] }>(style: T, mode: QualityLayers = 'both'): T {
+  if (mode === 'both') return style;
+  // Overview circles are regional coverage, not individual images.
+  return { ...style, layers: style.layers.filter(layer =>
+    mode === 'image' ? layer['source-layer'] === 'image' : layer['source-layer'] !== 'image') };
+}
+
+/** Limit the dashed treatment to mixed quality lines. Keep the original styles
+ * for picking and highlights, which need constant widths and solid strokes. */
+export function regionalQualityStyle<T extends { layers: any[] }>(style: T, unscoredId: string): T {
+  const lines = style.layers.filter(layer => layer.type === 'line' && layer['source-layer'] === 'sequence');
+  const unscoredLine = lines.find(layer => layer.id === unscoredId);
+  if (!unscoredLine || lines.length < 2) return style;
+  const layers = style.layers.flatMap(layer => {
+    if (layer !== unscoredLine) return [layer];
+    return [
+      ...((layer.minzoom ?? 0) < 6 ? [{ ...layer, id: unscoredId + '-overview', maxzoom: 6 }] : []),
+      { ...layer, id: unscoredId + '-regional', minzoom: 6, maxzoom: 14,
+        paint: { ...layer.paint, 'line-dasharray': [2, 3],
+          'line-width': { base: 1, stops: [[6, 1.5], [10, 1.5], [14, layer.paint['line-width']]] },
+          'line-opacity': { base: 1, stops: [[6, 0.35], [10, 0.35], [14, layer.paint['line-opacity']]] } } },
+      { ...layer, minzoom: 14 }
+    ];
+  });
+  return { ...style, layers };
+}
+
 /** Render native image circles at every zoom. The retired hide-images argument is ignored for caller compatibility. */
-export function turboTileStyle(url: string, filters: TurboFilters, colorByDate: boolean, years: string[], palette: readonly (readonly number[])[], _legacyHideImages = false) {
+export function turboTileStyle(url: string, filters: TurboFilters, colorByDate: boolean, years: string[], palette: readonly (readonly number[])[], _legacyHideImages = false, sceneQuality = false) {
   const conditions: any[] = [];
   const travelRestricted = filters.onFoot !== undefined;
   // Overview tiles do not carry organization ownership.
@@ -224,24 +264,32 @@ export function turboTileStyle(url: string, filters: TurboFilters, colorByDate: 
   }
   // Classic filters and constant paints match the legacy ArcGIS quality renderer.
   // Do not depend on data-driven paint expressions for quality colors.
+  // Draw missing scores first so measured quality remains visible at overlaps.
   const bands = [
+    { name: 'unscored', color: '#8491A3', filter: ['any', ['!has', 'quality_score'], ['==', 'quality_score', null], ['<', 'quality_score', 0.1]] },
     { name: 'good', color: '#35AF6D', filter: ['>=', 'quality_score', 0.7] },
     { name: 'fair', color: '#F5A623', filter: ['all', ['>=', 'quality_score', 0.45], ['<', 'quality_score', 0.7]] },
     { name: 'poor', color: '#D0021B', filter: ['all', ['>=', 'quality_score', 0.1], ['<', 'quality_score', 0.45]] },
-    { name: 'unscored', color: '#A855F7', filter: ['any', ['!has', 'quality_score'], ['==', 'quality_score', null], ['<', 'quality_score', 0.1]] },
   ];
   if (filters.qualityActive) {
-    const selected = bands.filter(band => !filters.qualityBand || band.name === filters.qualityBand);
+    const selected = bands.filter(band => !filters.qualityBand || filters.qualityBand.includes(band.name as QualityBand));
     const layers: any[] = [];
     for (const band of selected) {
       const filter = ['all', ...conditions, band.filter];
       if (!overviewRestricted) layers.push({ id: `turbo-overview-${band.name}`, source: 'turbo', 'source-layer': 'overview', type: 'circle', maxzoom: 6, filter,
         paint: { 'circle-radius': 3, 'circle-color': band.color, 'circle-opacity': 0.85 } });
-      layers.push({ id: `turbo-sequences-${band.name}`, source: 'turbo', 'source-layer': 'sequence', type: 'line', minzoom: 6, filter,
+      // Keep SceneView's line predicates flat, as in the native quality style.
+      // Preserve disjunctions (unscored, panorama and organization membership).
+      const lineFilter = sceneQuality
+        ? ['all', ...filter.slice(1).flatMap(condition => condition[0] === 'all' ? condition.slice(1) : [condition])]
+        : filter;
+      layers.push({ id: `turbo-sequences-${band.name}`, source: 'turbo', 'source-layer': 'sequence', type: 'line', minzoom: 6, filter: lineFilter,
         paint: { 'line-color': band.color, 'line-opacity': 0.85, 'line-width': 2.5 } });
       layers.push({ id: `turbo-images-${band.name}`, source: 'turbo', 'source-layer': 'image', type: 'circle', minzoom: 14, filter,
         paint: { 'circle-radius': 2.5, 'circle-color': band.color, 'circle-opacity': 0.9, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1 } });
     }
+    // One contiguous line pass below the image circles, without changing band order.
+    layers.sort((a, b) => (a.minzoom ?? 0) - (b.minzoom ?? 0));
     return { version: 8, sources: { turbo: { type: 'vector', tiles: [url], minzoom: 0, maxzoom: 14 } }, layers };
   }
   const colors: any[] = ['step', ['coalesce', ['get', 'captured_at'], 0], '#35AF6D'];
@@ -406,6 +454,11 @@ export class TurboMetadataCache<T> {
   forEachLive(visit: (value: T, id: string) => void): void {
     const now = this.now();
     for (const [id, entry] of this.entries) if (entry.expires > now) visit(entry.value, id);
+  }
+  /** A passive display must not change hover cache eviction order. */
+  peek(key: string): T | undefined {
+    const entry = this.entries.get(key);
+    return entry && entry.expires > this.now() ? entry.value : undefined;
   }
   get(key:string): T | undefined {
     const entry=this.entries.get(key);

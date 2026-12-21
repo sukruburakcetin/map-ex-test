@@ -78,6 +78,7 @@ export const widgetThemeStyles: Record<WidgetTheme, ThemeVariables> = {
   },
   light: {
     "--mly-theme-color-scheme": "light",
+    "--mly-theme-playback-icon": "brightness(0.16)",
     "--mly-theme-panel": "#fffdf9",
     "--mly-theme-chrome": "#faf8f3f5",
     "--mly-theme-control": "#e6ecf5",
@@ -122,6 +123,7 @@ export const widgetThemeStyles: Record<WidgetTheme, ThemeVariables> = {
   },
   sandstone: {
     "--mly-theme-color-scheme": "light",
+    "--mly-theme-playback-icon": "brightness(0.16)",
     "--mly-theme-panel": "#fff5e5",
     "--mly-theme-chrome": "#f7e8d2",
     "--mly-theme-control": "#edd8bb",

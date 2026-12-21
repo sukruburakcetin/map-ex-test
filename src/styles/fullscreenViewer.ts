@@ -29,11 +29,118 @@ export const getMinimapContainerStyle = (showMinimap: boolean): CSSProperties =>
     visibility: showMinimap ? 'visible' : 'hidden',
     opacity: showMinimap ? 1 : 0,
     pointerEvents: showMinimap ? 'auto' : 'none',
-    transition: "all 0.4s cubic-bezier(0.165, 0.84, 0.44, 1)",
+    transition: "opacity 0.25s ease, transform 0.25s ease",
     transform: showMinimap ? 'translateY(0) scale(1)' : 'translateY(20px) scale(0.95)',
 });
 
 export const responsiveCss = `
+          .mly-mini-north { font-size: 13px; font-weight: 700; }
+          .mly-fullscreen-viewer .mly-frame-summary {
+            position: absolute; top: calc(12px + env(safe-area-inset-top, 0px)); left: calc(64px + env(safe-area-inset-left, 0px));
+            z-index: 10002; display: flex; align-items: center; gap: 9px; box-sizing: border-box;
+            max-width: calc(50% - 160px - env(safe-area-inset-left, 0px)); padding: 6px 10px; border-radius: 6px;
+            background: var(--mly-theme-chrome, #14251deb); color: var(--mly-theme-text, #edf7f0);
+            font: 12px/1.4 system-ui,sans-serif; white-space: nowrap; pointer-events: none;
+          }
+          .mly-frame-summary > * { overflow: hidden; text-overflow: ellipsis; }
+          .mly-frame-summary bdi { font-weight: 600; flex-shrink: 3; }
+          .mly-frame-summary [data-band]::before {
+            content: ''; display: inline-block; width: 7px; height: 7px; margin-inline-end: 4px;
+            border-radius: 50%; background: #8491a3;
+          }
+          .mly-frame-summary [data-band="good"]::before { background: #35af6d; }
+          .mly-frame-summary [data-band="fair"]::before { background: #f5a623; }
+          .mly-frame-summary [data-band="poor"]::before { background: #ef4356; }
+          @media (min-width: 769px) and (max-width: 959px) {
+            .mly-fullscreen-viewer > .mly-frame-summary { flex-wrap: wrap; row-gap: 2px; }
+            .mly-fullscreen-viewer > .mly-frame-summary bdi { flex: 0 0 100%; }
+            .mly-fullscreen-viewer > .mly-frame-summary > span { white-space: normal; overflow-wrap: anywhere; }
+          }
+          .mly-mini-caption { display: none; }
+          /* Keep metadata outside the SDK viewport so attribution retains its own space. */
+          .mly-fullscreen-viewer .minimap-container .mly-frame-summary {
+            position: static; max-width: none; padding: 5px 7px; border-radius: 0;
+            background: var(--mly-theme-panel, #14251d); font-size: 11px; gap: 2px 9px;
+            flex-wrap: wrap;
+          }
+          .mly-fullscreen-viewer .minimap-container .mly-frame-summary > span {
+            overflow: visible; white-space: normal; overflow-wrap: anywhere;
+          }
+          .mly-minimap-expanded .minimap-container:has(> .mly-frame-summary) {
+            display: grid; grid-template-rows: var(--mly-map-header-height) auto minmax(0, 1fr);
+            grid-template-columns: minmax(0, 1fr);
+          }
+          .mly-minimap-expanded .minimap-container > .mly-frame-summary {
+            grid-row: 2; padding-top: 0; padding-inline-end: 8px;
+          }
+          .mly-minimap-expanded .minimap-container > .mly-frame-summary bdi { max-width: 45%; }
+          .mly-fullscreen-viewer.mly-minimap-expanded .mly-frame-summary ~ .mly-fullscreen-map-viewport {
+            grid-row: 3; margin-top: 0 !important; height: 100% !important; min-height: 0;
+          }
+          .mly-minimap-expanded .mly-frame-summary + .mly-mini-nav { grid-row: 3; top: 6px; }
+          @media (max-width: 768px) {
+            .mly-fullscreen-viewer .mly-quality-prefix,
+            .mly-fullscreen-viewer.mly-minimap-visible > .mly-frame-summary { display: none; }
+            .mly-fullscreen-viewer:not(.mly-minimap-visible) > .mly-frame-summary {
+              top: calc(50px + env(safe-area-inset-top, 0px)); left: var(--mly-fullscreen-left);
+              width: min(180px, 45vw); max-width: none; flex-wrap: wrap;
+              gap: 2px 6px; font-size: 11px; padding: 5px 7px;
+            }
+            .mly-fullscreen-viewer:not(.mly-minimap-visible) > .mly-frame-summary > span {
+              overflow: visible; white-space: normal; overflow-wrap: anywhere;
+            }
+            .mly-fullscreen-viewer:not(.mly-minimap-visible):has(.mapillary-sequence-controls-expanded, .mapillary-sequence-playback:not(:empty), .mapillary-sequence-timeline:not(:empty)) > .mly-frame-summary {
+              top: calc(110px + env(safe-area-inset-top, 0px));
+            }
+            .mly-fullscreen-viewer.mly-minimap-visible:not(.mly-minimap-expanded) .minimap-container:has(> .mly-mini-caption) {
+              height: auto !important;
+            }
+            .mly-fullscreen-viewer.mly-minimap-visible:not(.mly-minimap-expanded) .minimap-container:has(> .mly-mini-caption) > .mly-fullscreen-map-viewport {
+              height: 112px !important;
+            }
+            .mly-mini-caption { display: block; }
+            .mly-fullscreen-viewer .mly-mini-caption .mly-frame-summary {
+              font-size: 10px; justify-content: space-between; column-gap: 4px;
+            }
+            .mly-fullscreen-viewer:not(.mly-minimap-expanded) .mly-frame-summary bdi {
+              flex: 0 0 100%; text-align: start; font-size: 11px;
+            }
+            .mly-fullscreen-viewer[data-idle="true"]:not(:has(:focus-visible)) .mly-mini-caption { display: none; }
+          }
+          .mly-fullscreen-viewer[data-idle="true"]:not(.mly-minimap-expanded):not(:has(:focus-visible))
+          :is(.mly-fullscreen-controls,.mly-frame-summary,.mly-fullscreen-location,.mly-mini-nav,.mly-fullscreen-map-expand,.glass-image-utility-panel:not(:has([aria-haspopup="dialog"][aria-expanded="true"])),.mapillary-sequence-container:not(:has(.mapillary-sequence-controls-expanded))):not(:hover) {
+            opacity: 0 !important; pointer-events: none !important;
+          }
+          @media (prefers-reduced-motion: no-preference) {
+            .mly-fullscreen-viewer[data-idle="true"] :is(.mly-fullscreen-controls,.mly-frame-summary,.mly-fullscreen-location,.mly-mini-nav,.mly-fullscreen-map-expand,.glass-image-utility-panel:not(:has([aria-haspopup="dialog"][aria-expanded="true"])),.mapillary-sequence-container:not(:has(.mapillary-sequence-controls-expanded))) {
+              transition: opacity 180ms ease;
+            }
+          }
+          @media (min-width: 769px) {
+            .mly-fullscreen-viewer .minimap-container[data-compact="true"] {
+              width: 240px !important; height: 160px !important;
+            }
+          }
+          .mly-fullscreen-viewer .mly-mini-nav {
+            position: absolute; left: 6px; top: calc(var(--mly-map-header-height, 0px) + 6px);
+            z-index: 10001; display: flex; direction: ltr; overflow: hidden;
+            background: var(--mly-theme-panel, #14251d); color: var(--mly-theme-text, #e2ece7);
+            border-radius: 6px; box-shadow: 0 1px 4px #0004;
+          }
+          .mly-fullscreen-viewer .mly-mini-nav button {
+            display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
+            border: 0; background: transparent; color: inherit; font: 18px/1 sans-serif; cursor: pointer;
+          }
+          .mly-mini-nav button + button { border-left: 1px solid var(--mly-theme-border, #ffffff30) !important; }
+          .mly-fullscreen-viewer .mly-mini-nav button[data-coverage="true"],
+          .mly-fullscreen-viewer .mly-mini-nav button[data-heading="true"],
+          .mly-fullscreen-viewer .mly-mini-nav button[data-paused="false"] { background: #174f39; color: #a1f7d0; }
+          .mly-fullscreen-viewer .mly-mini-nav button[data-paused="true"] { background: #ffca69; color: #34240a; }
+          .mly-fullscreen-viewer .mly-mini-nav button:is(:focus-visible,:hover) { outline: 2px solid currentColor; outline-offset: -3px; }
+          @media (max-width: 768px) {
+            /* Thumbnail space is reserved for follow, orientation and expand. */
+            .mly-fullscreen-viewer:not(.mly-minimap-expanded) .mly-mini-nav button:nth-child(n+3) { display: none; }
+          }
           .mly-map-expand-corner, .mly-map-collapse-chevron { display: none; }
           .mly-fullscreen-imagery { display: contents; }
           .mly-fullscreen-viewer:not(.mly-minimap-expanded) .mly-fullscreen-map-header { display: none; }

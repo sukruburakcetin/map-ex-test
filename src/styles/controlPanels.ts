@@ -280,8 +280,10 @@ export const mapSpriteLoadingCss=`
 
 /** Keep SDK playback controls and their expanded panels inside the compact viewer lane. */
 export const viewerCompactPlaybackCss = `
-.mly-viewer-workspace .mapillary-sequence-container {
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container {
   --mly-playback-gap: 6px;
+  --mly-playback-surface: var(--mly-theme-panel, #11271e);
+  --mly-playback-divider: inset 1px 0 var(--mly-theme-rail-divider, var(--mly-theme-border, #ffffff24));
   --mly-playback-edge: var(--mly-viewer-edge, 6px);
   --mly-playback-rail: 34px;
   --mly-playback-start: calc(var(--mly-playback-edge) + var(--mly-playback-rail) + var(--mly-playback-gap));
@@ -313,36 +315,36 @@ export const viewerCompactPlaybackCss = `
   --mly-playback-left: max(var(--mly-playback-start), var(--mly-playback-end));
   --mly-playback-right: var(--mly-playback-gap);
 }
-.mly-viewer-workspace .mapillary-sequence-container:has(> :is(
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container:has(> :is(
   .mapillary-sequence-controls-expanded, .mapillary-sequence-playback:not(:empty), .mapillary-sequence-timeline:not(:empty)
 )) {
   --mly-playback-footprint: min(100%, 144px);
 }
-.mly-viewer-workspace .mapillary-sequence-container > .mapillary-sequence-stepper {
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container > .mapillary-sequence-stepper {
   left: calc(var(--mly-playback-center) - var(--mly-playback-bar) / 2);
   width: var(--mly-playback-stepper) !important;
   height: var(--mly-playback-row) !important;
   transform: none !important;
 }
-.mly-viewer-workspace .mapillary-sequence-container > .mapillary-sequence-controls {
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container > .mapillary-sequence-controls {
   left: calc(var(--mly-playback-center) + var(--mly-playback-bar) / 2);
   width: calc(var(--mly-playback-bar) * .25) !important;
   height: var(--mly-playback-row) !important;
   transform: translateX(-100%) !important;
 }
-.mly-viewer-workspace .mapillary-sequence-controls > .mapillary-sequence-expander-button {
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-controls > .mapillary-sequence-expander-button {
   position: absolute;
   inset: 0;
   width: 100%;
 }
-.mly-viewer-workspace .mapillary-sequence-expander-bar {
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-expander-bar {
   max-height: 12px;
 }
-.mly-viewer-workspace .mapillary-sequence-controls:not(.mapillary-sequence-controls-expanded) >
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-controls:not(.mapillary-sequence-controls-expanded) >
   :is(.mapillary-sequence-playback-button, .mapillary-sequence-timeline-button) {
   display: none;
 }
-.mly-viewer-workspace .mapillary-sequence-controls-expanded >
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-controls-expanded >
   :is(.mapillary-sequence-playback-button, .mapillary-sequence-timeline-button) {
   position: absolute;
   top: calc(var(--mly-playback-row) + var(--mly-playback-row-gap));
@@ -350,18 +352,18 @@ export const viewerCompactPlaybackCss = `
   height: var(--mly-playback-row);
   border-radius: 5px;
 }
-.mly-viewer-workspace .mapillary-sequence-controls-expanded > .mapillary-sequence-playback-button { right: 200%; }
-.mly-viewer-workspace .mapillary-sequence-controls-expanded > .mapillary-sequence-timeline-button { right: 0; }
-.mly-viewer-workspace .mapillary-sequence-stepper .mapillary-sequence-icon {
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-controls-expanded > .mapillary-sequence-playback-button { right: 200%; }
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-controls-expanded > .mapillary-sequence-timeline-button { right: 0; }
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-stepper .mapillary-sequence-icon {
   max-width: 12px;
   max-height: 12px;
 }
-.mly-viewer-workspace .mapillary-sequence-controls :is(.mapillary-sequence-fast-icon, .mapillary-sequence-fast-icon-gray,
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-controls :is(.mapillary-sequence-fast-icon, .mapillary-sequence-fast-icon-gray,
   .mapillary-sequence-timeline-icon, .mapillary-sequence-timeline-icon-gray) {
   max-width: 14px;
   max-height: 14px;
 }
-.mly-viewer-workspace .mapillary-sequence-container >
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container >
   :is(.mapillary-sequence-playback, .mapillary-sequence-timeline):not(:empty) {
   top: calc(2 * (var(--mly-playback-row) + var(--mly-playback-row-gap))) !important;
   left: var(--mly-playback-center);
@@ -375,14 +377,14 @@ export const viewerCompactPlaybackCss = `
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-rows: var(--mly-playback-row);
   border-radius: 6px;
-  background: var(--mly-theme-chrome, #11271e);
+  background: var(--mly-playback-surface);
   transform: translateX(-50%) !important;
   transition: none;
 }
-.mly-viewer-workspace .mapillary-sequence-container > .mapillary-sequence-timeline:not(:empty) {
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container > .mapillary-sequence-timeline:not(:empty) {
   grid-template-columns: minmax(0, 1fr) var(--mly-playback-row);
 }
-.mly-viewer-workspace :is(.mapillary-sequence-playback, .mapillary-sequence-timeline):not(:empty)
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) :is(.mapillary-sequence-playback, .mapillary-sequence-timeline):not(:empty)
   > :is(.mapillary-sequence-speed-container, .mapillary-sequence-position-container, .mapillary-sequence-position-container-inactive) {
   display: flex;
   align-items: center;
@@ -391,18 +393,18 @@ export const viewerCompactPlaybackCss = `
   box-sizing: border-box;
   background: transparent;
 }
-.mly-viewer-workspace .mapillary-sequence-playback > .mapillary-sequence-speed-container {
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-playback > .mapillary-sequence-speed-container {
   grid-column: 1 / -1;
   grid-row: 1;
 }
-.mly-viewer-workspace .mapillary-sequence-playback > :is(.mapillary-sequence-slow-container, .mapillary-sequence-fast-container) {
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-playback > :is(.mapillary-sequence-slow-container, .mapillary-sequence-fast-container) {
   display: none;
 }
-.mly-viewer-workspace :is(.mapillary-sequence-speed, .mapillary-sequence-position) {
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) :is(.mapillary-sequence-speed, .mapillary-sequence-position) {
   width: 100% !important;
   margin: 0;
 }
-.mly-viewer-workspace :is(.mapillary-sequence-playback, .mapillary-sequence-timeline)
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) :is(.mapillary-sequence-playback, .mapillary-sequence-timeline)
   > :is(.mapillary-sequence-switch-button, .mapillary-sequence-switch-button-inactive, .mapillary-sequence-close-button) {
   width: 100%;
   height: var(--mly-playback-row);
@@ -416,36 +418,87 @@ export const viewerCompactPlaybackCss = `
   }
 }
 @container mly-playback (min-width: 120px) {
-  .mly-viewer-workspace .mapillary-sequence-container > .mapillary-sequence-playback:not(:empty) {
+  :is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container > .mapillary-sequence-playback:not(:empty) {
     grid-template-columns: var(--mly-playback-row) minmax(0, 1fr) var(--mly-playback-row);
   }
-  .mly-viewer-workspace .mapillary-sequence-playback > .mapillary-sequence-speed-container {
+  :is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-playback > .mapillary-sequence-speed-container {
     grid-column: 2;
     grid-row: 1;
   }
 }
+/* The SDK embeds white artwork. Darken only the glyphs on light surfaces. */
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container
+  :is(.mapillary-sequence-icon, .mapillary-sequence-fast-icon, .mapillary-sequence-fast-icon-gray,
+      .mapillary-sequence-timeline-icon, .mapillary-sequence-timeline-icon-gray,
+      .mapillary-sequence-switch-icon, .mapillary-sequence-close-icon) {
+  filter: var(--mly-theme-playback-icon, none);
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-expander-bar {
+  background-color: var(--mly-theme-text, white);
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container
+  :is(.mapillary-sequence-switch-button, .mapillary-sequence-switch-button-inactive, .mapillary-sequence-close-button) {
+  background-color: var(--mly-theme-control, #18382b);
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container
+  :is(.mapillary-sequence-switch-button, .mapillary-sequence-close-button):hover {
+  background-color: var(--mly-theme-hover, #256048);
+}
+/* The SDK supplies inline corner radii and animates button widths. Keep
+   each hit target in a single cell, including during expansion. */
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container >
+  :is(.mapillary-sequence-stepper, .mapillary-sequence-controls) {
+  background: transparent;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container >
+  :is(.mapillary-sequence-stepper, .mapillary-sequence-controls) > div {
+  background-color: var(--mly-playback-surface);
+  border-radius: 0 !important;
+  box-shadow: var(--mly-playback-divider);
+  transition: background-color 120ms ease;
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-stepper > div {
+  width: 100%;
+  min-width: 0;
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container > .mapillary-sequence-stepper > div:first-child {
+  border-radius: 6px 0 0 6px !important;
+  box-shadow: none;
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container > .mapillary-sequence-controls > .mapillary-sequence-expander-button {
+  border-radius: 0 6px 6px 0 !important;
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container >
+  :is(.mapillary-sequence-stepper, .mapillary-sequence-controls) > div:is(:hover,:focus-visible,[class*="-highlight"]):not([class*="-inactive"]) {
+  background-color: var(--mly-theme-hover, #256048);
+}
+@container mly-playback (width < 144px) {
+  .mapillary-sequence-container > .mapillary-sequence-controls-expanded > .mapillary-sequence-playback-button {
+    border-radius: 6px 0 0 6px !important;
+    box-shadow: none;
+  }
+  .mapillary-sequence-container > .mapillary-sequence-controls-expanded > .mapillary-sequence-timeline-button {
+    border-radius: 0 6px 6px 0 !important;
+  }
+}
 /* Fit the expanded options beside the stepper whenever the actual lane has room. */
 @container mly-playback (min-width: 144px) {
-  .mly-viewer-workspace .mapillary-sequence-container:has(> .mapillary-sequence-controls-expanded) > .mapillary-sequence-stepper {
+  :is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container:has(> .mapillary-sequence-controls-expanded) > .mapillary-sequence-stepper {
     left: calc(var(--mly-playback-center) - 72px);
   }
-  .mly-viewer-workspace .mapillary-sequence-container > .mapillary-sequence-controls-expanded {
+  :is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container > .mapillary-sequence-controls-expanded {
     left: calc(var(--mly-playback-center) + 72px);
     width: 72px !important;
   }
-  .mly-viewer-workspace .mapillary-sequence-controls-expanded > .mapillary-sequence-expander-button {
-    inset: 0 0 0 auto;
-    width: 24px;
+  :is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container > .mapillary-sequence-controls-expanded > div {
+    position: static;
+    width: 100%;
+    min-width: 0;
+    height: var(--mly-playback-row);
   }
-  .mly-viewer-workspace .mapillary-sequence-controls-expanded >
-    :is(.mapillary-sequence-playback-button, .mapillary-sequence-timeline-button) {
-    top: 0;
-    width: 24px;
-    border-radius: 0;
-  }
-  .mly-viewer-workspace .mapillary-sequence-controls-expanded > .mapillary-sequence-playback-button { right: 48px; }
-  .mly-viewer-workspace .mapillary-sequence-controls-expanded > .mapillary-sequence-timeline-button { right: 24px; }
-  .mly-viewer-workspace .mapillary-sequence-container:has(> .mapillary-sequence-controls-expanded) >
+  :is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container:has(> .mapillary-sequence-controls-expanded) >
     :is(.mapillary-sequence-playback, .mapillary-sequence-timeline):not(:empty) {
     top: calc(var(--mly-playback-row) + var(--mly-playback-row-gap)) !important;
     width: 144px;
@@ -460,7 +513,7 @@ export const viewerCompactPlaybackCss = `
   }
 }
 @container mly-viewer-pane (max-width: 280px) or ((max-width: 480px) and (max-height: 200px)) {
-  .mly-viewer-workspace .mapillary-sequence-container { --mly-playback-rail: 28px; }
+  :is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container { --mly-playback-rail: 28px; }
 }
 @container mly-viewer-pane (max-width: 300px) {
   /* Keep a usable playback lane even with the InfoBox in wide mode. */

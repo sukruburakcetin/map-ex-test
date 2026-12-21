@@ -460,7 +460,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                 <button className="mly-text-action" type="button" aria-label={this.context.t('uiViewNotes')} aria-expanded={!!fieldNotesListOpen} onClick={onToggleFieldNotesList}> {this.context.t('uiNotes')} <span className="mly-quick-count">{fieldNotesCount || ""}</span></button>
               </div>
 
-              {!hideCoverageAnalysis && <QualityToolsSection hideToggle qualityViewType={this.props.qualityViewType} currentZoom={currentZoom} jimuMapViewZoom={jimuMapViewZoom} qualityViewActive={qualityViewActive} onToggleQualityView={onToggleQualityView} selectedQualityBand={selectedQualityBand} onQualityLegendClick={onQualityLegendClick} />}
+              {!hideCoverageAnalysis && <QualityToolsSection hideToggle qualityLayers={this.props.qualityLayers} onQualityLayerToggle={this.props.onQualityLayerToggle} qualityViewType={this.props.qualityViewType} currentZoom={currentZoom} jimuMapViewZoom={jimuMapViewZoom} qualityViewActive={qualityViewActive} onToggleQualityView={onToggleQualityView} selectedQualityBand={selectedQualityBand} onQualityLegendClick={onQualityLegendClick} />}
 
               {/* Turbo year legend */}
               {turboModeActive && turboColorByDate && turboYearLegend && turboYearLegend.length > 0 && (

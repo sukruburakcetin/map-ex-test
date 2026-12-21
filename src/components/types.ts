@@ -234,7 +234,9 @@ export interface InfoBoxProps {
   enableQualityView?: boolean;
   qualityViewActive?: boolean;
   onToggleQualityView: () => void;
-  selectedQualityBand?: "good" | "fair" | "poor" | "unscored" | null;
+  qualityLayers?: import("../utils/turboCoverageUtils").QualityLayers;
+  selectedQualityBand?: import("../utils/turboCoverageUtils").QualitySelection;
+  onQualityLayerToggle?: (layer: 'image' | 'sequence') => void;
   onQualityLegendClick: (band: "good" | "fair" | "poor" | "unscored") => void;
   nearbyImages?: NearbyImage[];
   nearbyLoading?: boolean;
