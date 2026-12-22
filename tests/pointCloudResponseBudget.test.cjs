@@ -21,6 +21,7 @@ function fixture(fetch) {
   Worker: undefined, fetch,
   require(name) {
    if (name === 'pako') return pako;
+   if (name === './constants') return {GRAPH_API:{BASE:'https://graph.test'}};
    if (name === './readBoundedResponse') return responseReader;
    return {};
   },
@@ -50,4 +51,29 @@ test('point-cloud decoding and downloads enforce their separate byte budgets', a
  }, {highWaterMark: 0})));
  await assert.rejects(oversized.downloadAndDecompress('https://cloud.test'), /download budget/);
  assert.equal(cancelled, true);
+});
+
+test('source action loads only the requested cluster using the current photo as anchor', async () => {
+ const calls = [];
+ const cloud = fixture(async url => {
+  calls.push(url);
+  if (url.startsWith('https://graph.test/')) {
+   const id = new URL(url).pathname.slice(1);
+   return Response.json({geometry:{coordinates:[id==='1'?10:11,20]},sfm_cluster:{url:'https://cloud.test/'+id+'?signed'}});
+  }
+  return new Response(pako.gzip(JSON.stringify({reference_lla:{longitude:10,latitude:20,altitude:0},
+   points:{a:{coordinates:[1,2,3],color:[1,2,3]}}})));
+ });
+ cloud.POINT_CLOUD_LIMITS.maxDecodedBytes = 2048;
+ const cache = new cloud.PointCloudClusterCache();
+ for (const id of ['1','2','2']) {
+  const source = {key:'https://cloud.test/'+id, imageId:id, relation:id==='1'?'capture':'component'};
+  const result = await cloud.loadPointCloud('1','',{cache,scope:id==='1'?'capture':'nearby',source});
+  assert.equal(result.imageId,'1');
+  assert.equal(result.computedImageLocation.lon,10);
+  assert.equal(result.points[0].sourceCluster,0);
+  assert.deepEqual(result.reconstructions,[{...source,status:'loaded'}]);
+ }
+ await assert.rejects(cloud.loadPointCloud('1','',{scope:'nearby',source:{key:'wrong',imageId:'2',relation:'nearby'}}),/Source changed/);
+ assert.deepEqual(calls.filter(url=>url.startsWith('https://cloud.test')),['https://cloud.test/1?signed','https://cloud.test/2?signed']);
 });

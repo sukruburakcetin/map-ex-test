@@ -143,6 +143,7 @@ export function preparePointCloudMapGeometry(result: PointCloudResult, input: Po
   return { features, colors: Array.from(uniqueColors) };
 }
 
+export type PhotoComparison = NonNullable<ReturnType<import('./PointCloudViewerRenderer').PointCloudViewerRenderer['inspectProjection']>['comparison']>;
 export interface SourceOrientation {
   range: number;
   cells: number;
@@ -152,6 +153,18 @@ export interface SourceOrientation {
   matchedSource?: number[];
   terrainCells?: number;
   camera?: { matched: number; pitch?: number; consistent: boolean };
+  diagnostics?: {
+    surfaceDeg?: number;
+    viewer?: ReturnType<import('./PointCloudViewerRenderer').PointCloudViewerRenderer['inspectProjection']>;
+    retainedCameraFit?: ReturnType<typeof import('../../utils/pointCloudUtils').sourceCameraPath>['diagnostics']['centerFit'];
+    retainedPoses?: number;
+    poseSource: string;
+    sequenceSource: string;
+    camera: ReturnType<typeof import('../../utils/pointCloudUtils').sourceCameraPath>['diagnostics'];
+    terrain: Record<string, number>;
+    groundInfo: Record<string, string | number | boolean | null>;
+  };
+  photoPreview?: { shift: number; start: (onCompare?: (result: PhotoComparison) => void) => (() => void) | undefined };
   eligiblePitch?: number;
 }
 
@@ -237,10 +250,19 @@ export function inspectSourceOrientation(points: readonly PointCloudPoint[], sou
  * Neither estimate independently proves that the actual road is level. */
 export function supportedPitch(report: SourceOrientation): number | undefined {
   const pitch = report.source?.[0], path = report.camera;
-  if (!path?.consistent || path.pitch === undefined || pitch === undefined ||
-      report.support < 16 || report.support < .75*report.cells ||
-      Math.abs(pitch)<10 || Math.abs(pitch)>55 || Math.abs(path.pitch-pitch)>4) return;
-  return pitch;
+  if (!path || pitch === undefined || !Number.isFinite(pitch) ||
+      !(report.cells >= report.support && report.support >= 16) ||
+      Math.abs(pitch)<10 || Math.abs(pitch)>55) return;
+  if (path.consistent && path.pitch !== undefined && report.support >= .75*report.cells &&
+      Math.abs(path.pitch-pitch)<=4) return pitch;
+
+  // Only fill an ID gap. A conflicting matched trajectory always blocks fallback.
+  const d = report.diagnostics?.camera;
+  const fit = d?.centerFit;
+  if (d?.status === "noMatchingIds" && d.shotMatches === 0 && path.matched === 0 &&
+      path.pitch === undefined && d.identity.relation === "capture" && d.identity.sourceIsAnchor &&
+      report.support >= .8*report.cells && fit?.status === "estimated" &&
+      fit.passesPreviewLimits && fit.surfaceDeg === +pitch.toFixed(2)) return pitch;
 }
 
 /** Rigid rotation in the local forward/up plane. Right coordinate is unchanged.

@@ -189,7 +189,7 @@ import { CoverageSelectionTargets } from '../features/coverage/CoverageSelection
 import { nativeCoverageOffsetMeters, nativeCoverageSourceFootprint } from '../features/coverage/nativeCoverageAlignment';
 import { nativeImageAnchor } from '../features/coverage/nativeImageAnchor';
 import { NativeCoverageAlignmentDiagnostic } from '../features/coverage/NativeCoverageAlignmentDiagnostic';
-import { pitchTransform, supportedPitch, inspectSourceOrientation, pointCloudCorridorBasis, preparePointCloudMapGeometry } from '../features/point-cloud/pointCloudGeometry';
+import { filterPointCloudCorridor, pitchTransform, supportedPitch, inspectSourceOrientation, pointCloudCorridorBasis, preparePointCloudMapGeometry } from '../features/point-cloud/pointCloudGeometry';
 import { pointCloudMapRenderer } from '../features/point-cloud/pointCloudMapPolicy';
 import { LocalNoteCollection } from '../features/field-notes/LocalNoteCollection';
 import { showLocalNotesClearedFeedback } from '../features/field-notes/LocalNoteCollectionFeedback';
@@ -1577,7 +1577,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.pointCloudRequestedScope = { imageId: session.imageId, scope };
       return loadPointCloud(session.imageId, this.accessToken, {
         signal: session.signal, cache: this._pointCloudCache, forceDiscovery: session.forceDiscovery, frustumCrop: false,
-        scope, cropLengthMeters: POINT_CLOUD_CONFIG.FETCH_LENGTH, cropWidthMeters: POINT_CLOUD_CONFIG.FETCH_WIDTH,
+        scope, source: session.source, cropLengthMeters: POINT_CLOUD_CONFIG.FETCH_LENGTH, cropWidthMeters: POINT_CLOUD_CONFIG.FETCH_WIDTH,
         sequenceImages: corridor.map(image => ({ id: image.id, lon: image.lon, lat: image.lat })), onProgress,
       });
     },
@@ -1588,6 +1588,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     onProgress: (status, session) => this.showPointCloudProgress(status, session),
     onError: (error, session) => {
       const message = session.signal.aborted ? "Point-cloud loading timed out or was cancelled. Retry to load this area." : (error as Error)?.message || "Load failed.";
+      if (session.source) {
+        this.showToast(this._owned(message === "No points from this reconstruction in the current corridor." ? message : "Could not load this source. Try again."), 3500);
+        return;
+      }
       console.warn("Point cloud load failed:", message);
       this.recordPointCloudIssue("Cloud unavailable for this image. " + message + " Try the next image or retry.", session.automatic);
     },
@@ -8639,6 +8643,19 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   /** Acquisition has validated request identity; apply its result synchronously through the feature. */
   private acceptPointCloudResult(result: PointCloudResult | null, session: PointCloudLoadSession<__esri.MapView | __esri.SceneView>): void {
+    if (session.source && !result) {
+      this.showToast(this._owned("Empty reconstruction"), 3500);
+      return;
+    }
+    if (session.source && result) {
+      const anchor = session.sequenceImages.find(image => image.id === session.imageId)
+        ?? result.mapImageLocation ?? result.computedImageLocation;
+      if (!filterPointCloudCorridor(result.points, anchor.lon, anchor.lat, pointCloudCorridorBasis(this.getStreetBearing()),
+          this.state.pointCloudLength, this.state.pointCloudWidth).length) {
+        this.showToast(this._owned("No points from this reconstruction in the current corridor."), 3500);
+        return;
+      }
+    }
     this._pointCloudResult.apply(result, session);
     if (result && this._pointCloudAcquisition.result === result) this.refreshPointCloudCatalog?.(result, session);
   }
@@ -8651,7 +8668,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const current = () => !controller.signal.aborted && this.state.imageId === result.imageId
       && this.state.jimuMapView?.view === session.view && this._pointCloudAcquisition.result === result && this.accessToken === token;
     const existing = this.state.pointCloudCatalog?.imageId === result.imageId ? this.state.pointCloudCatalog.entries : [];
-    const known = new Map(existing.map(entry => [entry.key, { ...entry, status: entry.status === "loaded" ? "available" as const : entry.status }]));
+    // A refreshed capture URL can replace an older catalog key for this photo.
+    const capture = result.reconstructions?.find(entry => entry.relation === "capture");
+    const retained = capture ? [capture, ...existing.filter(entry => entry.relation !== "capture")] : existing;
+    const known = new Map(retained.map(entry => [entry.key, { ...entry, status: entry.status === "loaded" ? "available" as const : entry.status }]));
     for (const entry of result.reconstructions ?? []) known.set(entry.key, entry);
     const primary = clusterKey(result.sfmClusterUrl);
     if (!known.has(primary)) known.set(primary, { key: primary, imageId: result.sourceImageId ?? result.imageId,
@@ -8659,16 +8679,39 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const update = (searching: boolean, partial: boolean) => this.setState({
       pointCloudCatalog: { imageId: result.imageId, entries: [...known.values()], searching, partial },
     });
+    if (session.source) { update(false, !!this.state.pointCloudCatalog?.partial); return; }
     if (result.scope === "area") { update(false, !!result.diagnostics?.partial); return; }
     update(true, false);
     void discoverPointCloudCatalog(result.imageId, token, this._pointCloudCache, controller.signal).then(catalog => {
       if (!current()) return;
-      for (const entry of catalog.entries) if (!known.has(entry.key)) known.set(entry.key, entry);
+      for (const entry of catalog.entries) {
+        if (capture && entry.relation === "capture") continue;
+        if (!known.has(entry.key)) known.set(entry.key, entry);
+      }
       update(false, catalog.partial);
     }, () => { if (current()) update(false, true); });
   }
 
   private focusPointCloudCluster = (key: string) => {
+    const catalog = this.state.pointCloudCatalog;
+    const entry = catalog?.imageId === this.state.imageId ? catalog?.entries.find(item => item.key === key) : undefined;
+    if (entry?.status === "available") {
+      const previous = this._pointCloudAcquisition.result;
+      const view = this.state.jimuMapView?.view;
+      const scope = entry.relation === "capture" ? "capture" : "nearby";
+      // Acquisition serializes replacement and waits for the scene edit queue.
+      void this._pointCloudAcquisition.load(false, false, scope, entry).then(() => {
+        const next = this._pointCloudAcquisition.result;
+        if (!next || next === previous || next.imageId !== this.state.imageId || view !== this.state.jimuMapView?.view ||
+            next.reconstructions?.length !== 1 || next.reconstructions[0].key !== key) return;
+        this.isolateLoadedCluster(key);
+      });
+      return;
+    }
+    this.isolateLoadedCluster(key);
+  };
+
+  private isolateLoadedCluster = (key: string) => {
     const result = this._pointCloudAcquisition.result;
     const owner = this._pointCloudMapLayer;
     if (!result || result.imageId !== this.state.imageId || !owner?.layer || owner.updating ||
@@ -8689,7 +8732,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }
     heights.sort((a, b) => a - b);
     const lowHeight = heights.length >= 20 ? heights[Math.floor(heights.length * 0.05)] : undefined;
-    this.applyPointCloudSceneFocus(this.pointCloudObjectIds(indices), "cluster", key, lowHeight);
+    const ids = this.pointCloudObjectIds(indices);
+    if (indices.length && !ids.length) {
+      this.showToast(this._owned("No scene IDs for these points. Retry after drawing."), 3500);
+      return;
+    }
+    this.applyPointCloudSceneFocus(ids, "cluster", key, lowHeight);
   };
 
   /** Forward guarded acquisition progress with the original toast owner and duration. */
@@ -8721,7 +8769,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     void this._pointCloudMapLayer?.previewHeight();
   };
 
-  private inspectSource = (key: string) => {
+  private stopPhotoPreview?: () => void;
+
+  private inspectSource = (key: string, includeViewer = true) => {
     const result = this._pointCloudAcquisition.result;
     const view = this.state.jimuMapView?.view;
     if (!result || result.imageId !== this.state.imageId || this.state.pointCloudLoading ||
@@ -8729,39 +8779,133 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         view?.type !== "3d" || view.destroyed) return;
     const index = result.reconstructions?.findIndex(entry => entry.key === key) ?? -1;
     if (index < 0) return;
-    const sampler = (view as unknown as { groundView?: { elevationSampler?: { queryElevation(point: __esri.Point): __esri.Point; noDataValue?: number } } }).groundView?.elevationSampler;
+    const sampler = (view as unknown as { groundView?: { elevationSampler?: { queryElevation(point: __esri.Point): __esri.Point; noDataValue?: number; extent?: __esri.Extent } } }).groundView?.elevationSampler;
     const east = this._nudgeX / (111320 * Math.cos(this._cameraLat * Math.PI / 180));
+    const extent = sampler?.extent;
+    const groundLayers = view.map?.ground?.layers;
+    const groundInfo = {
+      layers: groundLayers?.length ?? null,
+      loaded: groundLayers?.filter(layer => layer.loaded).length ?? null,
+      updating: view.updating ?? null,
+      viewWkid: view.spatialReference?.wkid ?? null,
+      extentWkid: extent?.spatialReference?.wkid ?? null,
+      sentinel: sampler?.noDataValue === undefined ? "unset" : String(sampler.noDataValue),
+      inside: 0, outside: 0, unknown: 0
+    };
+    const terrain: Record<string, number> = { attempted: 0, accepted: 0 };
+    const skip = (reason: string): undefined => {
+      terrain[reason] = (terrain[reason] ?? 0) + 1;
+      return undefined;
+    };
     const report = inspectSourceOrientation(this._filteredPointCloudPoints, index, this._cameraLon, this._cameraLat,
       this.getStreetBearing(), (lon, lat) => {
-        if (!sampler || !this.ArcGISModules?.Point) return;
+        terrain.attempted++;
+        if (!sampler) return skip("missingSampler");
+        if (!this.ArcGISModules?.Point) return skip("missingPointConstructor");
         const sr = view.spatialReference;
-        if (!sr?.isWebMercator && !sr?.isWGS84) return;
+        if (!sr?.isWebMercator && !sr?.isWGS84) return skip("unsupportedSpatialReference");
         const x = lon + east, y = lat + this._nudgeY / 111320;
         try {
           const xy = sr.isWebMercator ? lonLatToWebMercator(x,y) : { x, y };
-          const ground = sampler.queryElevation(new this.ArcGISModules.Point({ ...xy, spatialReference: sr }));
-          return ground && ground.z !== sampler.noDataValue ? ground.z : undefined;
-        } catch { return; }
+          if (!xy || !Number.isFinite(xy.x) || !Number.isFinite(xy.y)) return skip("invalidCoordinates");
+          const point = new this.ArcGISModules.Point({ ...xy, spatialReference: sr });
+          if (extent && extent.spatialReference?.wkid != null && extent.spatialReference.wkid === sr.wkid) {
+            if (xy.x >= extent.xmin && xy.x <= extent.xmax && xy.y >= extent.ymin && xy.y <= extent.ymax) groundInfo.inside++;
+            else groundInfo.outside++;
+          } else groundInfo.unknown++;
+          const ground = sampler.queryElevation(point);
+          if (!ground) return skip("emptyResult");
+          if (ground.z == null) return skip("missingZ");
+          if (ground.z === sampler.noDataValue || (Number.isNaN(ground.z) && Number.isNaN(sampler.noDataValue))) return skip("noData");
+          if (!Number.isFinite(ground.z)) return skip("invalidElevation");
+          terrain.accepted++;
+          return ground.z;
+        } catch { return skip("queryFailed"); }
       });
     if (report) {
       const sequence = this._pointCloudSequenceContext?.imageId === result.imageId
         ? this._pointCloudSequenceContext.points : this.state.sequenceImages;
       const records = result.primaryPoseSample?.key === key ? result.primaryPoseSample.records : this._pointCloudCache.get(key);
-      report.camera = sourceCameraPath(records, sequence ?? [], result.imageId,
-        result.computedImageLocation, this.getStreetBearing());
+      const camera = sourceCameraPath(records, sequence ?? [], result.imageId,
+        result.computedImageLocation, this.getStreetBearing(), result.reconstructions?.[index], report.source?.[0]);
+      report.camera = camera;
+      report.diagnostics = {
+        poseSource: result.primaryPoseSample?.key === key ? "primarySample" : records ? "cache" : "cacheMiss",
+        sequenceSource: this._pointCloudSequenceContext?.imageId === result.imageId ? "context" : "viewer",
+        camera: camera.diagnostics, terrain, groundInfo
+      };
       report.eligiblePitch = supportedPitch(report);
+      report.diagnostics.surfaceDeg = report.source?.[0];
+      if (includeViewer) {
+        const diagnostic = report.diagnostics;
+        try {
+          diagnostic.viewer = this._pointCloudViewerRenderer?.inspectProjection(index,result.reconstructions) ?? {status:'viewerInactive'};
+          const retained = result.diagnosticPoses;
+          if (retained?.source === index) {
+            diagnostic.retainedPoses = Object.keys(retained.records[0]._rawRec.shots).length;
+            if (!camera.diagnostics.centerFit || camera.diagnostics.centerFit.status !== 'estimated') {
+              diagnostic.retainedCameraFit = sourceCameraPath(retained.records,sequence ?? [],result.imageId,
+                result.computedImageLocation,this.getStreetBearing(),result.reconstructions?.[index],report.source?.[0]).diagnostics.centerFit;
+            }
+          }
+          const viewer = diagnostic.viewer;
+          const fit = camera.diagnostics.centerFit?.status === 'estimated'
+            ? camera.diagnostics.centerFit : diagnostic.retainedCameraFit;
+          const anchor = fit?.estimatedAnchorAltitude;
+          const surface = report.source?.[0];
+          // Trial only for a near-level selected capture with an implausibly low viewer eye.
+          if (viewer?.status === 'sampled' && viewer.eyeAltitudeApprox != null &&
+              viewer.eyeAboveFloorApprox != null && viewer.eyeAboveFloorApprox < -1 &&
+              viewer.sources?.some(s => s.inspected && s.sampled >= 20 && s.aboveEye05 > 1) &&
+              camera.diagnostics.identity.relation === 'capture' && camera.diagnostics.identity.sourceIsAnchor &&
+              surface != null && Math.abs(surface) <= 5 && report.support >= 16 && report.support >= .8*report.cells &&
+              fit?.confidence === 'strong' && fit.differenceDeg != null && fit.differenceDeg <= 1 && anchor != null) {
+            const shift = viewer.eyeAltitudeApprox-anchor;
+            const renderer = this._pointCloudViewerRenderer;
+            const clearance = anchor-this._baseAlt;
+            if (renderer && clearance >= .5 && clearance <= 5 && shift >= -30 && shift <= -1) {
+              report.photoPreview = {shift, start: (onCompare) => {
+                if (this._pointCloudAcquisition.result !== result || this.state.imageId !== result.imageId ||
+                    this.state.pointCloudSceneFocus?.clusterKey !== key || this.state.pointCloudLoading ||
+                    this.state.pointCloudPrevious || this._pointCloudViewerRenderer !== renderer || this.stopPhotoPreview) return;
+                const now = renderer.inspectProjection(index, result.reconstructions, shift);
+                if (now.eyeAltitudeApprox == null || Math.abs(now.eyeAltitudeApprox-anchor-shift) > .1) return;
+                const restore = renderer.previewPhoto(index,shift);
+                if (!restore) return;
+                const redraw = () => {
+                  this._lassoDepthSnapshot = undefined;
+                  if (this.mapillaryViewer?.triggerRerender) this.mapillaryViewer.triggerRerender();
+                  else this.mapillaryViewer?.resize?.();
+                };
+                const stop = () => {
+                  if (this.stopPhotoPreview !== stop) return;
+                  this.stopPhotoPreview = undefined;
+                  restore();
+                  redraw();
+                };
+                this.stopPhotoPreview = stop;
+                if (now.comparison) onCompare?.(now.comparison);
+                redraw();
+                return stop;
+              }};
+            }
+          }
+        } catch { diagnostic.viewer ??= {status:'diagnosticsUnavailable'}; }
+      }
     }
     return report;
   };
 
-  private previewSourceHeight = (restoreOnly = false, togglePitch = false) => {
+  private previewSourceHeight = (restoreOnly = false, togglePitch = false, compare = false) => {
     const focus = this.state.pointCloudSceneFocus;
     const owner = this._pointCloudMapLayer;
+    if (compare && !focus?.preview) return;
+    const showOriginal = compare && !focus?.showingOriginal;
     const pitch = togglePitch ? !focus?.pitchPreview : !!focus?.pitchPreview;
-    const height = togglePitch ? !!focus?.heightPreview : !focus?.heightPreview;
+    const height = compare || togglePitch ? !!focus?.heightPreview : !focus?.heightPreview;
     if (this.sourceHeightPreview && (restoreOnly || (!pitch && !height) || !focus?.preview)) {
       this.restoreSourceHeight();
-      if (focus?.preview) this.setState({ pointCloudSceneFocus: { ...focus, preview: false, pitchPreview: false, heightPreview: false } });
+      if (focus?.preview) this.setState({ pointCloudSceneFocus: { ...focus, showingOriginal: false, comparison: undefined, preview: false, pitchPreview: false, heightPreview: false } });
       return;
     }
     if (restoreOnly || focus?.mode !== "cluster" || !focus.clusterKey || focus.lowHeight === undefined ||
@@ -8778,30 +8922,50 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.showToast(this._owned("Wait for the current point cloud to finish drawing."), 3500);
       return;
     }
-    const tilt = pitch ? this.inspectSource(focus.clusterKey)?.eligiblePitch : undefined;
-    if (pitch && tilt === undefined) {
+    const inspection = pitch && !showOriginal ? this.inspectSource(focus.clusterKey,false) : undefined;
+    const tilt = inspection?.eligiblePitch;
+    if (pitch && !showOriginal && tilt === undefined) {
       this.showToast(this._owned("No reliable plane"), 3500);
       return;
     }
-    const rotate = tilt === undefined ? undefined : pitchTransform(
-      this._cameraLon + this._nudgeX / (111320*Math.cos(this._cameraLat*Math.PI/180)),
-      this._cameraLat + this._nudgeY / 111320, focus.lowHeight, this.getStreetBearing(), tilt);
+    const bearing = this.getStreetBearing();
+    const altitude = inspection?.diagnostics?.camera.centerFit?.estimatedAnchorAltitude;
+    const camera = altitude == null ? undefined : altitude - this._baseAlt + this._nudgeZ;
+    const comparisonInput = tilt === undefined ? undefined : {
+      latitude: this._cameraLat + this._nudgeY / 111320, bearing, pitch: tilt,
+      low: focus.lowHeight, camera: Number.isFinite(camera) ? camera : undefined, grounded: height
+    };
+    const originLon = this._cameraLon + this._nudgeX / (111320*Math.cos(this._cameraLat*Math.PI/180));
+    const transform = (pivot: number) => tilt === undefined ? undefined : pitchTransform(
+      originLon, this._cameraLat + this._nudgeY / 111320, pivot, bearing, tilt);
+    const rotate = transform(focus.lowHeight);
+    const evidence = inspection?.diagnostics?.camera;
+    const fit = evidence?.centerFit;
+    const trusted = evidence?.identity.relation === 'capture' && evidence.identity.sourceIsAnchor &&
+      fit?.status === 'estimated' && fit.confidence === 'strong' && fit.passesPreviewLimits;
+    const candidate = comparisonInput && {
+      input: comparisonInput,
+      cameraRotate: trusted && comparisonInput.camera !== undefined ? transform(comparisonInput.camera) : undefined
+    };
     const ticket = this.sourceHeightPreview = { focus: focus.clusterKey };
-    void owner.previewHeight(ids, height ? -focus.lowHeight : 0, rotate).then(applied => {
+    const shift = showOriginal || !height ? 0 : pitch ? 'groundAfterPitch' : -focus.lowHeight;
+    void owner.previewHeight(ids, shift, rotate, candidate).then(applied => {
       if (this.sourceHeightPreview !== ticket) return;
       if (!applied || owner !== this._pointCloudMapLayer || result !== this._pointCloudAcquisition.result ||
           this.state.pointCloudSceneFocus?.clusterKey !== ticket.focus || this.state.pointCloudPrevious) {
         this.restoreSourceHeight();
         if (focus.preview && this.state.pointCloudSceneFocus === focus && !this._startupDisposed)
-          this.setState({pointCloudSceneFocus: {...focus, preview:false, heightPreview:false, pitchPreview:false}});
+          this.setState({pointCloudSceneFocus: {...focus, showingOriginal:false, comparison:undefined, preview:false, heightPreview:false, pitchPreview:false}});
         if (!applied && !this._startupDisposed) this.showToast(this._owned("Failed") + " · " + this._t("uiRetry"), 4000);
         return;
       }
-      this.setState({ pointCloudSceneFocus: { ...focus, preview: true, pitchPreview: pitch, heightPreview: height } });
+      this.setState({ pointCloudSceneFocus: { ...focus, preview: true, pitchPreview: pitch, heightPreview: height,
+        showingOriginal: showOriginal, comparison: showOriginal ? focus.comparison : owner.previewComparison(comparisonInput) } });
     });
   };
 
   private clearPointCloudSceneFocus = () => {
+    this.stopPhotoPreview?.();
     this.restoreSourceHeight();
     if (!this._pointCloudFocusExpression) return;
     this._pointCloudFocusExpression = undefined;
@@ -8838,6 +9002,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.showToast(this._owned(mode === "photo" ? "No reconstructed points in this photo view." : mode === "cluster" ? "No points from this reconstruction in the current corridor." : "No reconstructed points selected."), 3500);
       return;
     }
+    this.stopPhotoPreview?.();
     this.restoreSourceHeight();
     this._pointCloudFocusExpression = expression;
     this.setState({ pointCloudSceneFocus: { mode, count: ids.length, ...(clusterKey ? { clusterKey, lowHeight } : {}) } });
@@ -9154,6 +9319,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   /** Detach from the original viewer; Mapillary invokes the owner's GL removal callback. */
   private removeViewerPointCloudRenderer() {
+    this.stopPhotoPreview?.();
     this._pointCloudViewerRenderer?.detach();
   }
 
@@ -10389,6 +10555,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   }
 
   componentDidUpdate(prevProps: AllWidgetProps<any>, prevState: State) {
+    if (this.stopPhotoPreview && (prevState.imageId !== this.state.imageId || this.state.pointCloudLoading ||
+        this.state.pointCloudPrevious || prevState.jimuMapView?.view !== this.state.jimuMapView?.view ||
+        prevState.pointCloudSceneFocus?.clusterKey !== this.state.pointCloudSceneFocus?.clusterKey)) this.stopPhotoPreview();
     if (this._sceneTrial === 'sceneOnly') {
       if (prevProps.id !== this.props.id) this._sequenceDiagnostics.clear(prevProps.id);
       if (prevProps.id !== this.props.id || prevProps.state !== this.props.state) this.syncSequenceDiagnostics();

@@ -20,6 +20,7 @@ export interface PointCloudLoadSession<V> {
   automatic: boolean;
   forceDiscovery: boolean;
   scope?: PointCloudScope;
+  source?: { key: string; imageId?: string; relation: 'capture' | 'component' | 'sequence' | 'nearby' };
   signal: AbortSignal;
   /** Commit/progress guard: includes abort, host map existence and live image/view identity. */
   current(): boolean;
@@ -140,7 +141,7 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
    * Abort the current transport before waiting. Native/worker work must settle;
    * a replacement is never allowed to overlap the previous map-edit barrier.
    */
-  async load(automatic = false, forceDiscovery = false, scope = this.dependencies.defaultScope ?? 'street'): Promise<void> {
+  async load(automatic = false, forceDiscovery = false, scope = this.dependencies.defaultScope ?? 'street', source?: PointCloudLoadSession<V>['source']): Promise<void> {
     const { imageId, view } = this.dependencies.read();
     const version = this.queueVersion = (this.queueVersion || 0) + 1;
     const previous = this.task;
@@ -148,7 +149,7 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
     if (previous) await previous.catch(() => {});
     const live = this.dependencies.read();
     if (version !== this.queueVersion || imageId !== live.imageId || view !== live.view) return;
-    const task = (async () => { await this.perform(automatic, forceDiscovery, scope); await this.dependencies.waitForMapEdits(); })();
+    const task = (async () => { await this.perform(automatic, forceDiscovery, scope, source); await this.dependencies.waitForMapEdits(); })();
     this.task = task;
     try { await task; } finally { if (this.task === task) this.task = null; }
   }
@@ -157,7 +158,7 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
    * Abort suppresses success/progress. Error reporting intentionally uses the old
    * revision/image/view guard without the abort test, so current timeouts are shown.
    */
-  private async perform(automatic: boolean, forceDiscovery: boolean, scope: PointCloudScope): Promise<void> {
+  private async perform(automatic: boolean, forceDiscovery: boolean, scope: PointCloudScope, source?: PointCloudLoadSession<V>['source']): Promise<void> {
     const { view, imageId, sequenceImages } = this.dependencies.read();
     if (!view?.map || view.destroyed || !imageId) return;
     if (view.type !== '3d') { this.dependencies.onWrongView(); return; }
@@ -170,7 +171,7 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
     };
     let progressEnabled = true;
     const session: PointCloudLoadSession<V> = {
-      imageId, view, sequenceImages, automatic, forceDiscovery, ...(scope !== 'street' ? { scope } : {}), signal: controller.signal,
+      imageId, view, sequenceImages, automatic, forceDiscovery, ...(source ? { source } : {}), ...(scope !== 'street' ? { scope } : {}), signal: controller.signal,
       current: () => relevant() && !controller.signal.aborted && !!view.map,
       finishProgress: () => { progressEnabled = false; },
     };

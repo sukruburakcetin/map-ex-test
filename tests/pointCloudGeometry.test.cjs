@@ -69,3 +69,179 @@ test('a 2D view skips scene geometry and the same result renders after switching
  assert.equal(h.w.lastMap.result,h.r);
  assert.equal(h.w.lastMap.features.length,2);
 });
+
+const {sourceCameraPath,inspectCameraCenters}=functions('pointCloudUtils.ts',['inspectCameraCenters','rodrigues','extractCameraPose','enuToWgs84','sourceCameraPath']);
+const frames209=Array.from({length:7},(_,i)=>({id:String(i),lon:0,lat:i*5/111320}));
+const poses209=()=>({refLla:{latitude:0,longitude:0,altitude:0},_rawRec:{shots:Object.fromEntries(
+ frames209.map((p,i)=>[p.id,{rotation:[0,0,0],translation:[0,-5*i,-2*i]}]))}});
+test('camera diagnostics separate missing, ambiguous, unmatched and rejected poses',()=>{
+ const run=records=>sourceCameraPath(records,frames209,'0',{lon:0,lat:0},0).diagnostics;
+ assert.equal(run(undefined).status,'missingRecords');
+ assert.equal(run([poses209(),poses209()]).status,'multipleRecords');
+ const r=poses209();
+ r._rawRec.shots['0'].rotation=null;
+ r._rawRec.shots['1'].translation[0]=90;
+ const d=run([r]);
+ assert.equal(d.status,'anchorRejected');
+ assert.equal(d.invalidPose,1);
+ assert.equal(d.beyondCamera60m,1);
+ r._rawRec.shots={};
+ assert.equal(run([r]).status,'emptyShots');
+});
+test('validated path still requires a corroborating surface',()=>{
+ const camera=sourceCameraPath([poses209()],frames209,'0',{lon:0,lat:0},0);
+ assert.equal(camera.matched,7);
+ assert.equal(camera.diagnostics.status,'consistent');
+ const report={support:19,cells:20,camera,source:[22,0]};
+ assert.equal(geometry.supportedPitch(report),22);
+ assert.equal(geometry.supportedPitch({...report,support:15}),undefined);
+});
+test('Check tilt reports terrain failures and a pose cache miss independently',()=>{
+ const widget=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
+ const body=widget.slice(widget.indexOf('  private inspectSource ='),widget.indexOf('  private previewSourceHeight ='));
+ const make=englishFunction('inspectSourceOrientation','sourceCameraPath','supportedPitch',
+   compile('class Inspector {'+body+'}\nreturn new Inspector();'));
+ const inspector=make((p,i,x,y,b,sample)=>{for(let j=0;j<4;j++)sample(0,0);return {}},sourceCameraPath,geometry.supportedPitch);
+ const view={type:'3d',spatialReference:{isWGS84:true}};
+ Object.assign(inspector,{state:{jimuMapView:{view},imageId:'0',pointCloudSceneFocus:{clusterKey:'a'},sequenceImages:frames209},
+  _pointCloudAcquisition:{result:{imageId:'0',reconstructions:[{key:'a'}],computedImageLocation:{lon:0,lat:0}}},
+  _pointCloudCache:new Map(),_nudgeX:0,_nudgeY:0,_cameraLat:0,_cameraLon:0,getStreetBearing:()=>0,ArcGISModules:{Point:class {}}});
+ const first=inspector.inspectSource('a').diagnostics;
+ assert.equal(first.poseSource,'cacheMiss');
+ assert.equal(first.terrain.missingSampler,4);
+ let calls=0;
+ view.groundView={elevationSampler:{noDataValue:-9999,queryElevation(){
+   if(++calls===1)throw Error('offline');
+   return {z:[0,0,-9999,NaN,0][calls]};
+ }}};
+ assert.deepEqual(inspector.inspectSource('a').diagnostics.terrain,{attempted:4,accepted:1,queryFailed:1,noData:1,invalidElevation:1});
+ view.spatialReference.wkid=4326;
+ view.groundView.elevationSampler={extent:{xmin:-1,ymin:-1,xmax:1,ymax:1,spatialReference:{wkid:4326}},queryElevation:()=>({})};
+ const d=inspector.inspectSource('a').diagnostics;
+ assert.equal(d.terrain.missingZ,4);
+ assert.equal(d.groundInfo.inside,4);
+ assert.equal(d.groundInfo.sentinel,'unset');
+ view.groundView.elevationSampler.extent.xmin=.5;
+ assert.equal(inspector.inspectSource('a').diagnostics.groundInfo.outside,4);
+});
+test('decorated shot IDs give diagnostic evidence only, even for local centers',()=>{
+ const frames=frames209.map((p,i)=>({...p,id:String(12000000+i)}));
+ const rec=poses209();
+ rec._rawRec.shots=Object.fromEntries(Object.values(rec._rawRec.shots).map((v,i)=>['prefix_'+frames[i].id+'.jpg',v]));
+ const r=sourceCameraPath([rec],frames,frames[0].id,{lon:0,lat:0},0);
+ assert.equal(r.diagnostics.status,'noMatchingIds');
+ assert.equal(r.diagnostics.identity.sequenceTokenCandidates,7);
+ assert.equal(r.diagnostics.identity.anchorTokenCandidates,1);
+ assert.equal(r.diagnostics.identity.near60m,7);
+ assert.ok(r.diagnostics.identity.forwardSpanM>25);
+ assert.equal(r.pitch,undefined);
+ assert.equal(JSON.stringify(r).includes(frames[0].id),false);
+});
+test('full supplied sequence overlap is independent of the 65-frame validation window',()=>{
+ const frames=Array.from({length:120},(_,i)=>({id:String(i),lon:0,lat:0}));
+ const r=sourceCameraPath([poses209()],frames,'80',{lon:0,lat:0},0,{relation:'nearby',imageId:'1'});
+ assert.equal(r.diagnostics.identity.sequenceExact,7);
+ assert.equal(r.diagnostics.identity.sourceShot,true);
+ assert.equal(r.diagnostics.shotMatches,0);
+ assert.equal(r.matched,0);
+});
+
+const road211=Array.from({length:21},(_,i)=>{
+ const forward=4*(i-10);
+ return {forward,right:.1*(i%3),z:50+forward*Math.tan(-27*Math.PI/180)};
+});
+test('unordered camera fit rejects outliers and reports agreement without fitting to the surface',()=>{
+ const data=[...road211,{forward:9,right:1,z:200},{forward:12,right:15,z:20}].reverse();
+ const fit=inspectCameraCenters(data,-27.3);
+ assert.equal(fit.inliers,21);
+ assert.ok(Math.abs(fit.estimatedAnchorAltitude-50)<1e-8);
+ assert.equal(fit.confidence,'strong');
+ assert.equal(fit.pitchDeg,-27);
+ assert.equal(fit.differenceDeg,.3);
+ assert.equal(fit.within4deg,true);
+ assert.equal(inspectCameraCenters(data,10).within4deg,false);
+ assert.equal(inspectCameraCenters(data).differenceDeg,null);
+});
+test('ambiguous, off-axis, sparse and short paths withhold pitch',()=>{
+ for(const data of [road211.slice(0,5),road211.map(p=>({...p,right:7})),
+  road211.map(p=>({...p,forward:p.forward/8})),
+  [...road211,...road211.map(p=>({...p,right:p.right+6,z:p.z+8}))],
+  road211.map((p,i)=>({...p,z:p.z+(i%2?5:-5)}))]){
+   assert.equal(inspectCameraCenters(data).pitchDeg,null);
+ }
+});
+test('unmatched IDs yield geometry evidence only and cannot unlock pitch',()=>{
+ const shots=Object.fromEntries(road211.map((p,i)=>['shot-'+i,{rotation:[0,0,0],translation:[-p.right,-p.forward,-p.z]}]));
+ const camera=sourceCameraPath([{refLla:{latitude:0,longitude:0,altitude:0},_rawRec:{shots}}],
+   frames209,'0',{lon:0,lat:0},0,undefined,-27.3);
+ assert.equal(camera.diagnostics.status,'noMatchingIds');
+ assert.equal(camera.diagnostics.centerFit.within4deg,true);
+ assert.equal(camera.pitch,undefined);
+ assert.equal(geometry.supportedPitch({camera,source:[-27.3,0],cells:73,support:65}),undefined);
+});
+test('strong center fit permits only an isolated anchor capture with no matching IDs',()=>{
+ const shots=Object.fromEntries(road211.map((p,i)=>['pose-'+i,{rotation:[0,0,0],translation:[-p.right,-p.forward,-p.z]}]));
+ const camera=sourceCameraPath([{refLla:{latitude:0,longitude:0,altitude:0},_rawRec:{shots}}],
+   frames209,'0',{lon:0,lat:0},0,{relation:'capture',imageId:'0'},-27.3);
+ const report={camera,diagnostics:{camera:camera.diagnostics},source:[-27.3,-3.9],cells:73,support:65};
+ assert.equal(geometry.supportedPitch(report),-27.3);
+ assert.equal(geometry.supportedPitch({...report,support:58}),undefined);
+ assert.equal(geometry.supportedPitch({...report,camera:{matched:8,pitch:12,consistent:true}}),undefined);
+ camera.diagnostics.identity.relation='nearby';
+ assert.equal(geometry.supportedPitch(report),undefined);
+});
+test('center preview thresholds use full precision',()=>{
+ assert.equal(inspectCameraCenters(road211,-28.001).passesPreviewLimits,false);
+ assert.equal(inspectCameraCenters(road211.slice(0,19),-27).passesPreviewLimits,false);
+ assert.equal(inspectCameraCenters(road211.map(p=>({...p,forward:p.forward*.6249,z:p.z*.6249})),-27).passesPreviewLimits,false);
+});
+test('preview rotation preserves local distances and original points',()=>{
+ const point={longitude:3/111320,latitude:20/111320,z:30+20*Math.tan(-27.3*Math.PI/180)};
+ const copy={...point}, r=geometry.pitchTransform(0,0,30,0,-27.3)(point);
+ assert.ok(Math.abs(r.z-30)<1e-9);
+ assert.ok(Math.abs(r.latitude*111320-Math.hypot(20,point.z-30))<1e-9);
+ assert.equal(r.longitude,point.longitude);
+ assert.deepEqual(point,copy);
+});
+
+test('diagnostic pose sample survives source disposal without raw point or ID retention',()=>{
+ const {sampleViewerPoses}=functions('pointCloudUtils.ts',['sampleViewerPoses']);
+ const shotIds=Array.from({length:300},(_,i)=>'private_'+i);
+ const shot={rotation:[0,1,2],translation:[1,2,3]};
+ const record={shotIds,rawPoints:[{large:true}],refLla:{latitude:1},_rawRec:{shots:Object.fromEntries(shotIds.map(k=>[k,shot]))}};
+ const sample=sampleViewerPoses([record],2);
+ shot.rotation[0]=9;
+ assert.equal(sample.source,2);
+ const shots=sample.records[0]._rawRec.shots;
+ assert.equal(Object.keys(shots).length,128);
+ assert.equal(shots.sample_0.rotation[0],0);
+ assert.doesNotMatch(JSON.stringify(sample),/private_|rawPoints/);
+ assert.equal(sampleViewerPoses([record,record],0),undefined);
+});
+
+test('Houston photo preview requires explicit activation and restores independently of scene geometry',()=>{
+ const widget=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
+ const body=widget.slice(widget.indexOf('  private inspectSource ='),widget.indexOf('  private previewSourceHeight ='));
+ const make=englishFunction('inspectSourceOrientation','sourceCameraPath','supportedPitch',
+   compile('class Inspector {'+body+'}\nreturn new Inspector();'));
+ const calls=[],fit={status:'estimated',confidence:'strong',estimatedAnchorAltitude:14.12,differenceDeg:.23};
+ const inspector=make(()=>({source:[.26,.4],cells:91,support:87}),()=>({diagnostics:{identity:{relation:'capture',sourceIsAnchor:true},centerFit:null}}),()=>undefined);
+ const view={type:'3d'},sample={status:'sampled',eyeAltitudeApprox:2,eyeAboveFloorApprox:-8.83,sources:[{inspected:true,sampled:855,aboveEye05:8.87}]};
+ Object.assign(inspector,{state:{jimuMapView:{view},imageId:'0',pointCloudSceneFocus:{clusterKey:'a'},sequenceImages:frames209},
+  _pointCloudAcquisition:{result:{imageId:'0',reconstructions:[{key:'a'}],computedImageLocation:{lon:0,lat:0}}},
+  _pointCloudCache:new Map(),_nudgeX:0,_nudgeY:0,_cameraLat:0,_cameraLon:0,_baseAlt:10.83,getStreetBearing:()=>0,
+  _pointCloudViewerRenderer:{inspectProjection:()=>sample,previewPhoto:(i,z)=>{calls.push([i,z]);return ()=>calls.push('restore')}}});
+ assert.equal(inspector.inspectSource('a').photoPreview,undefined);
+ const withFit=make(()=>({source:[.26,.4],cells:91,support:87}),(records)=>({diagnostics:{identity:{relation:'capture',sourceIsAnchor:true},centerFit:records?fit:null}}),()=>undefined);
+ Object.assign(withFit,Object.fromEntries(Object.entries(inspector).filter(([k])=>k!=='inspectSource')));
+ withFit._pointCloudAcquisition.result.diagnosticPoses={source:0,records:[poses209()]};
+ const report=withFit.inspectSource('a');
+ assert.equal(report.diagnostics.poseSource,'cacheMiss');
+ assert.equal(report.diagnostics.retainedCameraFit,fit);
+ assert.equal(calls.length,0);
+ const stop=report.photoPreview.start();
+ assert.equal(calls[0][0],0);assert.ok(Math.abs(calls[0][1]+12.12)<1e-6);
+ stop();stop();assert.deepEqual(calls.slice(1),['restore']);
+ sample.eyeAboveFloorApprox=1.5;
+ assert.equal(withFit.inspectSource('a').photoPreview,undefined);
+});

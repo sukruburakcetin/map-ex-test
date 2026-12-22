@@ -2,10 +2,44 @@ import { pointCloudMapLayerProperties } from './pointCloudMapPolicy';
 import type { PointCloudFeature } from '../../utils/pointCloudUtils';
 
 /** Minimal scene-layer surface. The runtime binds the actual ArcGIS SDK factory. */
+interface PivotChoice {
+  applied: 'camera' | 'baseline';
+  reason: string;
+}
+interface PivotInput {
+  latitude: number;
+  bearing: number;
+  pitch: number;
+  low: number;
+  camera?: number;
+  grounded: boolean;
+}
+interface PivotMetrics {
+  horizontalMedian: number;
+  horizontal95: number;
+  horizontalMax: number;
+  forwardMean: number;
+  lateralMean: number;
+  anchorHorizontal: number | null;
+  floor05: number;
+}
+
+export interface PreviewComparison {
+  choice?: PivotChoice;
+  pivots?: { current: PivotMetrics; camera?: PivotMetrics; minimum: PivotMetrics };
+  samples: number;
+  horizontal95: number;
+  vertical95: number;
+  floorBefore: number;
+  floorAfter: number;
+  large: boolean;
+}
+
 export interface PointCloudMapResource {
   destroyed?: boolean;
   visible?: boolean;
   legendEnabled?: boolean;
+  elevationInfo?: { offset?: number | null } | null;
   renderer: unknown;
   destroy(): void;
 }
@@ -159,13 +193,111 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
 
   private originalHeights?: PointCloudFeature[];
 
+  private pivotChoice?: PivotChoice;
+
+  // Evaluate the two rigid transforms before writing any SDK edits. The RMS
+  // optimum shifts the baseline by minus its mean signed forward movement.
+  private choosePivot(points: PointCloudFeature[], input: PivotInput,
+      baseline: (geometry: any) => any): PivotChoice {
+    const keep = (reason: string): PivotChoice => ({ applied: 'baseline', reason });
+    if (input.camera == null || !Number.isFinite(input.camera)) return keep('missingAnchor');
+    const shift = (input.low-input.camera)*Math.sin(input.pitch*Math.PI/180);
+    const az = input.bearing*Math.PI/180, scale = 111320*Math.cos(input.latitude*Math.PI/180);
+    const before: number[] = [], after: number[] = [];
+    let sum = 0;
+    const stride = Math.ceil(points.length/2048);
+    for (let i=0; i<points.length; i+=stride) {
+      const a = points[i].geometry, b = baseline(a);
+      const x = (b.longitude-a.longitude)*scale, y = (b.latitude-a.latitude)*111320;
+      const along = x*Math.sin(az)+y*Math.cos(az);
+      const across = x*Math.cos(az)-y*Math.sin(az);
+      if (![along,across,shift].every(Number.isFinite)) return keep('invalidSample');
+      sum += along;
+      before.push(Math.hypot(along,across));
+      after.push(Math.hypot(along+shift,across));
+    }
+    if (before.length < 20) return keep('tooFewSamples');
+    if (Math.abs(sum/before.length+shift)>1) return keep('pivotDisagreement');
+    before.sort((a,b)=>a-b);
+    after.sort((a,b)=>a-b);
+    const k = Math.floor(before.length*.95);
+    if (before[k]-after[k] < Math.max(.5,.1*before[k])) return keep('smallGain');
+    if (after[after.length-1] > before[before.length-1]+.5) return keep('largerMaximum');
+    return { applied:'camera', reason:'passed' };
+  }
+
+  /** Compare confirmed scene geometry against the same original points.
+   * Ground is the display reference, not an independent elevation measurement. */
+  previewComparison(input?: PivotInput): PreviewComparison | undefined {
+    const originals = this.originalHeights;
+    if (!originals?.length || this.editing || !this.currentLayer) return;
+    const offset = this.currentLayer.elevationInfo?.offset ?? 0;
+    const horizontal: number[] = [], vertical: number[] = [], before: number[] = [], after: number[] = [];
+    const forward: number[] = [], lateral: number[] = [];
+    const azimuth = (input?.bearing ?? 0)*Math.PI/180;
+    const sin = Math.sin(azimuth), cos = Math.cos(azimuth);
+    const stride = Math.ceil(originals.length / 2048);
+    for (let i = 0; i < originals.length; i += stride) {
+      const original = originals[i], a = original.geometry;
+      const target = this.features.get(original.attributes.originalIndex + 1);
+      if (!target || target.attributes.ObjectID !== original.attributes.ObjectID) return;
+      const b = target.geometry;
+      if (!a || !b || ![a.latitude,a.longitude,a.z,b.latitude,b.longitude,b.z,offset].every(Number.isFinite)) return;
+      const east = (b.longitude-a.longitude)*111320*Math.cos((input?.latitude ?? a.latitude)*Math.PI/180);
+      const north = (b.latitude-a.latitude)*111320;
+      horizontal.push(Math.hypot(east,north));
+      if (input) {
+        forward.push(east*sin+north*cos);
+        lateral.push(east*cos-north*sin);
+      }
+      vertical.push(Math.abs(b.z-a.z));
+      before.push(a.z+offset);
+      after.push(b.z+offset);
+    }
+    const percentile = (values: number[], fraction: number) =>
+      values.sort((x,y) => x-y)[Math.floor(values.length*fraction)];
+    const horizontal95 = percentile(horizontal,.95), vertical95 = percentile(vertical,.95);
+    const result: PreviewComparison = { samples: before.length, horizontal95, vertical95,
+      floorBefore: percentile(before,.05), floorAfter: percentile(after,.05),
+      // Review thresholds only. Neither value estimates positional accuracy.
+      large: horizontal95 > 5 || vertical95 > 10 };
+    if (input && Number.isFinite(input.pitch) && Math.abs(input.pitch) >= 10) {
+      // Moving the vertical pivot by h translates every rotated point by
+      // -h sin(pitch) forward and h (1-cos(pitch)) up. No extra scene edits.
+      const angle = input.pitch*Math.PI/180, slope = Math.sin(angle);
+      const mean = (v: number[]) => v.reduce((sum,x) => sum+x,0)/v.length;
+      const along = mean(forward), across = mean(lateral);
+      result.choice = this.pivotChoice;
+      const appliedHeight = this.pivotChoice?.applied === 'camera' ? input.camera ?? input.low : input.low;
+      const anchor = input.camera == null ? null : (input.camera-appliedHeight)*slope;
+      const evaluate = (shift: number): PivotMetrics => {
+        const distances = forward.map((v,i) => Math.hypot(v+shift,lateral[i])).sort((a,b)=>a-b);
+        const mid = distances.length >> 1;
+        return {
+          horizontalMedian: (distances[mid]+distances[(distances.length-1)>>1])/2,
+          horizontal95: distances[Math.floor(distances.length*.95)],
+          horizontalMax: distances[distances.length-1],
+          forwardMean: along+shift, lateralMean: across,
+          anchorHorizontal: anchor === null ? null : Math.abs(anchor+shift),
+          // Re-grounding cancels the constant vertical translation.
+          floor05: result.floorAfter - (input.grounded ? 0 : shift*(1-Math.cos(angle))/slope)
+        };
+      };
+      // Zero mean forward displacement minimizes sampled squared horizontal motion.
+      result.pivots = { current: evaluate((appliedHeight-input.low)*slope), minimum: evaluate(-along),
+        ...(anchor === null ? {} : {camera:evaluate(-anchor)}) };
+    }
+    return result;
+  }
+
   /** Apply a reversible scene-only translation through the same serialized edits as a crop.
    * Only confirmed IDs in the isolated source participate. Keep unrounded original geometry.
    */
-  previewHeight(ids?: ReadonlySet<number>, shift = 0, rotate?: (geometry: PointCloudFeature['geometry']) => PointCloudFeature['geometry']): Promise<boolean> {
+  previewHeight(ids?: ReadonlySet<number>, shift: number | 'groundAfterPitch' = 0, rotate?: (geometry: PointCloudFeature['geometry']) => PointCloudFeature['geometry'],
+    candidate?: { input: PivotInput; cameraRotate?: (geometry: any) => any }): Promise<boolean> {
     const layer = this.currentLayer, view = this.currentView;
     if (!layer || !view || layer.destroyed || view.destroyed || this.dependencies.readView() !== view ||
-        view.map !== this.currentMap || !Number.isFinite(shift)) return Promise.resolve(false);
+        view.map !== this.currentMap || (shift === 'groundAfterPitch' ? !rotate || !ids : !Number.isFinite(shift))) return Promise.resolve(false);
     if (ids) {
       if (this.editing || !ids.size) return Promise.resolve(false);
       if (this.originalHeights && (this.originalHeights.length !== ids.size ||
@@ -208,7 +340,30 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
     };
     const job = this.task.catch(() => {}).then(async () => {
       try {
-        const ok = await write(shift, !!ids);
+        if (!current()) return false;
+        this.pivotChoice = undefined;
+        if (ids && candidate && rotate) {
+          this.pivotChoice = candidate.cameraRotate
+            ? this.choosePivot(originals, candidate.input, rotate)
+            : { applied:'baseline', reason:'unverifiedCamera' };
+          if (this.pivotChoice.applied === 'camera') rotate = candidate.cameraRotate;
+        }
+        let delta: number;
+        if (shift === 'groundAfterPitch') {
+          // The low end of a tilted street is no longer the floor once leveled.
+          // Sample the same transform as write(), always from the original geometry.
+          const heights: number[] = [];
+          const stride = Math.max(1, Math.ceil(originals.length / 2048));
+          for (let i = 0; i < originals.length; i += stride) {
+            const z = rotate!(originals[i].geometry).z;
+            if (Number.isFinite(z)) heights.push(z);
+          }
+          if (heights.length < 20) throw new Error('Insufficient rotated heights');
+          heights.sort((a,b) => a-b);
+          delta = -heights[Math.floor(heights.length * .05)] - (layer.elevationInfo?.offset ?? 0);
+          if (!Number.isFinite(delta)) throw new Error('Invalid rotated height');
+        } else delta = shift;
+        const ok = await write(delta, !!ids);
         if (ok && !ids) this.originalHeights = undefined;
         return ok;
       } catch {

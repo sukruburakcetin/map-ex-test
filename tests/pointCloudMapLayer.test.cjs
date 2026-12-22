@@ -90,3 +90,166 @@ test('scene hover reuses one marker, yields to pinned selection and releases on 
  owner.showHover(1,{originalindex:9});owner.beginUpdate();first();owner.invalidate();
  assert.deepEqual(events,['create',3,'hide',4,'hide',4,'hide','destroy']);
 });
+test('pitch and height previews recompute from originals and restore all coordinates',async()=>{
+ const view={map:{}}, owner=new PointCloudMapLayer({readView:()=>view,
+ applyEdits:async()=>({updateFeatureResults:[{objectId:9}]})});
+ owner.currentLayer={};owner.currentView=view;owner.currentMap=view.map;
+ const pt={longitude:1,latitude:2,z:10}, ids=new Set([9]);
+ owner.features.set(1,{attributes:{ObjectID:9,originalIndex:0},geometry:pt});
+ const rotate=p=>({...p,latitude:p.latitude+1,z:p.z+2});
+ for(const [shift,fn,y,z] of [[-5,rotate,3,7],[0,rotate,3,12],[-5,undefined,2,5]]){
+   assert.ok(await owner.previewHeight(ids,shift,fn));
+   assert.deepEqual(owner.features.get(1).geometry,{longitude:1,latitude:y,z});
+ }
+ assert.ok(await owner.previewHeight());
+ assert.deepEqual(owner.features.get(1).geometry,{longitude:1,latitude:2,z:10});
+});
+
+test('combined preview grounds the rotated street in either order and restores originals',async()=>{
+ const angle=-27.3*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
+ for(const heightFirst of [true,false]){
+  const view={map:{}},owner=new PointCloudMapLayer({readView:()=>view,
+   applyEdits:async(_,edits)=>({updateFeatureResults:edits.updateFeatures.map(f=>({objectId:f.attributes.ObjectID}))})});
+  owner.currentLayer={elevationInfo:{offset:.5}};owner.currentView=view;owner.currentMap=view.map;
+  const ids=new Set(),original=[];
+  for(let i=0;i<101;i++){
+   const y=i-50,z=60+y*Math.tan(angle)+(i===3?-10:i===4?8:0);
+   const geometry={y,z};original.push({...geometry});ids.add(i+1);
+   owner.features.set(i+1,{geometry,attributes:{originalIndex:i,ObjectID:i+1}});
+  }
+  const low=original.map(p=>p.z).sort((a,b)=>a-b)[5];
+  const rotate=({y,z})=>({y:y*c+(z-low)*s,z:low+(z-low)*c-y*s});
+  assert.ok(rotate(original[50]).z-low>15);
+  assert.ok(await owner.previewHeight(ids,heightFirst?-low:0,heightFirst?undefined:rotate));
+  for(let repeat=0;repeat<2;repeat++){
+   assert.ok(await owner.previewHeight(ids,'groundAfterPitch',rotate));
+   assert.ok(Math.abs(owner.features.get(51).geometry.z+.5)<1e-8);
+   assert.ok(Math.abs(owner.features.get(5).geometry.z+.5-8*c)<1e-8);
+   assert.ok(await owner.previewHeight(ids,0,rotate));
+   assert.deepEqual(owner.features.get(51).geometry,rotate(original[50]));
+  }
+  assert.ok(await owner.previewHeight());
+  assert.deepEqual([...owner.features.values()].map(f=>f.geometry),original);
+ }
+});
+
+test('comparison uses paired original geometry, scene offset, bounded sampling and reversible shifts',async()=>{
+ const view={map:{}},owner=new PointCloudMapLayer({readView:()=>view,
+   applyEdits:async(_,edits)=>({updateFeatureResults:edits.updateFeatures.map(f=>({objectId:f.attributes.ObjectID}))})});
+ owner.currentLayer={elevationInfo:{offset:.5}};owner.currentView=view;owner.currentMap=view.map;
+ const ids=new Set();
+ for(let i=0;i<4096;i++){
+  ids.add(i+1);
+  owner.features.set(i+1,{attributes:{originalIndex:i,ObjectID:i+1},geometry:{longitude:0,latitude:0,z:20}});
+ }
+ const rotate=p=>({...p,longitude:6/111320});
+ for(let i=0;i<2;i++){
+  assert.ok(await owner.previewHeight(ids,'groundAfterPitch',rotate));
+  const stats=owner.previewComparison();
+  assert.equal(stats.samples,2048);
+  assert.equal(stats.floorBefore,20.5);
+  assert.equal(stats.floorAfter,0);
+  assert.ok(Math.abs(stats.horizontal95-6)<1e-8);
+  assert.equal(stats.vertical95,20.5);
+  assert.equal(stats.large,true);
+  assert.ok(await owner.previewHeight(ids,0));
+  assert.equal(owner.previewComparison().large,false);
+  assert.equal(owner.previewComparison().horizontal95,0);
+ }
+ assert.ok(await owner.previewHeight());
+ assert.equal(owner.previewComparison(),undefined);
+});
+
+test('Show original retains both options and Show preview revalidates pitch',async()=>{
+ const widget=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
+ const body=widget.slice(widget.indexOf('  private previewSourceHeight ='),widget.indexOf('  private clearPointCloudSceneFocus ='));
+ const w=englishFunction('pitchTransform',compile('class W {'+body+'}\nreturn new W();'))(()=>p=>p);
+ const calls=[],view={},focus={mode:'cluster',count:1,clusterKey:'x',lowHeight:8,preview:true,heightPreview:true,pitchPreview:true};
+ let checks=0;
+ Object.assign(w,{state:{pointCloudSceneFocus:focus,imageId:'i',jimuMapView:{view}},sourceHeightPreview:{focus:'x'},
+  setState(p){Object.assign(this.state,p)},_filteredPointCloudPoints:[{sourceCluster:0}],getStreetBearing:()=>0,
+  inspectSource:()=>{checks++;return {eligiblePitch:-27}},_pointCloudAcquisition:{result:{imageId:'i',reconstructions:[{key:'x'}]}},
+  _pointCloudMapLayer:{layer:{},view,objectIds:()=>[9],previewComparison:()=>({large:true}),
+   previewHeight:async(ids,shift,rotate)=>{calls.push([shift,!!rotate]);return true}}});
+ for(const expected of [true,false]){
+  w.previewSourceHeight(false,false,true);await Promise.resolve();
+  assert.equal(w.state.pointCloudSceneFocus.showingOriginal,expected);
+  assert.ok(w.state.pointCloudSceneFocus.pitchPreview && w.state.pointCloudSceneFocus.heightPreview);
+ }
+ assert.equal(checks,1);
+ assert.deepEqual(calls,[[0,false],['groundAfterPitch',true]]);
+});
+
+test('pivot comparison predicts explicit rotations without editing the scene',()=>{
+ const owner=new PointCloudMapLayer({});
+ owner.currentLayer={elevationInfo:{offset:.5}};
+ const angle=-27.3*Math.PI/180,s=Math.sin(angle),c=Math.cos(angle);
+ const points=Array.from({length:41},(_,i)=>({longitude:0,latitude:(i-20)/111320,z:30+(i-20)*Math.tan(angle)}));
+ const feature=(geometry,i)=>({geometry,attributes:{ObjectID:i+1,originalIndex:i}});
+ const rotate=(p,h)=>({...p,latitude:p.latitude*c+(p.z-h)*s/111320,z:h+(p.z-h)*c-p.latitude*111320*s});
+ owner.originalHeights=points.map(feature);
+ owner.features=new Map(points.map((p,i)=>[i+1,feature(rotate(p,10),i)]));
+ const original=JSON.stringify([...owner.features]);
+ const options={latitude:0,bearing:0,pitch:-27.3,low:10,camera:32,grounded:false};
+ const {pivots}=owner.previewComparison(options);
+ for(const [key,h] of [['current',10],['camera',32],['minimum',30]]){
+  const row=pivots[key];
+  const distances=points.map(p=>Math.abs(rotate(p,h).latitude-p.latitude)*111320).sort((a,b)=>a-b);
+  assert.ok(Math.abs(row.horizontal95-distances[38])<1e-8);
+  assert.ok(Math.abs(row.horizontalMedian-distances[20])<1e-8);
+  assert.ok(Math.abs(row.horizontalMax-distances[40])<1e-8);
+  assert.ok(Math.abs(row.floor05-rotate(points[0],h).z-.5)<1e-8);
+  assert.equal(row.lateralMean,0);
+ }
+ assert.equal(pivots.camera.anchorHorizontal,0);
+ assert.equal(pivots.minimum.forwardMean,0);
+ const grounded=owner.previewComparison({...options,grounded:true,camera:undefined}).pivots;
+ assert.equal(grounded.current.floor05,grounded.minimum.floor05);
+ assert.equal(grounded.camera,undefined);
+ assert.equal(JSON.stringify([...owner.features]),original);
+});
+
+test('guarded camera pivot reuses originals, keeps ground and retains baseline diagnostics',async()=>{
+ const view={map:{}},writes=[];
+ const owner=new PointCloudMapLayer({readView:()=>view,applyEdits:async(_,edits)=>{
+   writes.push(edits.updateFeatures.length);
+   return {updateFeatureResults:edits.updateFeatures.map(p=>({objectId:p.attributes.ObjectID}))};
+ }});
+ owner.currentLayer={elevationInfo:{offset:.5}};owner.currentView=view;owner.currentMap=view.map;
+ const pitch=-27.3,s=Math.sin(pitch*Math.PI/180),c=Math.cos(pitch*Math.PI/180);
+ const ids=new Set(),originals=[];
+ for(let i=0;i<101;i++){
+  const y=i-50,geometry={latitude:y/111320,longitude:0,z:60+y*s/c};
+  ids.add(i+1);originals.push({...geometry});
+  owner.features.set(i+1,{geometry,attributes:{originalIndex:i,ObjectID:i+1}});
+ }
+ const rotate=h=>p=>({...p,latitude:p.latitude*c+(p.z-h)*s/111320,z:h+(p.z-h)*c-p.latitude*111320*s});
+ const input={bearing:0,latitude:0,pitch,low:42,camera:60,grounded:true};
+ for(let k=0;k<2;k++){
+  assert.ok(await owner.previewHeight(ids,'groundAfterPitch',rotate(42),{input,cameraRotate:rotate(60)}));
+  const stats=owner.previewComparison(input);
+  assert.equal(stats.choice.applied,'camera');
+  assert.equal(stats.pivots.camera.anchorHorizontal,0);
+  assert.equal(stats.horizontal95,stats.pivots.camera.horizontal95);
+  assert.ok(stats.horizontal95<stats.pivots.current.horizontal95-5);
+  assert.ok(Math.abs(stats.floorAfter)<1e-8);
+  assert.equal(stats.large,true);
+  assert.ok(await owner.previewHeight(ids,0));
+ }
+ assert.ok(await owner.previewHeight(ids,'groundAfterPitch',rotate(42),{input}));
+ const fallback=owner.previewComparison(input);
+ assert.equal(fallback.choice.reason,'unverifiedCamera');
+ assert.equal(fallback.horizontal95,fallback.pivots.current.horizontal95);
+ assert.ok(await owner.previewHeight());
+ assert.equal(writes.length,6);
+ assert.deepEqual([...owner.features.values()].map(f=>f.geometry),originals);
+});
+test('camera gate rejects disagreement, marginal benefit and a worse worst case',()=>{
+ const owner=new PointCloudMapLayer({});
+ const decide=(values,shift)=>owner.choosePivot(values.map(v=>({geometry:{latitude:0,longitude:0,v}})),
+  {bearing:0,latitude:0,pitch:-30,low:0,camera:2*shift},p=>({...p,latitude:p.v/111320})).reason;
+ assert.equal(decide(Array(30).fill(-8),6),'pivotDisagreement');
+ assert.equal(decide(Array(30).fill(-.3),.3),'smallGain');
+ assert.equal(decide([...Array(39).fill(-8),8],8),'largerMaximum');
+ assert.equal(decide(Array(30).fill(-8.1),8.18),'passed');
+});

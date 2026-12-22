@@ -170,9 +170,9 @@ export interface InfoBoxProps {
   pointCloudCatalog?: { imageId?: string; entries: import("../utils/pointCloudUtils").PointCloudCatalogEntry[]; searching: boolean; partial: boolean };
   onLoadRemainingPointCloud?: () => void;
   inspectSourceOrientation?: (key: string) => import('../features/point-cloud/pointCloudGeometry').SourceOrientation | undefined;
-  onPreviewSourceHeight?: (restoreOnly?: boolean, pitch?: boolean) => void;
+  onPreviewSourceHeight?: (restoreOnly?: boolean, pitch?: boolean, compare?: boolean) => void;
   onFocusPointCloudCluster?: (key: string) => void;
-  pointCloudSceneFocus?: { mode: 'photo' | 'selection' | 'cluster'; clusterKey?: string; lowHeight?: number; preview?: boolean; pitchPreview?: boolean; heightPreview?: boolean; count: number };
+  pointCloudSceneFocus?: { mode: 'photo' | 'selection' | 'cluster'; clusterKey?: string; lowHeight?: number; preview?: boolean; comparison?: import('../features/point-cloud/PointCloudMapLayer').PreviewComparison; showingOriginal?: boolean; pitchPreview?: boolean; heightPreview?: boolean; count: number };
   pointCloudLassoCount?: number;
   lassoDepth?: LassoDepthSummary;
   hasLassoDrawing?: boolean;

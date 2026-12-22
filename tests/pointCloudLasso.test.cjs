@@ -120,3 +120,10 @@ test('depth refinement reuses the projection and clear retires the snapshot',asy
  assert.equal(h.w.state.lassoDepth,undefined);
  assert.deepEqual(h.w.state.lassoSelectedObjectIds,[]);
 });
+
+test('photo lasso skips hidden sources and retains original indices',()=>{
+ const I=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
+ const projection={viewMatrix:I,projectionMatrix:I,reference:{lng:0,lat:0,alt:0},photoSource:0};
+ const points=[2,0,1,0].map(sourceCluster=>({sourceCluster,rawLon:0,rawLat:0,alt:0}));
+ assert.deepEqual(selectLassoIndices(points,[[0,0],[100,0],[100,100],[0,100]],projection,100,100,()=>[0,0,0]),[1,3]);
+});

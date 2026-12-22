@@ -47,14 +47,26 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
 }) {
   const { t, owned, direction } = useWidgetLocale();
   const { formatLocale } = useWidgetLocale();
-  const [pane, setPane] = React.useState<'list' | 'info' | 'angles' | null>(null);
+  const [pane, setPane] = React.useState<'list' | 'info' | 'angles' | 'photo' | null>(null);
   const [report, setReport] = React.useState<import('./pointCloudGeometry').SourceOrientation>();
+  const [pair,setPair] = React.useState<import('./pointCloudGeometry').PhotoComparison>();
+  const [photoActive, setPhotoActive] = React.useState(false);
+  const [photoFailed, setPhotoFailed] = React.useState(false);
+  const restorePhoto = React.useRef<(() => void) | undefined>(undefined);
+  React.useEffect(() => {
+    setPair(undefined);
+    setPhotoFailed(false);
+    setPhotoActive(false);
+    return () => { restorePhoto.current?.(); restorePhoto.current = undefined; };
+  }, [pane, report, busy, focus?.clusterKey]);
+  const stats = focus?.comparison;
+  const fit = report?.diagnostics?.camera.centerFit;
   const number = (n: number) => n.toLocaleString(formatLocale, { maximumFractionDigits: 1 });
   const angles = (values: number[]) => values.map(v => number(v) + '°').join(' / ');
   const item = { ...control, display: 'block', width: '100%', marginTop: 3 };
-  const toggle = (name: 'list' | 'info' | 'angles', text: string) =>
+  const toggle = (name: 'list' | 'info' | 'angles' | 'photo', text: string) =>
     <button type="button" style={item} aria-expanded={pane === name} onClick={() => {
-      if (name === 'angles' && pane !== name && focus?.clusterKey) setReport(inspect?.(focus.clusterKey));
+      if ((name === 'angles' || name === 'photo') && pane !== name && focus?.clusterKey) setReport(inspect?.(focus.clusterKey));
       setPane(pane === name ? null : name);
     }}>{pane === name ? '− ' : '+ '}{text}</button>;
   const [filter, setFilter] = React.useState('all');
@@ -94,7 +106,7 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
       {active >= 0 && focus && <div>
         {owned('In area: {value0} points', {value0: number(focus.count)})}
         {!!total && <div>{(focus.count/total).toLocaleString(formatLocale,{style:'percent',maximumFractionDigits:1})} · {owned('of retained points')}</div>}
-        {focus.lowHeight !== undefined && <div>{owned('Low height (5%): {value0} m', {value0: number(focus.lowHeight)})}</div>}
+      {!focus.showingOriginal && focus.lowHeight !== undefined && <div>{owned('Low height (5%): {value0} m', {value0: number(focus.lowHeight)})}</div>}
       </div>}
     </div>}
     {active >= 0 && <div style={bar}>
@@ -103,29 +115,119 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
       <button style={control} type="button" aria-label={owned('Isolate in Scene') + ' · ' + t('featureNextPage')} disabled={busy || !isolate || active === loaded.length - 1} onClick={() => step(1)}>{next}</button>
     </div>}
     {active >= 0 && focus && <div style={{marginBottom:4}}>
-      {focus.lowHeight !== undefined && Math.abs(focus.lowHeight) >= 1 && preview &&
+      {inspect && toggle('photo',owned('Photo alignment'))}
+      {pane === 'photo' && <div role="status">
+          {report?.photoPreview ? <div style={{marginBlock:5}}>
+            <button type="button" style={item} disabled={busy} aria-pressed={photoActive} onClick={() => {
+              if (photoActive) {
+                restorePhoto.current?.();
+                restorePhoto.current = undefined;
+                setPair(undefined);
+                setPhotoActive(false);
+              } else {
+                restorePhoto.current = report.photoPreview?.start(setPair);
+                setPhotoActive(!!restorePhoto.current);
+                setPhotoFailed(!restorePhoto.current);
+              }
+            }}>{owned(photoActive ? 'Restore photo overlay' : 'Preview photo offset')}</button>
+            <small>{owned('Selected capture only')} · <bdi>{number(report.photoPreview.shift)} m</bdi></small>
+            {photoActive && <small style={{display:'block'}}>{owned('Approximate only. Do not measure in preview.')}</small>}
+            {photoFailed && <small role="status">{owned('The photo view is not ready. Try again in a moment.')}</small>}
+          </div> : <small>{owned('Unavailable')}</small>}
+        {photoActive && pair && <div style={{overflowWrap:'anywhere',marginBlock:5}}>
+          <small>{owned('Original → preview')} · n = {pair.tested}</small>
+          {([
+            [owned('In frame'),pair.original.inFrame,pair.preview.inFrame,''],
+            [owned('Upper half'),pair.original.upperPct,pair.preview.upperPct,'%'],
+            [owned('Lower half'),pair.original.lowerPct,pair.preview.lowerPct,'%'],
+            [owned('Camera clearance'),pair.original.eyeAboveFloorM,pair.preview.eyeAboveFloorM,' m']
+          ] as const).map(([label,a,b,unit])=><div key={label}>{label}
+            <div dir="ltr"><bdi>{a == null ? '—' : number(a)+unit} → {b == null ? '—' : number(b)+unit}</bdi></div>
+          </div>)}
+        </div>}
+      </div>}
+      <div style={{marginTop:6,fontWeight:600}}>{owned('Scene alignment')}</div>
+      {focus.preview && preview && <React.Fragment>
+        <button type="button" style={item} disabled={busy}
+          onClick={() => preview(false,false,true)}>
+          {owned(focus.showingOriginal ? 'Show preview' : 'Show original')}
+        </button>
+        {!focus.showingOriginal && stats && <div style={{marginBlock:4}}>
+          {stats.choice && <div role="status">
+            {stats.choice.applied === 'camera' ? owned('Estimated camera pivot') : owned('Camera pivot skipped. Using low height.')}
+          </div>}
+          {stats.large && <strong>{owned('Large shift')}</strong>}
+
+        </div>}
+        <small style={{display:'block'}}>{owned('Geographic accuracy unverified.')}</small>
+      </React.Fragment>}
+      {!focus.showingOriginal && focus.lowHeight !== undefined && Math.abs(focus.lowHeight) >= 1 && preview &&
         <button type="button" aria-pressed={!!focus.heightPreview} style={item} onClick={() => preview()}>
           {owned(focus.heightPreview ? 'Restore height' : 'Preview at ground')}
         </button>}
-      {focus.pitchPreview && <button type="button" style={item} aria-pressed={true}
+      {!focus.showingOriginal && focus.pitchPreview && <button type="button" style={item} aria-pressed={true}
         onClick={() => preview?.(false,true)}>{owned('Restore pitch')}</button>}
-      {focus.preview && <small>{owned('Approximate only. Do not measure in preview.')}</small>}
+      {focus.preview && !focus.showingOriginal && <small>{owned('Approximate only. Do not measure in preview.')}</small>}
       {inspect && toggle('angles',owned('Check tilt'))}
       {pane === 'angles' && <div role="status" style={{marginBlock:4}}>
-        {report && <div>{owned('Height range')}: {number(report.range)} m</div>}
         {report?.source ? <React.Fragment>
-          <div>{owned('Forward / right')}</div>
-          <b>{owned('Source')}</b><div><bdi>{angles(report.matchedSource ?? report.source)}</bdi></div>
-          <b>{owned('With terrain')}</b><div><bdi>{report.scene ? angles(report.scene) : owned('Unavailable')}</bdi></div>
-          <div>{owned('Terrain samples')}: {report.terrainCells ?? 0}/{report.support}</div>
-          <div>{owned('Cells fitting plane')}: {report.support}/{report.cells}</div>
-          <div>{owned('Camera path')}: <bdi>{report.camera?.pitch === undefined ? owned('Unavailable') : number(report.camera.pitch) + '°'} ({report.camera?.matched ?? 0})</bdi></div>
-          {report.eligiblePitch !== undefined && !focus?.pitchPreview && preview &&
-            <button type="button" style={item} onClick={() => preview(false,true)}>{owned('Preview pitch')} <bdi>{number(-report.eligiblePitch)}°</bdi></button>}
+          <div>{owned('Source')}: <bdi>{number(report.source[0])}°</bdi></div>
+          {report.camera?.pitch === undefined && fit?.pitchDeg != null ? <React.Fragment>
+            <div>{owned('Camera centers')}: <bdi>{number(fit.pitchDeg)}° ({fit.inliers})</bdi></div>
+            {fit.differenceDeg != null && <div>Δ <bdi>{number(fit.differenceDeg)}°</bdi></div>}
+            <div>{t('uiPoiConfidence')}: {owned(fit.confidence === 'strong' ? 'Strong' : 'Moderate')}</div>
+            {report.eligiblePitch !== undefined && !focus?.showingOriginal && !focus?.pitchPreview &&
+              <small style={{display:'block'}}>{owned('Approximate only. Do not measure in preview.')}</small>}
+          </React.Fragment> :
+          <div>{owned('Camera path')}: <bdi>{report.camera?.pitch === undefined ? owned('Unavailable') : number(report.camera.pitch) + '°'} ({report.camera?.matched ?? 0})</bdi></div>}
+          {report.eligiblePitch !== undefined && !focus?.showingOriginal && !focus?.pitchPreview && preview &&
+            <button type="button" style={item} onClick={() => preview(false,true)}>{owned('Preview pitch')} <bdi>{report.eligiblePitch < 0 ? '+' : ''}{number(-report.eligiblePitch)}°</bdi></button>}
           {report.eligiblePitch === undefined && <small>{owned('Pitch not verified')}</small>}
           <small style={{display:'block'}}>{owned('Estimated surface, not verified road grade.')}</small>
         </React.Fragment> : owned('No reliable plane')}
       </div>}
+      {(((pane === 'angles' || pane === 'photo') && report) || (focus.preview && stats)) && <details style={{marginBlock:5,overflowWrap:'anywhere'}}>
+        <summary style={{cursor:'pointer'}}>{t('imageInfoTechnical')}</summary>
+        {focus.preview && stats && <React.Fragment>
+          <b>{owned('Preview shift')} · n = {stats.samples}</b>
+          <div>{owned('Horizontal')} P95 <bdi>{number(stats.horizontal95)} m</bdi></div>
+          <div>{owned('Vertical')} P95 <bdi>{number(stats.vertical95)} m</bdi></div>
+          <div>{owned('Above scene ground')} P05</div>
+          <bdi dir="ltr">{number(stats.floorBefore)} → {number(stats.floorAfter)} m</bdi>
+          {stats.pivots && <div>
+            <b>{owned('Rotation pivots')}</b>
+            {(['current','camera','minimum'] as const).map(key => {
+              const row = stats.pivots?.[key];
+              const label = key === 'current' ? owned('Low height pivot') : key === 'camera' ? owned('Estimated camera') : owned('Minimum RMS');
+              return <details key={key} style={{marginBlock:4}}>
+                <summary style={{cursor:'pointer'}}>{label} · {row ? <bdi>P95 {number(row.horizontal95)} m</bdi> : owned('Unavailable')}</summary>
+                {row && <React.Fragment>
+                  <div>{owned('Horizontal')} P50 / P95 / max</div>
+                  <bdi dir="ltr">{[row.horizontalMedian,row.horizontal95,row.horizontalMax].map(number).join(' / ')} m</bdi>
+                  <div>{owned('Mean forward / right')}</div>
+                  <bdi dir="ltr">{number(row.forwardMean)} / {number(row.lateralMean)} m</bdi>
+                  <div>{owned('Camera shift')}: {row.anchorHorizontal == null ? owned('Unavailable') : <bdi>{number(row.anchorHorizontal)} m</bdi>}</div>
+                  <div>{owned('Above scene ground')} P05 <bdi>{number(row.floor05)} m</bdi></div>
+                </React.Fragment>}
+              </details>;
+            })}
+          </div>}
+        </React.Fragment>}
+        {(pane === 'angles' || pane === 'photo') && report && <React.Fragment>
+          <div>{owned('Height range')}: {number(report.range)} m</div>
+          <div>{owned('Forward / right')}</div>
+          {report.source && <div>{owned('Source')} <bdi>{angles(report.matchedSource ?? report.source)}</bdi></div>}
+          <div>{owned('With terrain')} <bdi>{report.scene ? angles(report.scene) : owned('Unavailable')}</bdi></div>
+          <div>{owned('Terrain samples')}: {report.terrainCells ?? 0}/{report.support}</div>
+          <div>{owned('Cells fitting plane')}: {report.support}/{report.cells}</div>
+          <details>
+            <summary style={{cursor:'pointer'}}>JSON</summary>
+            <pre dir="ltr" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',userSelect:'text',fontSize:'11px'}}>
+              {JSON.stringify({...report.diagnostics, photoComparison: photoActive ? pair : undefined, preview: focus.preview ? stats : undefined},null,1)}
+            </pre>
+          </details>
+        </React.Fragment>}
+      </details>}
     </div>}
     {toggle('list',summary + ' (' + rows.length + ')')}
     {pane === 'list' && <React.Fragment>
@@ -143,14 +245,15 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
         const status = owned(statuses[entry.status]);
         const relation = owned(relations[entry.relation]);
         const title = '#' + number + ' · ' + relation + ' · ' + status;
-        const ready = entry.status === 'loaded';
+        const available = entry.status === 'available';
+        const ready = entry.status === 'loaded' || available;
         return <div key={entry.key}>
           <div style={{ display: 'flex', gap: 2, marginBottom: 2 }}>
-            <button type="button" title={title} aria-label={title} aria-pressed={selected}
+            <button type="button" title={available ? owned('Load this source only') : title} aria-label={available ? title + ' · ' + owned('Load this source only') : title} aria-pressed={selected}
               disabled={busy || !ready || !isolate} style={{ ...control, flex: 1, textAlign: 'start', opacity: ready ? 1 : .7 }}
-              onClick={() => { setPane(null); if (!selected) isolate?.(entry.key); }}>
-              <span aria-hidden="true">{ready ? selected ? '◉' : '○' : entry.status === 'failed' ? '!' : '–'}</span> <bdi>#{number}</bdi>
-              <span style={{display:'block'}}>{!ready ? status : entry.relation === 'nearby' ? t('uiNearby') : entry.relation === 'capture' ? owned('Selected') : relation}</span>
+              onClick={() => { if (!available) setPane(null); if (!selected) isolate?.(entry.key); }}>
+              <span aria-hidden="true">{available ? '↓' : ready ? selected ? '◉' : '○' : entry.status === 'failed' ? '!' : '–'}</span> <bdi>#{number}</bdi>
+              <span style={{display:'block'}}>{available ? owned('Load only') : !ready ? status : entry.relation === 'nearby' ? t('uiNearby') : entry.relation === 'capture' ? owned('Selected') : relation}</span>
             </button>
             <button type="button" style={{...control,flex:'0 0 24px'}} aria-expanded={expanded} aria-label={t('uiToolsDetails') + ' · ' + title}
               onClick={() => setDetail(expanded ? undefined : entry.key)}>{expanded ? '−' : '+'}</button>
@@ -188,6 +291,7 @@ export const PointCloudStatus: React.FC<PointCloudStatusProps> = props => {
   const focus = props.pointCloudSceneFocus;
   const active = focus?.mode === 'cluster' ? entries.findIndex(e => e.key === focus.clusterKey) : -1;
   if (props.inspect && catalog) return <div style={getCloudStatusCardStyle(false)}>
+    {pointCloudLoading && <div role="status"><OwnedMessage source="Loading point cloud…" /></div>}
     <ReconstructionManager key={JSON.stringify([catalog.imageId,focus?.clusterKey])} inspect={props.inspectSourceOrientation} catalog={catalog} busy={pointCloudLoading} focus={focus}
       total={props.pointCloudCorridorPointCount} preview={props.onPreviewSourceHeight}
       isolate={props.onFocusPointCloudCluster} clear={props.onClearPointCloudSceneFocus}/>

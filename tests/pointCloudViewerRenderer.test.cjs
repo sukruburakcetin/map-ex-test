@@ -51,7 +51,7 @@ test('runtime retains typed renderer access, lasso projection math and depth cap
  const moved=projection.slice(projection.indexOf('    const selectedIndices: number[] ='),projection.indexOf('    return selectedIndices;'));
  const capture='if (onDepth) onDepth(idx, Math.hypot(vView[0], vView[1], vView[2]), screenX, screenY);';
  assert.equal(moved.split(capture).length,2);
- assert.deepEqual(tokens(moved.replace(capture,'')),tokens(core(old)));
+ assert.deepEqual(tokens(moved.replace(capture,'').replace('if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;', '')),tokens(core(old)));
  const api={};
  new Function('exports',compile(projection))(api);
  const W=new Function('selectLassoIndices','geodeticToEnu','suggestLassoDepthRange',
@@ -94,4 +94,71 @@ test('hover and pinned markers draw separately unless they target the same point
    h.owner.setHighlight(-1);
    assert.deepEqual(draw(),[points.length]);
  });
+});
+
+test('manual projection separates reference from eye, groups sources and rejects hidden points',()=>{
+ const owner=new PointCloudViewerRenderer({toEnu:(x,y,z)=>[x,y,z-100],readAppearance:()=>({baseAltitude:100,nudgeZ:0,groundMode:true}),groundHeightMeters:3});
+ const I=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
+ const view=I.slice();view[14]=-2;
+ owner.active=true;
+ owner.renderer={_gl:{},_currentReference:{lat:0,lng:0,alt:100},_lastViewMatrix:view,_lastProjMatrix:I,
+  _points:[[.4,102,0],[-.2,102,1],[0,103,1],[2,102,0]].map(([rawLat,alt,sourceCluster])=>({rawLat,rawLon:0,alt,sourceCluster}))};
+ const d=owner.inspectProjection(0,[{relation:'capture'},{relation:'nearby'}]);
+ assert.equal(d.eyeAltitudeApprox,102);
+ assert.equal(d.eyeAboveFloorApprox,2);
+ assert.equal(d.sources[0].inFrame,1);
+ assert.equal(d.sources[0].upperHalf,1);
+ assert.equal(d.sources[1].upperHalf,0);
+ assert.equal(d.sources[1].masked,1);
+ owner.renderer._points=Array(6000).fill(owner.renderer._points[0]);
+ assert.equal(owner.inspectProjection(0).sampled,2048);
+ owner.active=false;
+ assert.equal(owner.inspectProjection(0).status,'viewerNotReady');
+});
+
+test('photo preview translates overlay and lasso, masks other sources and restores matrices',()=>{
+ const h=setup('working'), rows=points.map((p,i)=>({...p,sourceCluster:i%2})), saved=JSON.stringify(rows);
+ h.w.addViewerPointCloudRenderer({points:rows},'image');
+ const I=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
+ h.callback.render(h.gl,I,I);
+ const restore=h.owner.previewPhoto(0,-12.12);
+ assert.ok(restore);
+ assert.equal(h.projection().photoSource,0);
+ assert.ok(Math.abs(h.projection().viewMatrix[14]+12.12)<1e-5);
+ assert.equal(h.owner.getProjection(false).viewMatrix[14],0);
+ const draws=()=>h.trace.filter(x=>x[0]==='drawArrays').length;
+ h.owner.setPinnedPoint(rows[1]);h.owner.setHighlight(3);
+ const n=draws();h.callback.render(h.gl,I,I);assert.equal(draws()-n,1);
+ h.owner.setHighlight(2);h.callback.render(h.gl,I,I);assert.equal(draws()-n,3);
+ restore();restore();
+ assert.equal(h.projection().viewMatrix[14],0);
+ assert.equal(h.projection().photoSource,undefined);
+ assert.equal(JSON.stringify(rows),saved);
+});
+
+test('paired projections share a frozen camera and source, count frame transitions and skip masked points',()=>{
+ let conversions=0;
+ const owner=new PointCloudViewerRenderer({toEnu:(x,y,z)=>{conversions++;return [x,y,z-2]},readAppearance:()=>({baseAltitude:10.83,nudgeZ:0,groundMode:true}),groundHeightMeters:10});
+ const v=[1,0,0,0,0,0,-1,0,0,1,0,0,0,0,0,1];
+ const p=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
+ owner.active=true;
+ owner.renderer={_gl:{},_currentReference:{lat:0,lng:0,alt:2},_lastViewMatrix:v,_lastProjMatrix:p,
+  _points:[[2.5,0],[3.5,0],[1.5,0],[21,0],[2.7,1]].map(([alt,sourceCluster])=>({rawLat:0,rawLon:0,alt,sourceCluster}))};
+ const result=owner.inspectProjection(0,[],-1).comparison;
+ assert.equal(conversions,5);
+ assert.deepEqual([result.tested,result.masked,result.both,result.entered,result.exited],[3,1,1,1,1]);
+ assert.equal(result.original.inFrame,2);
+ assert.equal(result.preview.inFrame,2);
+ assert.equal(result.preview.lowerPct,50);
+ const houston=owner.inspectProjection(0,[],-12.12).comparison;
+ assert.equal(houston.original.eyeAboveFloorM,-8.83);
+ assert.equal(houston.preview.eyeAboveFloorM,3.29);
+ assert.equal(houston.preview.inFrame,0);
+ assert.equal(houston.preview.upperPct,null);
+ assert.equal(owner.inspectProjection(0).comparison,undefined);
+ const shift=owner.inspectProjection(0,[],-.75).comparison;
+ assert.equal(shift.original.upperPct,50);
+ assert.equal(shift.preview.lowerHalf,1);
+ assert.equal(owner.inspectProjection(1,[],-.9).comparison.preview.lowerPct,100);
+ assert.equal(owner.renderer._photoSource,undefined);
 });

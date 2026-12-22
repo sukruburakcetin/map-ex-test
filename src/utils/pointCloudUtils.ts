@@ -54,6 +54,7 @@ export interface PointCloudResult {
     sfmClusterUrl:  string;           // primary cluster URL (for reference)
     scope?: "capture" | "street" | "nearby" | "area";
     reconstructions?: PointCloudCatalogEntry[];
+    diagnosticPoses?: { source: number; records: Pick<ParsedReconstruction, 'refLla' | '_rawRec'>[] };
     primaryPoseSample?: { key: string; records: Pick<ParsedReconstruction, 'refLla' | '_rawRec'>[] };
     sourceImageId?: string;
     mapImageLocation?: { lon: number; lat: number };
@@ -737,12 +738,29 @@ async function findNearbyCluster(meta: PointCloudMeta, token: string, signal?: A
     *                      Controls the corridor width perpendicular to the road.
     *   cropRadiusMeters:  Legacy circular crop — ignored when axis params are set.
 */
+// Keep a bounded copy independent of cache eviction and opaque shot names.
+// Diagnostics only. Never supply these synthetic keys to alignment decisions.
+function sampleViewerPoses(records: ParsedReconstruction[], source: number): PointCloudResult['diagnosticPoses'] {
+    if (source < 0 || records.length !== 1) return;
+    const rec = records[0], shots = Object.create(null);
+    const ids = rec.shotIds ?? [];
+    let kept = 0;
+    for (let i=0; i<Math.min(ids.length,128); i++) {
+        const id = ids[Math.floor(i*ids.length/Math.min(ids.length,128))];
+        const shot = rec._rawRec?.shots?.[id];
+        if (![shot?.rotation,shot?.translation].every(v=>Array.isArray(v) && v.length===3 && v.every(Number.isFinite))) continue;
+        shots['sample_'+kept++] = {rotation:[...shot.rotation], translation:[...shot.translation]};
+    }
+    if (kept) return {source, records:[{refLla:{...rec.refLla},_rawRec:{shots}}]};
+}
+
 export async function loadPointCloud(
     imageId:     string,
     accessToken: string,
     options: {
         signal?: AbortSignal, cache?: PointCloudClusterCache, forceDiscovery?: boolean,
         scope?: PointCloudResult["scope"],
+        source?: Pick<PointCloudCatalogEntry, "key" | "imageId" | "relation">,
         frustumCrop?:       boolean,
         cropRadiusMeters?:  number,   // legacy; ignored when axis params are set
         cropLengthMeters?:  number,   // N-S half-extent; undefined = unlimited
@@ -760,7 +778,19 @@ export async function loadPointCloud(
     if (scope === "capture" || scope === "nearby") {
         if (scope === "capture" && !meta.sfmClusterUrl) return null;
         if (scope === "nearby") onProgress?.("Looking for nearby 3D…");
-        const sources = scope === "capture" ? [{ imageId, url: meta.sfmClusterUrl }] : await findNearbyCluster(meta, accessToken, signal);
+        // Keep the displayed capture as the coordinate anchor. Never fetch a catalog key
+        // directly (it has no signature) or silently substitute another nearby cluster.
+        const target = options.source;
+        let sources: { imageId: string; url: string }[];
+        if (target) {
+            const capture = target.relation === "capture";
+            const id = capture ? imageId : target.imageId;
+            let url = capture ? meta.sfmClusterUrl :
+                cache?.getDiscovery("area:" + imageId)?.urls.find(value => clusterKey(value) === target.key);
+            if (!url && id) url = (await fetchPointCloudMeta(id, accessToken, signal))?.sfmClusterUrl;
+            if (!url || clusterKey(url) !== target.key) throw new Error("Source changed. Refresh the source list.");
+            sources = [{ imageId: id ?? "", url }];
+        } else sources = scope === "capture" ? [{ imageId, url: meta.sfmClusterUrl }] : await findNearbyCluster(meta, accessToken, signal);
         let lastError: unknown;
         for (const source of sources) {
             checkAbort(signal);
@@ -777,12 +807,16 @@ export async function loadPointCloud(
                     records.map(record => ({ ...record, sourceCluster: 0 })), meta, frustumCrop, cropRadiusMeters,
                     [], false, 0, cropLengthMeters, cropWidthMeters,
                 ], signal);
-                if (!merged.points.length) continue;
+                if (!merged.points.length) {
+                    if (target) throw new Error("No points from this reconstruction in the current corridor.");
+                    continue;
+                }
                 return {
+                    diagnosticPoses: sampleViewerPoses(records,0),
                     points: merged.points, totalPoints, wasDownsampled: false, referenceLla: records[0].refLla,
                     imageId, scope, sourceImageId: source.imageId, sfmClusterUrl: source.url, clusterCount: 1,
                     reconstructions: [{ key: clusterKey(source.url), imageId: source.imageId,
-                        relation: scope === "capture" ? "capture" : "nearby", status: "loaded" }],
+                        relation: target?.relation ?? (scope === "capture" ? "capture" : "nearby"), status: "loaded" }],
                     duplicatesRemoved: merged.duplicatesRemoved,
                     mapImageLocation: { lon: meta.imageLocation.lon + meta.alignmentShift.lon, lat: meta.imageLocation.lat + meta.alignmentShift.lat },
                     computedImageLocation: meta.imageLocation,
@@ -979,11 +1013,13 @@ export async function loadPointCloud(
     // A large area load can evict the selected cluster. Retain only up to 65
     // sequence poses, never a reference to its raw point arrays or signed URL.
     let primaryPoseSample: PointCloudResult['primaryPoseSample'];
-    if (currentIdx >= 0 && meta.sfmClusterUrl) {
+    let diagnosticPoses: PointCloudResult['diagnosticPoses'];
+    if (meta.sfmClusterUrl) {
         const key = clusterKey(meta.sfmClusterUrl);
         const index = orderedEntries.findIndex(entry => entry.key === key);
         const primary = allRecs.filter(record => record.sourceCluster === index);
-        if (index >= 0 && primary.length === 1) {
+        diagnosticPoses = sampleViewerPoses(primary,index);
+        if (currentIdx >= 0 && index >= 0 && primary.length === 1) {
             const {refLla, _rawRec} = primary[0];
             const shots = Object.create(null);
             for (const frame of sequenceImages.slice(Math.max(0,currentIdx-32),currentIdx+33)) {
@@ -994,6 +1030,7 @@ export async function loadPointCloud(
         }
     }
     return {
+        ...(diagnosticPoses ? {diagnosticPoses} : {}),
         ...(primaryPoseSample ? { primaryPoseSample } : {}),
         points,
         totalPoints: allRecs.reduce((s, r) => s + r.rawPoints.length, 0),
@@ -1151,39 +1188,196 @@ export async function buildPointCloudLas(points: PointCloudPoint[], nudgeX = 0, 
     return new Blob([buffer], { type: 'application/octet-stream' });
 }
 
+type LocalCenter = { forward: number; right: number; z: number };
+
+/** Diagnostic only. Fit unordered centers along the supplied street bearing.
+ * Limits below are experimental screening rules, not statistical confidence.
+ * Never use the surface to choose inliers. Compare only after fitting.
+ */
+function inspectCameraCenters(centers: LocalCenter[], surface?: number) {
+    const result = {
+        estimatedAnchorAltitude: null as number | null, passesPreviewLimits: false, status: "tooFewCenters", confidence: "insufficient", nearby: centers.length,
+        corridor: 0, inliers: 0, spanM: 0, bins10m: 0, lateralRmsM: null as number | null,
+        consistentPct: null as number | null, pitchDeg: null as number | null,
+        surfaceDeg: surface != null && Number.isFinite(surface) ? +surface.toFixed(2) : null,
+        differenceDeg: null as number | null, within4deg: null as boolean | null
+    };
+    const rows = centers.filter(p => Math.abs(p.right) <= 10);
+    result.corridor = rows.length;
+    if (rows.length < 8) return result;
+
+    function median(values: number[]) {
+        values.sort((a,b) => a-b);
+        const mid = values.length >> 1;
+        return values.length % 2 ? values[mid] : (values[mid-1]+values[mid])/2;
+    }
+    // The caller supplies at most 128 centers. Short pairs amplify pose noise.
+    function fit(points: LocalCenter[]) {
+        const grades: number[] = [], lateral: number[] = [];
+        for (let i=0; i<points.length; i++) for (let j=i+1; j<points.length; j++) {
+            const a = points[i], b = points[j], dx = b.forward-a.forward;
+            if (Math.abs(dx) < 10) continue;
+            grades.push((b.z-a.z)/dx);
+            lateral.push((b.right-a.right)/dx);
+        }
+        if (grades.length < 12) return;
+        const grade = median(grades), drift = median(lateral);
+        const base = median(points.map(p => p.z-grade*p.forward));
+        const offset = median(points.map(p => p.right-drift*p.forward));
+        return { base, grade, drift, offset, grades,
+            lateralError: (p: LocalCenter) => p.right-drift*p.forward-offset,
+            verticalError: (p: LocalCenter) => p.z-grade*p.forward-base };
+    }
+    result.status = "shortBaseline";
+    const initial = fit(rows);
+    if (!initial) return result;
+    const used = rows.filter(p => Math.abs(initial.lateralError(p)) <= 2.5 &&
+        Math.abs(initial.verticalError(p)) <= 1.5);
+    result.inliers = used.length;
+    if (used.length < 8 || used.length < .75*rows.length) {
+        result.status = "mixedOrScattered";
+        return result;
+    }
+    const xs = used.map(p => p.forward);
+    const min = Math.min(...xs), max = Math.max(...xs);
+    result.spanM = +(max-min).toFixed(1);
+    result.bins10m = new Set(xs.map(x => Math.floor((x-min)/10))).size;
+    const model = fit(used);
+    if (!model || max-min < 25 || result.bins10m < 3) return result;
+    const rms = Math.sqrt(used.reduce((s,p) => s+model.lateralError(p)**2,0)/used.length);
+    result.lateralRmsM = +rms.toFixed(2);
+    if (Math.abs(model.offset)>5 || Math.abs(model.drift)>.25 || !xs.some(x=>Math.abs(x)<=10)) {
+        result.status = "offAxis";
+        return result;
+    }
+    const degrees = (slope: number) => Math.atan(slope)*180/Math.PI;
+    const pitch = degrees(model.grade);
+    const fraction = model.grades.filter(g => Math.abs(degrees(g)-pitch)<=3).length/model.grades.length;
+    result.consistentPct = Math.round(fraction*100);
+    if (fraction < .8 || rms > 1.5) {
+        result.status = "inconsistent";
+        return result;
+    }
+    result.estimatedAnchorAltitude = model.base;
+    result.status = "estimated";
+    result.confidence = used.length >= 16 && max-min >= 40 && fraction >= .9 && rms <= 1 ? "strong" : "moderate";
+    result.pitchDeg = +pitch.toFixed(2);
+    if (surface != null && Number.isFinite(surface)) {
+        const difference = Math.abs(pitch-surface);
+        result.differenceDeg = +difference.toFixed(2);
+        result.within4deg = difference <= 4;
+        // Compare unrounded measurements. Display rounding must never unlock a preview.
+        result.passesPreviewLimits = result.confidence === "strong" && used.length >= 20 &&
+            max-min >= 50 && fraction >= .95 && rms <= 1 && difference <= 1;
+    }
+    return result;
+}
+
 /** Use only exact sequence shot IDs from one cached reconstruction. C = -Rᵀt.
  * Compare local ENU camera centres with their sequence locations, without assuming
  * a vertical datum or treating a missing rotation as the identity. */
 export function sourceCameraPath(records: readonly Pick<ParsedReconstruction, "refLla" | "_rawRec">[] | undefined,
   sequence: readonly { id: string | number; lon: number; lat: number }[], imageId: string,
-  location: { lon: number; lat: number }, bearing: number) {
-    const output = { matched: 0, pitch: undefined as number | undefined, consistent: false };
+  location: { lon: number; lat: number }, bearing: number, entry?: Pick<PointCloudCatalogEntry, "relation" | "imageId">, surface?: number) {
+    const identity = {
+        relation: entry?.relation ?? "unknown", sourceIsAnchor: entry?.imageId ? entry.imageId === imageId : null,
+        sourceShot: null as boolean | null, shots: 0, numeric: 0, decorated: 0, other: 0,
+        sequenceExact: 0, sequenceTokenCandidates: 0, anchorTokenCandidates: 0,
+        posesChecked: 0, posesUsable: 0, near60m: 0, forwardSpanM: null as number | null
+    };
+    // Bounded to the same 65-frame window. Never expose IDs, URLs or coordinates.
+    const diagnostics = { centerFit: null as ReturnType<typeof inspectCameraCenters> | null, identity, records: records?.length ?? 0, frames: sequence.length,
+        anchorInSequence: false, anchorShot: false, anchorAccepted: false,
+        checked: 0, shotMatches: 0, invalidPose: 0, invalidCoordinates: 0,
+        beyondCamera60m: 0, beyondMap80m: 0, pairs: 0, spanMeters: 0, status: "missingRecords" };
+    const output = { matched: 0, pitch: undefined as number | undefined, consistent: false, diagnostics };
+    const stop = (status: string) => { diagnostics.status = status; return output; };
     const anchor = sequence.findIndex(p => String(p.id) === imageId);
-    if (!records || records.length !== 1 || anchor < 0) return output;
+    diagnostics.anchorInSequence = anchor >= 0;
+    if (!records?.length) return output;
+    if (records.length !== 1) return stop("multipleRecords");
+
     const rec = records[0], shots = rec._rawRec?.shots;
+    if (!shots) return stop("missingShots");
+    diagnostics.anchorShot = !!shots[imageId];
+    identity.sourceShot = entry?.imageId ? !!shots[entry.imageId] : null;
+    // Compare the complete supplied sequence. Numeric tokens are evidence only.
+    const ids = new Set(sequence.map(frame => String(frame.id)));
+    const candidates = new Set<string>();
+    const sample: string[] = [];
+    for (const key in shots) {
+        if (!Object.prototype.hasOwnProperty.call(shots, key)) continue;
+        identity.shots++;
+        if (sample.length < 128) sample.push(key);
+        if (ids.has(key)) identity.sequenceExact++;
+        if (/^\d+$/.test(key)) identity.numeric++;
+        else {
+            const tokens = key.match(/\d{6,}/g);
+            if (!tokens) { identity.other++; continue; }
+            identity.decorated++;
+            if (tokens.includes(imageId)) identity.anchorTokenCandidates++;
+            for (const token of tokens) if (ids.has(token) && !shots[token]) candidates.add(token);
+        }
+    }
+    identity.sequenceTokenCandidates = candidates.size;
+    if (!identity.shots) return stop("emptyShots");
+    const centers: LocalCenter[] = [];
+    if (!rec.refLla || ![rec.refLla.latitude, rec.refLla.longitude, location?.lon, location?.lat, bearing].every(Number.isFinite))
+        return stop("invalidReference");
     const angle = bearing*Math.PI/180, sin = Math.sin(angle), cos = Math.cos(angle);
     const scale = 111320*Math.cos(location.lat*Math.PI/180);
     const path: { forward: number; right: number; z: number; mapForward: number }[] = [];
+    // Unordered centers can establish local coverage, never direction or road grade.
+    let low = Infinity, high = -Infinity;
+    for (const key of sample) {
+        identity.posesChecked++;
+        const shot = shots[key];
+        if (![shot?.rotation, shot?.translation].every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite))) continue;
+        const pose = extractCameraPose(rec._rawRec, key);
+        if (!pose) continue;
+        const [x,y,z] = pose.origin;
+        const center = enuToWgs84({x,y,z},rec.refLla);
+        const east = (center.lon-location.lon)*scale, north = (center.lat-location.lat)*111320;
+        if (![east,north,center.alt].every(Number.isFinite)) continue;
+        identity.posesUsable++;
+        if (Math.hypot(east,north) > 60) continue;
+        identity.near60m++;
+        const forward = east*sin+north*cos;
+        centers.push({forward, right:east*cos-north*sin, z:center.alt});
+        low = Math.min(low,forward);
+        high = Math.max(high,forward);
+    }
+    if (identity.near60m > 1) identity.forwardSpanM = Math.round((high-low)*10)/10;
+    diagnostics.centerFit = inspectCameraCenters(centers, surface);
+    if (anchor < 0) return stop("missingSequenceAnchor");
     let hasAnchor = false;
     const seen = new Set<string>();
     for (let i=Math.max(0,anchor-32); i<=Math.min(sequence.length-1,anchor+32); i++) {
         const point = sequence[i], id = String(point.id), shot = shots?.[id];
-        if (seen.has(id) || !shot || ![shot.rotation,shot.translation].every(v =>
-            Array.isArray(v) && v.length === 3 && v.every(Number.isFinite))) continue;
+        if (seen.has(id)) continue;
+        diagnostics.checked++;
+        if (!shot) continue;
+        diagnostics.shotMatches++;
+        if (![shot.rotation,shot.translation].every(v =>
+            Array.isArray(v) && v.length === 3 && v.every(Number.isFinite))) { diagnostics.invalidPose++; continue; }
         seen.add(id);
         const pose = extractCameraPose(rec._rawRec,id);
-        if (!pose) continue;
+        if (!pose) { diagnostics.invalidPose++; continue; }
         const [x,y,z] = pose.origin;
         const camera = enuToWgs84({x,y,z},rec.refLla);
         const east = (camera.lon-location.lon)*scale, north = (camera.lat-location.lat)*111320;
-        if (![east,north,camera.alt,point.lon,point.lat].every(Number.isFinite) ||
-            Math.hypot(east,north) > 60 || Math.hypot((point.lon-location.lon)*scale,(point.lat-location.lat)*111320) > 80) continue;
+        if (![east,north,camera.alt,point.lon,point.lat].every(Number.isFinite)) { diagnostics.invalidCoordinates++; continue; }
+        if (Math.hypot(east,north) > 60) { diagnostics.beyondCamera60m++; continue; }
+        if (Math.hypot((point.lon-location.lon)*scale,(point.lat-location.lat)*111320) > 80) { diagnostics.beyondMap80m++; continue; }
         if (i === anchor) hasAnchor = true;
         path.push({forward:east*sin+north*cos, right:east*cos-north*sin, z:camera.alt,
           mapForward:(point.lon-location.lon)*scale*sin+(point.lat-location.lat)*111320*cos});
     }
     output.matched = path.length;
-    if (!hasAnchor || path.length < 5) return output;
+    diagnostics.anchorAccepted = hasAnchor;
+    if (!diagnostics.shotMatches) return stop("noMatchingIds");
+    if (!hasAnchor) return stop(diagnostics.anchorShot ? "anchorRejected" : "missingAnchorShot");
+    if (path.length < 5) return stop("tooFewPoses");
     const slopes: number[] = [];
     let span = 0;
     for (let i=0;i<path.length;i++) for (let j=i+1;j<path.length;j++) {
@@ -1194,10 +1388,13 @@ export function sourceCameraPath(records: readonly Pick<ParsedReconstruction, "r
         span=Math.max(span,Math.abs(forward));
         slopes.push(Math.atan((b.z-a.z)/forward)*180/Math.PI);
     }
-    if (span<15 || slopes.length<6) return output;
+    diagnostics.pairs = slopes.length;
+    diagnostics.spanMeters = Math.round(span * 100) / 100;
+    if (span<15 || slopes.length<6) return stop("insufficientBaseline");
     slopes.sort((a,b)=>a-b);
     const pitch=slopes[Math.floor(slopes.length/2)];
     output.pitch=pitch;
     output.consistent=slopes.filter(a=>Math.abs(a-pitch)<=3).length >= slopes.length*.8;
+    diagnostics.status = output.consistent ? "consistent" : "inconsistent";
     return output;
 }

@@ -42,6 +42,7 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
   _colorBuffer: WebGLBuffer | null;
   _lassoBuffer: WebGLBuffer | null;
   _vertexCount: number;
+  _photoSource?: number;
   _modelMatrix: Float32Array;
   _points: PointCloudPoint[];
   _selectedIndex: number;
@@ -65,6 +66,7 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
   updatePinnedBuffer(): void;
 }
 export interface PointCloudProjection {
+  readonly photoSource?: number;
   readonly viewMatrix: Float32Array;
   readonly projectionMatrix: Float32Array;
   readonly reference: PointCloudReference;
@@ -95,10 +97,123 @@ export class PointCloudViewerRenderer {
    * callbacks retain the existing matrix snapshots. Detach retains those snapshots
    * until replacement, matching the old runtime's cached-renderer lifetime.
    */
-  getProjection(): PointCloudProjection | null {
+  getProjection(includePreview = true): PointCloudProjection | null {
     const renderer = this.renderer;
     if (!renderer?._lastViewMatrix || !renderer._lastProjMatrix || !renderer._currentReference) return null;
+    if (includePreview && renderer._photoSource !== undefined) {
+      // Lasso needs the same V * translate(0,0,dz) used by the GPU.
+      const viewMatrix = renderer._lastViewMatrix.slice();
+      for (let i=0;i<4;i++) viewMatrix[12+i] += viewMatrix[8+i]*renderer._modelMatrix[14];
+      return {viewMatrix, photoSource:renderer._photoSource, projectionMatrix:renderer._lastProjMatrix, reference:renderer._currentReference};
+    }
     return { viewMatrix: renderer._lastViewMatrix, projectionMatrix: renderer._lastProjMatrix, reference: renderer._currentReference };
+  }
+
+  /** Restrict the photo to one capture without changing point order or source data. */
+  previewPhoto(source: number, shift: number): (() => void) | undefined {
+    const renderer = this.renderer;
+    if (!renderer || !this.ready || renderer._photoSource !== undefined ||
+        !Number.isInteger(source) || source < 0 || !Number.isFinite(shift) ||
+        !renderer._points.some(p => p.sourceCluster === source)) return;
+    renderer._photoSource = source;
+    renderer._modelMatrix[14] = shift;
+    renderer.updateColors();
+    let restored = false;
+    return () => {
+      if (restored) return;
+      restored = true;
+      renderer._photoSource = undefined;
+      renderer._modelMatrix[14] = 0;
+      if (this.active && this.renderer === renderer) renderer.updateColors();
+    };
+  }
+
+  /** Manual inspection only. The SDK reference is the ENU origin, not the eye.
+   * The renderer uses an identity model matrix and column-major WebGL matrices.
+   * Report projected centers, not pixel visibility or semantic sky detection. */
+  inspectProjection(selected: number, entries: readonly {relation: string}[] = [], photoShift?: number) {
+    const projection = this.getProjection(false), renderer = this.renderer;
+    if (!this.ready || !renderer || !projection) return {status:'viewerNotReady'};
+    const {reference:r,viewMatrix:v,projectionMatrix:p} = projection;
+    if (v.length !== 16 || p.length !== 16 || ![...v,...p,r.alt,r.lat,r.lng].every(Number.isFinite))
+      return {status:'invalidProjection'};
+    const dot = (i:number,j:number) => v[i]*v[j]+v[i+1]*v[j+1]+v[i+2]*v[j+2];
+    const rigid = [0,4,8].every(i=>Math.abs(dot(i,i)-1)<.001) &&
+      [dot(0,4),dot(0,8),dot(4,8),v[3],v[7],v[11],v[15]-1].every(x=>Math.abs(x)<.001);
+    if (!rigid) return {status:'nonRigidView'};
+    const eye = [0,4,8].map(i=>-(v[i]*v[12]+v[i+1]*v[13]+v[i+2]*v[14]));
+    const appearance = this.dependencies.readAppearance();
+    const points = renderer._points;
+    const buckets = new Map<number,{alts:number[]; up:number[]; inFrame:number; upperHalf:number; masked:number}>();
+    const count = Math.min(points.length,2048);
+    // One activation snapshot. Use the same selected points, mask and matrices
+    // for both projections, including points that enter or leave the frame.
+    const dz = photoShift != null && Number.isFinite(photoShift) ? Math.fround(photoShift) : undefined;
+    const paired = {tested:0, both:0, entered:0, exited:0, after:0, upper:0};
+    let invalid = 0;
+    for (let i=0;i<count;i++) {
+      const a = points[Math.floor((i+.5)*points.length/count)];
+      if (![a.rawLon,a.rawLat,a.alt].every(Number.isFinite)) { invalid++; continue; }
+      let enu: number[];
+      try { enu = this.dependencies.toEnu(a.rawLon,a.rawLat,a.alt,r.lng,r.lat,r.alt); }
+      catch { invalid++; continue; }
+      if (!enu || ![enu[0],enu[1],enu[2]].every(Number.isFinite)) { invalid++; continue; }
+      const index = a.sourceCluster ?? -1;
+      let b = buckets.get(index);
+      if (!b) { b={alts:[],up:[],inFrame:0,upperHalf:0,masked:0}; buckets.set(index,b); }
+      b.alts.push(a.alt);
+      b.up.push(enu[2]-eye[2]);
+      if (appearance.groundMode && a.alt-appearance.baseAltitude+appearance.nudgeZ >= (this.dependencies.groundHeightMeters||1.5)) {
+        b.masked++; continue;
+      }
+      const row = (j:number) => v[j]*enu[0]+v[j+4]*enu[1]+v[j+8]*enu[2]+v[j+12];
+      const x=row(0),y=row(1),z=row(2);
+      const clip = (j:number) => p[j]*x+p[j+4]*y+p[j+8]*z+p[j+12];
+      const cx=clip(0), cy=clip(1), cz=clip(2), w=clip(3);
+      const inside = (x:number,y:number,z:number,w:number) =>
+        w>0 && Math.abs(x)<=w && Math.abs(y)<=w && Math.abs(z)<=w;
+      const original = inside(cx,cy,cz,w);
+      if (original) {
+        b.inFrame++;
+        if (cy>0) b.upperHalf++;
+      }
+      if (dz !== undefined && index === selected) {
+        paired.tested++;
+        const delta = (j:number) => dz*(p[j]*v[8]+p[j+4]*v[9]+p[j+8]*v[10]);
+        const py = cy+delta(1);
+        const preview = inside(cx+delta(0),py,cz+delta(2),w+delta(3));
+        if (preview) {
+          paired.after++;
+          if (py>0) paired.upper++;
+          if (original) paired.both++; else paired.entered++;
+        } else if (original) paired.exited++;
+      }
+    }
+    const round=(n:number)=>Math.round(n*100)/100;
+    const sources = Array.from(buckets,([index,b])=>{
+      b.alts.sort((a,b)=>a-b); b.up.sort((a,b)=>a-b);
+      const k=Math.floor(.05*b.up.length);
+      return {source:index<0?null:index+1,relation:entries[index]?.relation ?? 'unknown',inspected:index===selected,
+        sampled:b.up.length,masked:b.masked,inFrame:b.inFrame,upperHalf:b.upperHalf,
+        altitude05:round(b.alts[k]),aboveEye05:round(b.up[k]),aboveEye50:round(b.up[Math.floor(.5*b.up.length)])};
+    }).sort((a,b)=>(a.source??0)-(b.source??0));
+    const eyeAltitude = r.alt+eye[2];
+    const source = sources.find(s=>s.inspected);
+    const summarize = (inFrame:number,upperHalf:number,offset:number) => ({
+      inFrame,upperHalf,lowerHalf:inFrame-upperHalf,
+      upperPct:inFrame ? round(100*upperHalf/inFrame) : null,
+      lowerPct:inFrame ? round(100*(inFrame-upperHalf)/inFrame) : null,
+      offsetM:round(offset),eyeAboveFloorM:round(eyeAltitude-appearance.baseAltitude-offset)
+    });
+    const comparison = dz !== undefined && source ? {
+      source:source.source, tested:paired.tested, masked:source.masked,
+      both:paired.both,entered:paired.entered,exited:paired.exited,
+      original:summarize(source.inFrame,source.upperHalf,0),
+      preview:summarize(paired.after,paired.upper,dz)
+    } : undefined;
+    return {status:'sampled',comparison,referenceAltitude:round(r.alt),eyeAltitudeApprox:round(eyeAltitude),
+      estimatedFloor:round(appearance.baseAltitude),eyeAboveFloorApprox:round(eyeAltitude-appearance.baseAltitude),
+      points:points.length,sampled:count,invalid,sources};
   }
 
   /** Upload the supplied ordered subset using unshifted WGS84 positions.
@@ -284,7 +399,8 @@ export class PointCloudViewerRenderer {
           const relH = p.alt - base + nudgeZ;
 
           // Alpha flag: 255 = visible, 0 = hidden (Ground Mode)
-          const a = isGroundMode && relH >= limit ? 0 : 255;
+          const hidden = this._photoSource !== undefined && p.sourceCluster !== this._photoSource;
+          const a = hidden || (isGroundMode && relH >= limit) ? 0 : 255;
 
           if (mode === "elevation") {
             let r = 0,
@@ -520,8 +636,9 @@ export class PointCloudViewerRenderer {
         gl.drawArrays(gl.POINTS, 0, this._vertexCount);
         gl.depthMask(true);
 
-        const pinned = this._pinnedPoint ? this._pinnedBuffer : null;
-        const hover = this._selectedIndex >= 0 && (!pinned || this._points[this._selectedIndex] !== this._pinnedPoint)
+        const source = this._photoSource;
+        const pinned = this._pinnedPoint && (source === undefined || this._pinnedPoint.sourceCluster === source) ? this._pinnedBuffer : null;
+        const hover = this._selectedIndex >= 0 && (source === undefined || this._points[this._selectedIndex]?.sourceCluster === source) && (!pinned || this._points[this._selectedIndex] !== this._pinnedPoint)
           ? this._highlightBuffer : null;
         if (hover || pinned) {
           gl.uniform1f(this._uIsHighlightDrawLoc, hover ? 1.0 : 2.0);
