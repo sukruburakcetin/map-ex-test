@@ -132,7 +132,7 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
    * In-flight applyEdits cannot be aborted; confirmation reconciliation still uses
    * the live layer/result/view predicate, exactly as before this extraction.
    */
-  invalidate(): void { this.releaseMarker(); ++this.request; }
+  invalidate(): void { this.originalHeights = undefined; this.releaseMarker(); ++this.request; }
 
   /** Resolve filtered viewer indices to confirmed SDK ObjectIDs; omit unconfirmed points.
    * originalIndex + 1 is a logical ID, while an assigned ObjectID may differ.
@@ -157,12 +157,82 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
       (objectId == null || objectId === confirmed) ? index : -1;
   }
 
+  private originalHeights?: PointCloudFeature[];
+
+  /** Apply a reversible scene-only translation through the same serialized edits as a crop.
+   * Only confirmed IDs in the isolated source participate. Keep unrounded original geometry.
+   */
+  previewHeight(ids?: ReadonlySet<number>, shift = 0, rotate?: (geometry: PointCloudFeature['geometry']) => PointCloudFeature['geometry']): Promise<boolean> {
+    const layer = this.currentLayer, view = this.currentView;
+    if (!layer || !view || layer.destroyed || view.destroyed || this.dependencies.readView() !== view ||
+        view.map !== this.currentMap || !Number.isFinite(shift)) return Promise.resolve(false);
+    if (ids) {
+      if (this.editing || !ids.size) return Promise.resolve(false);
+      if (this.originalHeights && (this.originalHeights.length !== ids.size ||
+          !this.originalHeights.every(p => ids.has(p.attributes.ObjectID)))) return Promise.resolve(false);
+    }
+    if (ids && !this.originalHeights) {
+      const originals: PointCloudFeature[] = [];
+      for (const feature of this.features.values()) {
+        if (ids.has(feature.attributes.ObjectID) && Number.isFinite(feature.geometry?.z)) originals.push(feature);
+      }
+      if (originals.length !== ids.size) return Promise.resolve(false);
+      this.originalHeights = originals;
+    }
+    const originals = this.originalHeights;
+    if (!originals) return Promise.resolve(false);
+    const request = this.beginUpdate();
+    const live = () => this.currentLayer === layer && !layer.destroyed && !view.destroyed &&
+      this.currentView === view && view.map === this.currentMap && this.dependencies.readView() === view;
+    const current = () => request === this.request && live();
+    const write = async (delta: number, transform = false) => {
+      for (let start = 0; start < originals.length; start += 5000) {
+        if (!current()) return false;
+        const chunk = originals.slice(start, start + 5000).map(point => {
+          if (!transform) return point;
+          const geometry = rotate ? rotate(point.geometry) : point.geometry;
+          return { ...point, geometry: { ...geometry, z: geometry.z + delta } };
+        });
+        const { updateFeatureResults } = await this.dependencies.applyEdits(layer, { updateFeatures: chunk });
+        if (!live()) return false;
+        let failed = false;
+        chunk.forEach((point, index) => {
+          const ack = updateFeatureResults?.[index];
+          if (!ack || ack.error || ack.objectId !== point.attributes.ObjectID) failed = true;
+          else this.features.set(point.attributes.originalIndex + 1, point);
+        });
+        if (failed) throw new Error('Incomplete height preview edit');
+        if (start + chunk.length < originals.length) await this.dependencies.yieldEdits();
+      }
+      return current();
+    };
+    const job = this.task.catch(() => {}).then(async () => {
+      try {
+        const ok = await write(shift, !!ids);
+        if (ok && !ids) this.originalHeights = undefined;
+        return ok;
+      } catch {
+        // A partial SDK response can contain both successful and rejected edits.
+        if (current()) {
+          try { if (await write(0)) this.originalHeights = undefined; }
+          catch { if (current()) this.dependencies.onError(new Error('Some point features could not be updated. Retry the cloud display.')); }
+        }
+        return false;
+      } finally {
+        if (current()) this.editing = false;
+      }
+    });
+    this.task = job.then(() => {});
+    return job;
+  }
+
   /** Replace/reuse a layer, then serialize delete/update/add edits in 5,000-point chunks.
    * Confirmation records from a superseded update still reconcile into the same
    * live layer before the newest queued diff runs. Only the newest request may
    * clear busy state, restore lasso feedback, notify errors or show a toast.
    */
   update(input: PointCloudMapUpdate<V, R>): void {
+    this.originalHeights = undefined; // Full updates diff against confirmed (possibly translated) Z values.
     const { view, result, features, renderer: activeRenderer, request: renderRequest, silent } = input;
     // 1. Initialize layer completely EMPTY to prevent UI lockup
     const map = view.map!;

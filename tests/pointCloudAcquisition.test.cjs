@@ -38,9 +38,15 @@ function setup(kind,{state={},complete=null,nearby,barrier,holdNearby=false}={})
  return h;
 }
 // Compare progress content and delivery even when the spinner markup changes.
-function acquisitionTrace(trace) {
+function acquisitionTrace(trace, baseline=false) {
  const content=node=>typeof node==='string'?node:(node.children||[]).map(content).join(' ');
  return feedbackTrace(trace).map(event=>{
+  if(event[0]==='toast' && content(event[1]).includes('Point cloud loaded:')){
+    assert.equal(event[2],baseline?6000:3000);
+    return ['toast','loaded']; // Counts and dimensions checked in pointCloudResult.
+  }
+  if(baseline && event[0]==='toast' && event[2]===5000)
+    return ['toast',event[1],content(event[1]).includes('Auto-follow paused')?6000:8000];
   if(event[0]!=='toast'||event[3]!=='point-cloud-progress')return event;
   const text=content(event[1]).trim().replace(/: /,' ');
   assert.equal(text,'Downloading 3D Point Cloud decoding');
@@ -62,7 +68,7 @@ test('default capture starts directly without a corridor request or context', as
  assert.equal(h.timers.size,0);
 });
 // The original acquisition contract used street scope for manual loads.
-async function compare(run,options){const a=setup('baseline',options),b=setup('working',options);await run(a);await run(b);assert.deepEqual(acquisitionTrace(b.trace),acquisitionTrace(a.trace));assert.deepEqual(b.w.state,a.w.state);assert.deepEqual(b.retained(),a.retained());assert.equal(b.active(),a.active());return {a,b}}
+async function compare(run,options){const a=setup('baseline',options),b=setup('working',options);await run(a);await run(b);assert.deepEqual(acquisitionTrace(b.trace),acquisitionTrace(a.trace,true));assert.deepEqual(b.w.state,a.w.state);assert.deepEqual(b.retained(),a.retained());assert.equal(b.active(),a.active());return {a,b}}
 test('manual success preserves request options, progress, geometry commits, UI order and full result identity',async()=>{await compare(async h=>{const p=h.load(false,true);await flush();assert.equal(h.calls.length,1);h.calls[0].options.onProgress('decoding');const r=result();h.calls[0].resolve(r);await p;assert.equal(h.retained(),r);assert.equal(h.w._nudgeX,0);const n=h.trace.length;h.calls[0].options.onProgress('late');assert.equal(h.trace.length,n);assert.equal(h.timers.size,0)})});
 test('automatic same-cluster commit retains calibration and clears old lasso before replacing points',async()=>{await compare(async h=>{h.retain(result());h.w.state.isLassoMode=true;const p=h.load(true);await flush();h.calls[0].resolve(result('A',{sfmClusterUrl:'cluster?token=2'}));await p;assert.equal(h.w._nudgeX,1);assert(h.trace.some(x=>x[0]==='clearLasso'))})});
 test('ready viewer is updated in place with cropped points and existing highlight/resize order',async()=>{await compare(async h=>{h.w._pointCloudViewerRenderer={ready:true,setHighlight:i=>h.trace.push(['highlight',i]),updatePoints:p=>h.trace.push(['points',p])};h.w.mapillaryViewer={resize:()=>h.trace.push(['resize'])};h.w.state.pointCloudWidth=1;const p=h.load();await flush();h.calls[0].resolve(result());await p;assert(h.trace.some(x=>x[0]==='resize'))})});

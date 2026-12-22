@@ -5,28 +5,20 @@ import * as Icons from '../../components/Icons';
 import type { PointCloudResult } from '../../utils/pointCloudUtils';
 type Toast = (content: React.ReactNode, duration?: number, owner?: 'point-cloud-progress') => void;
 
-/** Preserve loaded counts, crop dimensions, duplicate wording and the 6000 ms success feedback. */
+/** Detailed acquisition diagnostics stay in the cloud summary. */
 export function showPointCloudLoadedFeedback(showToast: Toast, result: PointCloudResult, initialPoints: readonly unknown[], length: number, width: number): void {
-    const totalPoints = result.points.length;
-    const dupes = result.duplicatesRemoved;
-    const visiblePoints = initialPoints.length;
-
-    // Final success toast with dedup stats
     showToast(
-      <span style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
-        <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-          <Icons.Check size={14} color="#37d582" />
-          <b> <OwnedMessage source={"Point cloud loaded:"}/> </b> {result.clusterCount}  <OwnedMessage source={"cluster"}/>{result.clusterCount !== 1 ? "s" : ""}
+      <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+        <Icons.Check size={14} color="#37d582" />
+        <span>
+          <b><OwnedMessage source={"Point cloud loaded:"}/></b>
+          <span className="mly-cloud-counts">
+            <OwnedNumber value={initialPoints.length}/> <OwnedMessage source={"pts visible at"}/> {length}m × {width}m
+            <span className="mly-cloud-total"> · <OwnedNumber value={result.points.length}/> <OwnedMessage source={"pts total"}/></span>
+          </span>
         </span>
-        <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.75)", paddingLeft: "20px" }}>
-          {<OwnedNumber value={totalPoints}/>}  <OwnedMessage source={"pts total"}/> {dupes > 0 ? <OwnedMessage source={" · {value0} dupes removed"} values={{value0:dupes}}/> : ""}
-        </span>
-        <span style={{ fontSize: "11px", color: "rgba(255,255,255,0.6)", paddingLeft: "20px" }}>
-          {<OwnedNumber value={visiblePoints}/>}  <OwnedMessage source={"pts visible at"}/> {length}m × {width}m
-        </span>
-        <span style={{ fontSize: "10px", color: "rgba(255,255,255,0.5)", paddingLeft: "20px" }}> <OwnedMessage source={"Use T, F, G, H, R, V to align or use calibration panel."}/> </span>
       </span>,
-      6000,
+      3000,
     );
 }
 

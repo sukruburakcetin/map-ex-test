@@ -24,6 +24,20 @@ function setup(kind,{batched=false}={}){
 }
 function compare(run,options){const a=setup('baseline',options),b=setup('working',options);run(a);run(b);const expected=feedbackTrace(a.trace);
 for(const event of expected){
+ if(event[0]==='toast' && event[2]===6000){
+   const titleAndCounts=event[1].children;
+   const [heading,total,visible]=titleAndCounts;
+   const actual=feedbackTrace(b.trace)[expected.indexOf(event)];
+   assert.equal(actual[2],3000);
+   const [icon,body]=actual[1].children;
+   assert.deepEqual(icon,heading.children[0]);
+   assert.equal(body.children[0].children[0],'Point cloud loaded:');
+   const counts=body.children[1];
+   assert.equal(counts.props.className,'mly-cloud-counts');
+   assert.equal(counts.children[0],visible.children[0]);
+   assert.equal(counts.children[1].children[0],'· '+total.children[0].split(' pts total')[0]+' pts total');
+   event[1]=actual[1];event[2]=3000;
+ }
  const spinner=event[0]==='toast' && event[3]==='point-cloud-progress' && event[1].children[0];
  if(spinner){
    const body=event[1],caption=body.children[1],title=caption.children[0];
@@ -51,5 +65,5 @@ test('partial result reports after success feedback without resetting failure hi
 test('complete result resets failure history after finish/success and clears pause',()=>{compare(h=>{h.apply();assert.deepEqual(h.trace.slice(-2).map(x=>x[0]),['resetFailures','state']);assert.equal(h.w.state.pointCloudAutoPaused,false)})});
 test('batched state preserves synchronous retention, map/viewer and old-state reads',()=>{compare(h=>{h.w.state.pointCloudLength=0;h.apply();assert.strictEqual(h.w._pointCloudAcquisition.result,h.result);assert(h.trace.some(x=>x[0]==='rings'&&x[1]===75));h.flush();assert.equal(h.w.state.pointCloudVisible,true)},{batched:true})});
 test('progress text/duration/owner match for manual and automatic loads',()=>{for(const automatic of [false,true])compare(h=>{h.session.automatic=automatic;h.w.showPointCloudProgress('700 / 10000',h.session);assert.equal(h.trace[0][2],15000);assert.equal(h.trace[0][3],'point-cloud-progress')})});
-test('success feedback preserves cluster pluralization, duplicates, counts and 6000ms duration',()=>{for(const count of [1,2])for(const duplicates of [0,4])compare(h=>{h.result.clusterCount=count;h.result.duplicatesRemoved=duplicates;h.apply();assert.equal(h.trace.find(x=>x[0]==='toast')[2],6000)})});
+test('compact success shows visible and total counts for 3000ms',()=>{for(const count of [1,2])for(const duplicates of [0,4])compare(h=>{h.result.clusterCount=count;h.result.duplicatesRemoved=duplicates;h.apply();assert(h.trace.some(x=>x[0]==='toast'))})});
 test('empty/frozen source retains original floor behavior and never mutates point order',()=>{for(const empty of [false,true])compare(h=>{if(empty)h.result.points=[];const points=h.result.points;const before=structuredClone(points);points.forEach(Object.freeze);Object.freeze(points);h.apply();assert.deepEqual(points,before);if(empty)assert.equal(h.w._baseAlt,undefined)})});

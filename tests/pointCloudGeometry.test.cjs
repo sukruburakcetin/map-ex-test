@@ -31,7 +31,16 @@ function setup(kind,{points=[at(0,0),at(8,12)],lon=0,lat=0,state={},batched=fals
  w.ensurePointCloudMapLayerOwner=()=>({beginUpdate(){trace.push(['beginUpdate']);return 1},update(properties){trace.push(['mapUpdate',properties]);w.lastMap=properties}});
  return {kind,w,r,trace,render:()=>w.renderPointCloudMapLayer(true),commit:(automatic=false,next=r)=>w.acceptPointCloudResult(next,{imageId:'A',sequenceImages:w.state.sequenceImages,automatic,finishProgress:()=>trace.push(['finishProgress'])})};
 }
-function compare(run,options){const a=setup('baseline',options),b=setup('working',options);run(a);run(b);assert.deepEqual(feedbackTrace(b.trace),feedbackTrace(a.trace));assert.deepEqual(b.w.state,a.w.state);assert.equal(b.w._baseAlt,a.w._baseAlt);return {a,b}}
+// Compare ordering and the crop text against the original detailed notification.
+function geometryTrace(trace, baseline) {
+ return feedbackTrace(trace).map(event=>{
+   if(event[0]!=='toast')return event;
+   assert.equal(event[2],baseline?6000:3000);
+   const rows=event[1].children;
+   return ['toast',baseline?rows[2].children[0]:rows[1].children[1].children[0]];
+ });
+}
+function compare(run,options){const a=setup('baseline',options),b=setup('working',options);run(a);run(b);assert.deepEqual(geometryTrace(b.trace,false),geometryTrace(a.trace,true));assert.deepEqual(b.w.state,a.w.state);assert.equal(b.w._baseAlt,a.w._baseAlt);return {a,b}}
 test('map features preserve RGB/elevation properties, raw distance, shifted placement and stable indices',()=>{for(const pointCloudColorMode of ['rgb','elevation'])compare(h=>{h.render();const f=h.w.lastMap.features;assert.equal(f[0].attributes.originalIndex,0);assert.notEqual(f[0].attributes.distanceFromCamera,0);assert.equal(f[0].geometry.z,2.4)},{state:{pointCloudColorMode}})});
 test('initial commit preserves extents, floor, calibration retention, map/viewer order and result identity',()=>{for(const automatic of [false,true])compare(h=>{const p=h.r.points;h.commit(automatic);assert.equal(h.w._pointCloudAcquisition.result,h.r);assert.equal(h.r.points,p);assert.equal(h.w._filteredPointCloudPoints[0],p[0]);assert.equal(h.w._nudgeX,automatic?1.2:0)})});
 test('initial camera fallback uses map position then computed position when frame is absent',()=>{for(const fallback of ['map','computed'])compare(h=>{h.w.state.sequenceImages=[];if(fallback==='computed')delete h.r.mapImageLocation;h.commit();assert.equal(h.w._cameraLon,0);assert.equal(h.w._cameraLat,0)})});

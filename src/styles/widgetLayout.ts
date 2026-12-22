@@ -43,16 +43,16 @@ export const viewerWorkspace: CSSProperties = {
 
 const baseToastStyle: CSSProperties = {
     position: "absolute",
-    bottom: "40px",
+    pointerEvents: "none",
     left: "50%",
     transform: "translateX(-50%)",
-    background: "rgba(20, 20, 30, 0.85)",
+    background: "var(--mly-theme-panel, #10251e)",
     backdropFilter: "blur(12px)",
     WebkitBackdropFilter: "blur(12px)",
-    border: "1px solid rgba(255,255,255,0.15)",
+    border: "1px solid var(--mly-theme-border, #648b73)",
     borderRadius: "12px",
     padding: "clamp(6px, 1.5cqw, 8px) clamp(12px, 3cqw, 16px)",
-    color: "#fff",
+    color: "var(--mly-theme-text, #fff)",
     fontSize: "clamp(9px, 2.2cqw, 11px)",
     fontWeight: 500,
     zIndex: 99999,
@@ -73,13 +73,34 @@ export const toastContainer: CSSProperties = {
   boxSizing: "border-box",
 };
 
-export const loadingToastContainer: CSSProperties = {
-  ...toastContainer,
-  top: 12,
-  bottom: "auto",
-};
+// Reserve the lower navigation area without tracking moving SDK arrows.
+export const toastRules = `
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) > .mly-toast {
+  bottom: clamp(130px, 90px + 10cqh, 180px);
+  line-height: 1.35;
+}
+.mly-toast .mly-cloud-counts { display: block; margin-top: 2px; opacity: .88 }
+.mly-toast [style*="animation: spin"] { border-top-color: currentColor !important }
+@container mly-viewer-pane (height < 600px) {
+  :is(.mly-viewer-workspace, .mly-fullscreen-imagery) > .mly-toast { bottom: calc(70px + 40cqh / 3) }
+}
+@container mly-viewer-pane (height < 450px) {
+  :is(.mly-viewer-workspace, .mly-fullscreen-imagery) > .mly-toast { top: 26cqh; bottom: auto }
+}
+@container mly-viewer-pane (height < 450px) or (width < 460px) {
+  .mly-toast .mly-cloud-total { display: none }
+  .mly-toast .mly-cloud-counts { display: inline; margin-inline-start: .4em }
+}
+@container mly-viewer-pane (height < 300px) {
+  :is(.mly-viewer-workspace, .mly-fullscreen-imagery) > .mly-toast { top: 50%; translate: 0 -50% }
+}
+@container mly-viewer-pane (height < 300px) or (width < 300px) {
+  .mly-toast .mly-cloud-counts { display: none }
+}
+`;
 
 export const toastCancel: CSSProperties = {
+  pointerEvents: "auto",
   flex: "0 0 auto",
   maxWidth: "45%",
   minHeight: 30,

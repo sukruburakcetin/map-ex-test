@@ -142,3 +142,120 @@ export function preparePointCloudMapGeometry(result: PointCloudResult, input: Po
   });
   return { features, colors: Array.from(uniqueColors) };
 }
+
+export interface SourceOrientation {
+  range: number;
+  cells: number;
+  support: number;
+  source?: number[];
+  scene?: number[];
+  matchedSource?: number[];
+  terrainCells?: number;
+  camera?: { matched: number; pitch?: number; consistent: boolean };
+  eligiblePitch?: number;
+}
+
+/** Diagnostic only. Sample the lower envelope of occupied cells, never adjust geometry.
+ * Report forward/right grades as angles. A coherent plane can also be a roof or wall.
+ */
+export function inspectSourceOrientation(points: readonly PointCloudPoint[], source: number,
+  lon: number, lat: number, bearing: number, terrain: (lon: number, lat: number) => number | undefined
+): SourceOrientation | undefined {
+  const { sinB, cosB } = pointCloudCorridorBasis(bearing);
+  const eastScale = 111320 * Math.cos(lat * Math.PI / 180);
+  type Sample = { x: number; y: number; z: number; lon: number; lat: number };
+  const sample: Sample[] = [];
+  let count = 0, low = Infinity, high = -Infinity, seed = 12345;
+  const random = () => (seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 4294967296;
+  for (const p of points) {
+    if (p.sourceCluster !== source || !Number.isFinite(p.alt) || !Number.isFinite(p.lon) || !Number.isFinite(p.lat)) continue;
+    low = Math.min(low, p.alt); high = Math.max(high, p.alt);
+    const index = ++count <= 2048 ? count - 1 : Math.floor(random() * count);
+    if (index >= 2048) continue;
+    const east = (p.lon - lon) * eastScale, north = (p.lat - lat) * 111320;
+    sample[index] = { x: east * sinB + north * cosB, y: east * cosB - north * sinB, z: p.alt, lon: p.lon, lat: p.lat };
+  }
+  if (!count) return;
+  const bins = new Map<number, Sample[]>();
+  const xs = sample.map(p => p.x), ys = sample.map(p => p.y);
+  const x0 = Math.min(...xs), y0 = Math.min(...ys);
+  const dx = Math.max(1, (Math.max(...xs) - x0) / 12), dy = Math.max(1, (Math.max(...ys) - y0) / 8);
+  for (const p of sample) {
+    const cell = Math.min(11, Math.floor((p.x - x0) / dx)) * 8 + Math.min(7, Math.floor((p.y - y0) / dy));
+    if (!bins.has(cell)) bins.set(cell, []);
+    bins.get(cell)!.push(p);
+  }
+  const cells = Array.from(bins.values(), bin => bin.sort((a,b) => a.z - b.z)[Math.floor(bin.length * .15)]);
+  const report: SourceOrientation = { range: high - low, cells: cells.length, support: 0 };
+  if (cells.length < 10 || count < 30) return report;
+  // Bounded deterministic plane consensus with a 0.75 m vertical tolerance.
+  const pick = () => cells[Math.floor(random() * cells.length)];
+  let best: Sample[] = [];
+  for (let trial = 0; trial < 128; trial++) {
+    const a = pick(), b = pick(), c = pick();
+    const u = b.x-a.x, v = b.y-a.y, w = c.x-a.x, t = c.y-a.y;
+    const det = u*t-v*w;
+    if (Math.abs(det) < 2) continue;
+    const m = ((b.z-a.z)*t-(c.z-a.z)*v)/det, n = ((c.z-a.z)*u-(b.z-a.z)*w)/det;
+    const group = cells.filter(p => Math.abs(p.z-a.z-m*(p.x-a.x)-n*(p.y-a.y)) <= .75);
+    if (group.length > best.length) best = group;
+  }
+  report.support = best.length;
+  if (best.length < 8 || best.length < cells.length * .55) return report;
+  function angles(z: number[], subset = best) {
+    const meanX = subset.reduce((s,p) => s+p.x,0)/subset.length;
+    const meanY = subset.reduce((s,p) => s+p.y,0)/subset.length;
+    let xx=0, xy=0, yy=0, xz=0, yz=0;
+    subset.forEach((p,i) => {
+      const x = p.x-meanX, y = p.y-meanY;
+      xx+=x*x; xy+=x*y; yy+=y*y; xz+=x*z[i]; yz+=y*z[i];
+    });
+    const d = xx*yy-xy*xy;
+    // Reject narrow or collinear support with inadequate cross-axis spread.
+    if (d <= subset.length * (xx + yy)) return;
+    return [(xz*yy-yz*xy)/d, (yz*xx-xz*xy)/d].map(s => Math.atan(s)*180/Math.PI);
+  }
+  report.source = angles(best.map(p => p.z));
+  if (!report.source) return report;
+  // Compare identical, spatially distributed cells when terrain coverage is partial.
+  const covered: Sample[] = [], combined: number[] = [];
+  for (const p of best) {
+    const ground = terrain(p.lon,p.lat);
+    if (ground === undefined || !Number.isFinite(ground)) continue;
+    covered.push(p);
+    combined.push(p.z + ground);
+  }
+  report.terrainCells = covered.length;
+  if (covered.length >= 8 && covered.length >= best.length * .6) {
+    report.scene = angles(combined, covered);
+    if (report.scene) report.matchedSource = angles(covered.map(p=>p.z), covered);
+  }
+  return report;
+}
+
+/** Only offer a reversible hypothesis when the camera path corroborates a steep surface.
+ * Neither estimate independently proves that the actual road is level. */
+export function supportedPitch(report: SourceOrientation): number | undefined {
+  const pitch = report.source?.[0], path = report.camera;
+  if (!path?.consistent || path.pitch === undefined || pitch === undefined ||
+      report.support < 16 || report.support < .75*report.cells ||
+      Math.abs(pitch)<10 || Math.abs(pitch)>55 || Math.abs(path.pitch-pitch)>4) return;
+  return pitch;
+}
+
+/** Rigid rotation in the local forward/up plane. Right coordinate is unchanged.
+ * The pivot is the original low-height plane at the calibrated camera position. */
+export function pitchTransform(lon: number, lat: number, pivot: number, bearing: number, pitch: number) {
+  const { sinB, cosB } = pointCloudCorridorBasis(bearing);
+  const scale = 111320*Math.cos(lat*Math.PI/180);
+  const angle = pitch*Math.PI/180, c=Math.cos(angle), s=Math.sin(angle);
+  return (point: { longitude: number; latitude: number; z: number }) => {
+    const x = (point.longitude-lon)*scale, y=(point.latitude-lat)*111320;
+    const f=x*sinB+y*cosB, up=point.z-pivot;
+    const delta = f*(c-1)+up*s;
+    const longitude=point.longitude+delta*sinB/scale, latitude=point.latitude+delta*cosB/111320;
+    const z=pivot+up*c-f*s;
+    if (![longitude,latitude,z].every(Number.isFinite)) throw new Error('Invalid local rotation');
+    return {...point,longitude,latitude,z};
+  };
+}

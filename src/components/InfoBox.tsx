@@ -32,9 +32,9 @@ import { infoPanelShellStyle, infoControlsViewportStyle, infoStatusCardStyle, in
 
 /** Extra-time presets are owned by features/routing/RouteControls.tsx. */
 
-type CloudToolPage = 'cloud-area' | 'cloud-focus' | 'cloud-tools' | 'cloud-settings';
+type CloudToolPage = 'cloud-sources' | 'cloud-area' | 'cloud-focus' | 'cloud-tools' | 'cloud-settings';
 const isCloudToolPage = (page: InfoBoxPage): page is CloudToolPage =>
-  page === 'cloud-area' || page === 'cloud-focus' || page === 'cloud-tools' || page === 'cloud-settings';
+  page === 'cloud-sources' || page === 'cloud-area' || page === 'cloud-focus' || page === 'cloud-tools' || page === 'cloud-settings';
 
 type InfoBoxPage = 'home' | 'details' | 'coverage' | 'route' | 'cloud' | CloudToolPage | 'scene' | ImageInformationPage;
 
@@ -61,6 +61,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
   private taskBackRef = React.createRef<HTMLButtonElement>();
   private pageScroll: Partial<Record<InfoBoxPage, number>> = {};
   private showPage = (page: InfoBoxPage, returnTo?: InfoBoxPage, revealPanel = false) => {
+    if (this.state.page === 'cloud-sources' && page !== 'cloud-sources') this.props.onPreviewSourceHeight?.(true);
     if (this.state.page === 'cloud-tools' && page !== 'cloud-tools' && this.props.lassoDepthPicking) {
       this.props.onToggleLassoDepthPick?.();
     }
@@ -183,6 +184,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       return;
     }
     if (isCloudToolPage(this.state.page) && (!this.props.pointCloudVisible ||
+      (this.state.page === 'cloud-sources' && (!this.props.pointCloudCatalog || this.props.pointCloudPrevious || this.props.pointCloudLoading)) ||
       (this.state.page === 'cloud-focus' && !this.props.onFocusPointCloudScene))) {
       this.showPage('cloud', this.state.page);
       return;
@@ -375,6 +377,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     const lassoDepth = pointCloudVisible && isLassoMode && !this.props.pointCloudPrevious ? this.props.lassoDepth : undefined;
     let { page } = this.state;
     if (isCloudToolPage(page) && (!pointCloudVisible || (page === 'cloud-focus' && !this.props.onFocusPointCloudScene))) page = 'cloud';
+    if (page === 'cloud-sources' && (!this.props.pointCloudCatalog || this.props.pointCloudPrevious || this.props.pointCloudLoading)) page = 'cloud';
     if (page === 'route' && !canPlanRoute) page = 'coverage';
     if ((page === 'details' && !hasDetails) || (page === 'coverage' && !hasCoverage) || (page === 'cloud' && !hasCloud) || (page === 'scene' && !hasScene)) page = 'home';
     const isImageInformationPage = (target: InfoBoxPage): target is ImageInformationPage =>
@@ -388,6 +391,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       coverage: this.context.t('uiStreetCoverage'),
       route: this.context.t('appPlanRoute'),
       cloud: this.context.t('appInfoPointCloud'),
+      'cloud-sources': this.context.owned('Inspect sources'),
       'cloud-area': this.context.owned('Visible Area'),
       'cloud-focus': this.context.owned('Focus'),
       'cloud-tools': this.context.owned('Tools'),
@@ -641,14 +645,18 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
             </details>
           </section>}
 
-          {page === 'cloud' && (
+          {(page === 'cloud' || page === 'cloud-sources') && (
             <section className="mly-task-content mly-info-section mly-info-point-cloud" aria-label={labels.cloud}>
               {this.props.pointCloudSummary && <PointCloudStatus pointCloudSummary={this.props.pointCloudSummary} pointCloudIncomplete={this.props.pointCloudIncomplete} pointCloudPrevious={this.props.pointCloudPrevious} pointCloudLoading={this.props.pointCloudLoading} pointCloudAutoPaused={this.props.pointCloudAutoPaused} onRetryPointCloud={this.props.onRetryPointCloud} pointCloudScope={this.props.pointCloudScope} pointCloudSourceImageId={this.props.pointCloudSourceImageId}
                 onExpandPointCloud={this.props.onExpandPointCloud} onCapturePointCloud={this.props.onCapturePointCloud} onFindNearbyPointCloud={this.props.onFindNearbyPointCloud}
+                inspectSourceOrientation={this.props.inspectSourceOrientation} inspect={page === 'cloud-sources'} onPreviewSourceHeight={this.props.onPreviewSourceHeight}
+                pointCloudCorridorPointCount={this.props.pointCloudCorridorPointCount}
                 pointCloudCatalog={this.props.pointCloudCatalog} onLoadRemainingPointCloud={this.props.onLoadRemainingPointCloud}
+                pointCloudSceneFocus={this.props.pointCloudSceneFocus} onClearPointCloudSceneFocus={this.props.onClearPointCloudSceneFocus}
                 onFocusPointCloudCluster={this.props.onFocusPointCloudCluster} />}
-              {pointCloudVisible && <>
+              {pointCloudVisible && page === 'cloud' && <>
                 <nav className="mly-task-list mly-cloud-navigation" aria-label={labels.cloud}>
+                  {this.props.pointCloudCatalog && !this.props.pointCloudPrevious && !this.props.pointCloudLoading && taskButton('cloud-sources')}
                   {taskButton('cloud-area')}
                   {!!this.props.onFocusPointCloudScene && taskButton('cloud-focus')}
                   {taskButton('cloud-tools', activeCloudTool)}

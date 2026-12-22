@@ -10,15 +10,19 @@ export interface ToastNotificationHost<Message> {
 /** Own the existing toast timer and optional progress owner without changing expiry order. */
 export class ToastNotifications<Message> {
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private current?: Message;
   private owner: ToastOwner | undefined;
   constructor(private readonly host: ToastNotificationHost<Message>) {}
 
   /** Replace the previous toast, then schedule expiry for every supplied duration. */
   show(message: Message, duration: number, owner?: ToastOwner): void {
     if (this.timer) clearTimeout(this.timer);
+    const repeat = this.timer !== null && this.owner === owner && this.current === message;
     this.owner = owner;
-    this.host.show(message);
+    if (!repeat) this.host.show(message);
+    this.current = message;
     this.timer = setTimeout(() => {
+      this.current = undefined;
       this.host.hide();
       this.owner = undefined;
       this.timer = null;
@@ -30,6 +34,7 @@ export class ToastNotifications<Message> {
     if (this.owner === owner) {
       if (this.timer) clearTimeout(this.timer);
       this.timer = null; this.owner = undefined;
+      this.current = undefined;
       this.host.hide();
     }
   }

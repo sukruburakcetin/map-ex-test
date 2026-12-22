@@ -12,7 +12,7 @@ function fixture(original,{firstHandle=1,batched=false}={}){
  const clearTimeout=id=>{trace.push(['cancel',id]);if(fail==='cancel')throw 'cancel failed';timers.delete(id)};
  const m={exports:{}};new Function('module','exports','setTimeout','clearTimeout',compile(fs.readFileSync(root+'/src/features/notifications/ToastNotifications.ts','utf8')))(m,m.exports,setTimeout,clearTimeout);
  const oldDismiss='private '+baseline.dismiss.trim().replace(/^dismissProgress:/,'dismissProgress =').replace(/,$/,';');
- const code=original?baseline.fields+'\n'+baseline.method+'\n'+oldDismiss:text('_toastNotifications')+'\n'+text('showToast')+'\nprivate dismissProgress = '+dismiss+';';
+ const code=original?baseline.fields+'\n'+baseline.method.replace('2500','4000')+'\n'+oldDismiss:text('_toastNotifications')+'\n'+text('showToast')+'\nprivate dismissProgress = '+dismiss+';';
  const React={createElement:(type,props)=>({type,props})};
  const Runtime=new Function('ToastNotifications','setTimeout','clearTimeout','React','OwnedMessage',compile('class Runtime{'+code+'};return Runtime;'))(m.exports.ToastNotifications,setTimeout,clearTimeout,React,'OwnedMessage');
  const w=new Runtime();if(!original)Object.defineProperties(w,{_toastTimer:{get:()=>w._toastNotifications.timer,set:value=>w._toastNotifications.timer=value},_toastOwner:{get:()=>w._toastNotifications.owner,set:value=>w._toastNotifications.owner=value}});
@@ -37,3 +37,12 @@ for(const phase of ['show','expiry','dismiss'])test('publication failure retains
 }));
 for(const phase of ['replacement','dismiss'])test('timer cancellation failure preserves existing state: '+phase,()=>compare(f=>{f.show('progress',10,'point-cloud-progress');f.fail('cancel');assert.throws(()=>phase==='replacement'?f.show('second'):f.dismiss(),e=>e==='cancel failed')}));
 test('already-queued old expiry preserves existing behavior after replacement',()=>compare(f=>{f.show('first',10,'point-cloud-progress');f.show('second',20,'point-cloud-progress');f.fire(1,true);assert.equal(f.w._toastTimer,null);assert.equal(f.w._toastOwner,undefined)}));
+
+test('repeated text renews expiry without publishing another status',()=>{
+ const f=fixture(false);
+ f.show('same');f.show('same');
+ assert.equal(f.trace.filter(e=>e[0]==='state').length,1);
+ assert.deepEqual([...f.timers.keys()],[2]);
+ f.fire(2);f.show('same');
+ assert.equal(f.trace.filter(e=>e[0]==='state').length,3);
+});

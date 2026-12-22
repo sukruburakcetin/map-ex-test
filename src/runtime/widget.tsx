@@ -146,7 +146,7 @@ import { nativeCoverageStyle, type CoverageQualityBand } from "../features/cover
 import { nativeHighlightIndex, orderCoverageLayers, replaceNativeCoverage } from "../features/coverage/nativeCoverageLayers";
 import { organizationFilterId } from "../utils/organizationFilter";
 import { OrganizationNameLookup } from "../features/coverage/organizationNameLookup";
-import { enuToWgs84, discoverPointCloudCatalog, clusterKey, loadPointCloud, PointCloudClusterCache, diffPointCloudFeatures, summarizePointCloud, pointCloudDisplayExpression, buildPointCloudPly, buildPointCloudLas } from "../utils/pointCloudUtils";
+import { sourceCameraPath, enuToWgs84, discoverPointCloudCatalog, clusterKey, loadPointCloud, PointCloudClusterCache, diffPointCloudFeatures, summarizePointCloud, pointCloudDisplayExpression, buildPointCloudPly, buildPointCloudLas } from "../utils/pointCloudUtils";
 import { PointCloudAdaptiveDisplay } from '../features/point-cloud/PointCloudAdaptiveDisplay';
 import { NativeTileHighlightCache } from "../features/coverage/NativeTileHighlightCache";
 import { TileSequenceHighlights } from "../features/coverage/TileSequenceHighlights";
@@ -189,7 +189,7 @@ import { CoverageSelectionTargets } from '../features/coverage/CoverageSelection
 import { nativeCoverageOffsetMeters, nativeCoverageSourceFootprint } from '../features/coverage/nativeCoverageAlignment';
 import { nativeImageAnchor } from '../features/coverage/nativeImageAnchor';
 import { NativeCoverageAlignmentDiagnostic } from '../features/coverage/NativeCoverageAlignmentDiagnostic';
-import { pointCloudCorridorBasis, preparePointCloudMapGeometry } from '../features/point-cloud/pointCloudGeometry';
+import { pitchTransform, supportedPitch, inspectSourceOrientation, pointCloudCorridorBasis, preparePointCloudMapGeometry } from '../features/point-cloud/pointCloudGeometry';
 import { pointCloudMapRenderer } from '../features/point-cloud/pointCloudMapPolicy';
 import { LocalNoteCollection } from '../features/field-notes/LocalNoteCollection';
 import { showLocalNotesClearedFeedback } from '../features/field-notes/LocalNoteCollectionFeedback';
@@ -8623,7 +8623,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const paused = this._pointCloudAcquisition.recordIssue(automatic);
     const text = paused ? "Auto-follow paused after 3 problem images. Resume to try again. " + message : message;
     this.setState({ pointCloudAutoPaused: !!paused, pointCloudLoading: false, pointCloudVisible: !!this._pointCloudAcquisition.result, pointCloudPrevious: !!this._pointCloudAcquisition.result && this._pointCloudAcquisition.result.imageId !== this.state.imageId, pointCloudAvailable: undefined, pointCloudIncomplete: true, pointCloudSummary: text });
-    this.showToast(paused ? <OwnedMessage source={"Auto-follow paused after 3 problem images. Use Resume in the cloud status card."} /> : toastMessage, 5000);
+    this.showToast(paused ? <OwnedMessage source={"Auto-follow paused after 3 problem images. Use Resume in the cloud status card."} /> : toastMessage, paused ? 6000 : 8000);
   };
 
   /** Forward load intent; acquisition serializes transport and waits for pending map edits. */
@@ -8680,7 +8680,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (sourceIndex < 0) return;
     const indices: number[] = [];
     this._filteredPointCloudPoints.forEach((point, index) => { if (point.sourceCluster === sourceIndex) indices.push(index); });
-    this.applyPointCloudSceneFocus(this.pointCloudObjectIds(indices), "cluster");
+    // Use the existing corridor selection. Bound sorting cost even for very dense sources.
+    const heights: number[] = [];
+    const stride = Math.max(1, Math.ceil(indices.length / 2048));
+    for (let i = 0; i < indices.length; i += stride) {
+      const z = this._filteredPointCloudPoints[indices[i]].alt - this._baseAlt + this._nudgeZ;
+      if (Number.isFinite(z)) heights.push(z);
+    }
+    heights.sort((a, b) => a - b);
+    const lowHeight = heights.length >= 20 ? heights[Math.floor(heights.length * 0.05)] : undefined;
+    this.applyPointCloudSceneFocus(this.pointCloudObjectIds(indices), "cluster", key, lowHeight);
   };
 
   /** Forward guarded acquisition progress with the original toast owner and duration. */
@@ -8705,7 +8714,95 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   private _pointCloudFocusExpression?: string;
 
+  private sourceHeightPreview?: { focus: string };
+  private restoreSourceHeight = () => {
+    if (!this.sourceHeightPreview) return;
+    this.sourceHeightPreview = undefined;
+    void this._pointCloudMapLayer?.previewHeight();
+  };
+
+  private inspectSource = (key: string) => {
+    const result = this._pointCloudAcquisition.result;
+    const view = this.state.jimuMapView?.view;
+    if (!result || result.imageId !== this.state.imageId || this.state.pointCloudLoading ||
+        this.state.pointCloudPrevious || this.state.pointCloudSceneFocus?.clusterKey !== key ||
+        view?.type !== "3d" || view.destroyed) return;
+    const index = result.reconstructions?.findIndex(entry => entry.key === key) ?? -1;
+    if (index < 0) return;
+    const sampler = (view as unknown as { groundView?: { elevationSampler?: { queryElevation(point: __esri.Point): __esri.Point; noDataValue?: number } } }).groundView?.elevationSampler;
+    const east = this._nudgeX / (111320 * Math.cos(this._cameraLat * Math.PI / 180));
+    const report = inspectSourceOrientation(this._filteredPointCloudPoints, index, this._cameraLon, this._cameraLat,
+      this.getStreetBearing(), (lon, lat) => {
+        if (!sampler || !this.ArcGISModules?.Point) return;
+        const sr = view.spatialReference;
+        if (!sr?.isWebMercator && !sr?.isWGS84) return;
+        const x = lon + east, y = lat + this._nudgeY / 111320;
+        try {
+          const xy = sr.isWebMercator ? lonLatToWebMercator(x,y) : { x, y };
+          const ground = sampler.queryElevation(new this.ArcGISModules.Point({ ...xy, spatialReference: sr }));
+          return ground && ground.z !== sampler.noDataValue ? ground.z : undefined;
+        } catch { return; }
+      });
+    if (report) {
+      const sequence = this._pointCloudSequenceContext?.imageId === result.imageId
+        ? this._pointCloudSequenceContext.points : this.state.sequenceImages;
+      const records = result.primaryPoseSample?.key === key ? result.primaryPoseSample.records : this._pointCloudCache.get(key);
+      report.camera = sourceCameraPath(records, sequence ?? [], result.imageId,
+        result.computedImageLocation, this.getStreetBearing());
+      report.eligiblePitch = supportedPitch(report);
+    }
+    return report;
+  };
+
+  private previewSourceHeight = (restoreOnly = false, togglePitch = false) => {
+    const focus = this.state.pointCloudSceneFocus;
+    const owner = this._pointCloudMapLayer;
+    const pitch = togglePitch ? !focus?.pitchPreview : !!focus?.pitchPreview;
+    const height = togglePitch ? !!focus?.heightPreview : !focus?.heightPreview;
+    if (this.sourceHeightPreview && (restoreOnly || (!pitch && !height) || !focus?.preview)) {
+      this.restoreSourceHeight();
+      if (focus?.preview) this.setState({ pointCloudSceneFocus: { ...focus, preview: false, pitchPreview: false, heightPreview: false } });
+      return;
+    }
+    if (restoreOnly || focus?.mode !== "cluster" || !focus.clusterKey || focus.lowHeight === undefined ||
+        !Number.isFinite(focus.lowHeight) || !owner?.layer || owner.updating ||
+        owner.view !== this.state.jimuMapView?.view || this.state.pointCloudPrevious || this.state.pointCloudLoading) return;
+    const result = this._pointCloudAcquisition.result;
+    if (!result || result.imageId !== this.state.imageId) return;
+    const source = result.reconstructions?.findIndex(entry => entry.key === focus.clusterKey) ?? -1;
+    if (source < 0) return;
+    const indices: number[] = [];
+    this._filteredPointCloudPoints.forEach((p, i) => { if (p.sourceCluster === source) indices.push(i); });
+    const ids = new Set(owner.objectIds(indices));
+    if (!ids.size || ids.size !== focus.count) {
+      this.showToast(this._owned("Wait for the current point cloud to finish drawing."), 3500);
+      return;
+    }
+    const tilt = pitch ? this.inspectSource(focus.clusterKey)?.eligiblePitch : undefined;
+    if (pitch && tilt === undefined) {
+      this.showToast(this._owned("No reliable plane"), 3500);
+      return;
+    }
+    const rotate = tilt === undefined ? undefined : pitchTransform(
+      this._cameraLon + this._nudgeX / (111320*Math.cos(this._cameraLat*Math.PI/180)),
+      this._cameraLat + this._nudgeY / 111320, focus.lowHeight, this.getStreetBearing(), tilt);
+    const ticket = this.sourceHeightPreview = { focus: focus.clusterKey };
+    void owner.previewHeight(ids, height ? -focus.lowHeight : 0, rotate).then(applied => {
+      if (this.sourceHeightPreview !== ticket) return;
+      if (!applied || owner !== this._pointCloudMapLayer || result !== this._pointCloudAcquisition.result ||
+          this.state.pointCloudSceneFocus?.clusterKey !== ticket.focus || this.state.pointCloudPrevious) {
+        this.restoreSourceHeight();
+        if (focus.preview && this.state.pointCloudSceneFocus === focus && !this._startupDisposed)
+          this.setState({pointCloudSceneFocus: {...focus, preview:false, heightPreview:false, pitchPreview:false}});
+        if (!applied && !this._startupDisposed) this.showToast(this._owned("Failed") + " · " + this._t("uiRetry"), 4000);
+        return;
+      }
+      this.setState({ pointCloudSceneFocus: { ...focus, preview: true, pitchPreview: pitch, heightPreview: height } });
+    });
+  };
+
   private clearPointCloudSceneFocus = () => {
+    this.restoreSourceHeight();
     if (!this._pointCloudFocusExpression) return;
     this._pointCloudFocusExpression = undefined;
     this.setState({ pointCloudSceneFocus: undefined });
@@ -8735,14 +8832,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     this.applyPointCloudSceneFocus(ids, mode);
   };
 
-  private applyPointCloudSceneFocus(ids: number[], mode: "photo" | "selection" | "cluster") {
+  private applyPointCloudSceneFocus(ids: number[], mode: "photo" | "selection" | "cluster", clusterKey?: string, lowHeight?: number) {
     const expression = pointCloudFocusExpression(ids);
     if (!expression) {
       this.showToast(this._owned(mode === "photo" ? "No reconstructed points in this photo view." : mode === "cluster" ? "No points from this reconstruction in the current corridor." : "No reconstructed points selected."), 3500);
       return;
     }
+    this.restoreSourceHeight();
     this._pointCloudFocusExpression = expression;
-    this.setState({ pointCloudSceneFocus: { mode, count: ids.length } });
+    this.setState({ pointCloudSceneFocus: { mode, count: ids.length, ...(clusterKey ? { clusterKey, lowHeight } : {}) } });
     this.updatePointCloudDisplay();
   }
 
@@ -8859,7 +8957,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           if (!visible) this._pointCloudMapLayer?.clearHover();
         });
         return {
-          show: geometry => { graphic.geometry = geometry; graphic.visible = true; },
+          show: geometry => { if (overlay.elevationInfo.offset !== cloud.elevationInfo.offset) overlay.elevationInfo.offset = cloud.elevationInfo.offset; graphic.geometry = geometry; graphic.visible = true; },
           hide: () => { graphic.visible = false; },
           destroy: () => {
             visibility?.remove();
@@ -11620,9 +11718,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   /**
    * Displays a temporary toast notification.
    * @param message - React node content to display inside the toast
-   * @param duration - Time in milliseconds before the toast disappears (default: 2500ms)
+   * @param duration - Time in milliseconds before the toast disappears (default: 4000ms)
    */
-  private showToast(message: React.ReactNode, duration: number = 2500, owner?: "point-cloud-progress") {
+  private showToast(message: React.ReactNode, duration: number = 4000, owner?: "point-cloud-progress") {
     this._toastNotifications.show(message, duration, owner);
   }
   /** Center on the matching sequence frame, retaining minimum zoom, animation and feedback. */
@@ -11994,7 +12092,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const appearanceStyle = appearance.widgetThemeStyles[widgetTheme];
 
     // This is the viewer container. It will be placed either in normal widget or fullscreen portal.
-    const viewerArea = (
+    const viewerSurface = (
       <ViewerSurface viewerRef={this.viewerContainer} measurementRef={this.measureLabelRef}
         t={this._t} imageId={this.state.imageId} isLoading={this.state.isLoading}
         turboLoading={this.state.turboLoading} featuresLoading={this.state.featuresLoading}
@@ -12082,6 +12180,21 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           onRetryAssociated={() => { const location = this.state.selectedFeatureLocation; const id = this.state.selectedFeatureMetadata?.id; if (location && id) void this.fetchAlternateImages(id, location.lat, location.lon); }} />}
       </ViewerSurface>
     );
+    const viewerArea = (
+      <React.Fragment>
+        {viewerSurface}
+        <style>{widgetLayout.toastRules}</style>
+        {this.state.pointCloudLoading ? (
+          <PointCloudProgressToast cancelLabel={this._t('uiCancel')} onCancel={this.togglePointCloud}>
+            {this.state.toastMessage || <OwnedMessage source={"Loading point cloud…"} />}
+          </PointCloudProgressToast>
+        ) : this.state.toastMessage && (
+          <div className="mly-toast" role="status" aria-atomic="true" style={widgetLayout.toastContainer}>
+            <div style={widgetLayout.toastMessage}>{this.state.toastMessage}</div>
+          </div>
+        )}
+      </React.Fragment>
+    );
 
     /**
      * NORMAL MODE BLOCK (inside widget bounds)
@@ -12136,16 +12249,6 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         <div ref={this.setProfileFlowHost} className="mly-profile-flow-dock" style={widgetLayout.profileFlowDock} />
         <div className="mly-viewer-workspace" style={widgetLayout.viewerWorkspace}>
           {viewerArea}
-
-          {this.state.pointCloudLoading ? (
-            <PointCloudProgressToast cancelLabel={this._t('uiCancel')} onCancel={this.togglePointCloud}>
-              {this.state.toastMessage || <OwnedMessage source={"Loading point cloud…"} />}
-            </PointCloudProgressToast>
-          ) : this.state.toastMessage && (
-            <div style={this.state.isLoading ? widgetLayout.loadingToastContainer : widgetLayout.toastContainer}>
-              <div style={widgetLayout.toastMessage}>{this.state.toastMessage}</div>
-            </div>
-          )}
 
           <FieldNotesOverlay state={this.state} settings={this.props.config} appearanceStyle={appearanceStyle}
             detectionActions={{
@@ -12250,6 +12353,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             pointCloudScope={this._pointCloudAcquisition.result?.scope}
             pointCloudCatalog={this.state.pointCloudCatalog?.imageId === this.state.imageId ? this.state.pointCloudCatalog : undefined}
             onLoadRemainingPointCloud={() => void this.loadPointCloudLayer(false, !!this.state.pointCloudCatalog?.partial, "area")}
+            inspectSourceOrientation={this.inspectSource}
+            onPreviewSourceHeight={this.previewSourceHeight}
             onFocusPointCloudCluster={this.focusPointCloudCluster}
             pointCloudSourceImageId={this._pointCloudAcquisition.result?.sourceImageId}
             onExpandPointCloud={() => void this.loadPointCloudLayer(false, false, "street")}
