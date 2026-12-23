@@ -223,12 +223,12 @@ test('Houston photo alignment works without source focus and restores independen
  const widget=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
  const body=widget.slice(widget.indexOf('  private photoPending ='),widget.indexOf('  private previewSourceHeight ='));
  const make=englishFunction('inspectSourceOrientation','sourceCameraPath','supportedPitch',
-   compile('class Inspector {'+body+'}\nreturn new Inspector();'));
+   compile('class Inspector {'+body.replaceAll('photoAnchorSample(', 'this.localSample(')+'}\nreturn new Inspector();'));
  const calls=[],fit={status:'estimated',confidence:'strong',estimatedAnchorAltitude:14.12,differenceDeg:.23};
  const inspector=make(()=>({source:[.26,.4],cells:91,support:87}),()=>({diagnostics:{identity:{relation:'capture',sourceIsAnchor:true},centerFit:null}}),()=>undefined);
  const view={type:'3d'},sample={status:'sampled',eyeAltitudeApprox:2,eyeAboveFloorApprox:-8.83,sources:[{inspected:true,sampled:855,aboveEye05:8.87}]};
- Object.assign(inspector,{state:{jimuMapView:{view},imageId:'0',pointCloudSceneFocus:{clusterKey:'a'},sequenceImages:frames209},
-  _pointCloudAcquisition:{result:{imageId:'0',reconstructions:[{key:'a'}],computedImageLocation:{lon:0,lat:0}}},
+ Object.assign(inspector,{localSample:geometry.photoAnchorSample,state:{jimuMapView:{view},imageId:'0',pointCloudSceneFocus:{clusterKey:'a'},sequenceImages:frames209},
+  _pointCloudAcquisition:{result:{imageId:'0',points:Array.from({length:100},()=>({sourceCluster:0,alt:10.83,lon:0,lat:0})),reconstructions:[{key:'a'}],computedImageLocation:{lon:0,lat:0}}},
   _pointCloudCache:new Map(),_nudgeX:0,_nudgeY:0,_cameraLat:0,_cameraLon:0,_baseAlt:10.83,getStreetBearing:()=>0,
   _pointCloudViewerRenderer:{inspectProjection:()=>sample,previewPhoto:(i,z)=>{calls.push([i,z]);return ()=>calls.push('restore')}}});
  assert.equal(inspector.inspectSource('a').photoPreview,undefined);
@@ -259,4 +259,47 @@ test('Houston photo alignment works without source focus and restores independen
  withFit.alignPhoto();
  assert.equal(r.photoOffset,undefined);
  assert.equal(withFit.inspectSource('a').photoPreview,undefined);
+});
+
+test('Full cloud alignment uses the same local surface regardless of far geometry and nearby source density',()=>{
+ const anchor=Array.from({length:855},(_,i)=>({sourceCluster:0,lon:(i%19-9)*2/111320,lat:(Math.floor(i/19)-22)*1.7/111320,alt:10.83}));
+ const full=anchor.concat(Array(250000).fill({sourceCluster:1,lon:0,lat:0,alt:28}),
+   Array(6564).fill({sourceCluster:0,lon:0,lat:200/111320,alt:99}));
+ const local=geometry.photoAnchorSample(full,0,0,0,0);
+ assert.equal(full.length,257419);
+ assert.deepEqual(local,anchor);
+ assert.equal(local,geometry.photoAnchorSample(full,0,0,0,0));
+ const report=geometry.inspectSourceOrientation(local,0,0,0,0,()=>undefined);
+ assert.equal(report.support,report.cells);
+ assert.ok(report.support>=16 && Math.abs(report.source[0])<.01);
+ assert.equal(geometry.photoAnchorSample(full,1,0,0,0).length,2048);
+ assert.equal(geometry.photoAnchorSample(full,2,0,0,0).length,0);
+});
+
+test('151203340295245: retained poses and component agreement recover missing plane without bypassing contradictions',()=>{
+ const widget=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
+ const body=widget.slice(widget.indexOf('  private photoPending ='),widget.indexOf('  private previewSourceHeight ='));
+ const make=englishFunction('inspectSourceOrientation','sourceCameraPath','supportedPitch','photoAnchorSample',
+   compile('class Inspector {'+body+'}\nreturn new Inspector();'));
+ const id='151203340295245',fit={status:'estimated',confidence:'strong',estimatedAnchorAltitude:14.14463888519837,
+   inliers:20,corridor:20,spanM:74.9,bins10m:8,consistentPct:100,lateralRmsM:.63,pitchDeg:.03,differenceDeg:null};
+ const report={cells:52,support:21};
+ const source={inspected:true,sampled:143,aboveEye05:8.31,altitude05:10.31};
+ const peers=[[152,11.07],[214,10.23],[253,10.93],[30,11.02],[13,10.77],[131,10.88],[5,10.97],[113,11.08],[200,11.08],[12,11.06],[36,11.19],[30,8.87]].map(([sampled,altitude05])=>({sampled,altitude05,aboveEye05:altitude05-2,relation:'component'}));
+ const sample={status:'sampled',eyeAltitudeApprox:2,eyeAboveFloorApprox:-8.87,sources:[source,...peers,{relation:'nearby',sampled:102,altitude05:-9.31},{relation:'nearby',sampled:89,altitude05:-16.21}]};
+ const inspector=make(()=>({...report}),records=>({diagnostics:{identity:{relation:'capture',sourceIsAnchor:true},centerFit:records?fit:null}}),()=>undefined,geometry.photoAnchorSample);
+ const renderer={ready:true,getProjection:()=>({reference:{alt:2},viewMatrix:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}),inspectProjection:()=>sample,setPhotoOffset(offset){this.photoOffset=offset;return true}};
+ const result={imageId:id,points:Array(143).fill({sourceCluster:0,lon:0,lat:0,alt:10.31}),reconstructions:[{key:'a',relation:'capture'}],diagnosticPoses:{source:0,records:[{_rawRec:{shots:{}}}]}};
+ Object.assign(inspector,{state:{imageId:id,jimuMapView:{view:{type:'3d'}},pointCloudSceneFocus:{clusterKey:'a'}},_pointCloudAcquisition:{result},_pointCloudCache:new Map(),_cameraLon:0,_cameraLat:0,_baseAlt:10.87,getStreetBearing:()=>0,_pointCloudViewerRenderer:renderer});
+ inspector.alignPhoto();
+ assert.equal(renderer.photoOffset.shift,2-fit.estimatedAnchorAltitude);
+ const check=inspector.inspectSource('a',true,false,true);
+ assert.equal(check.photoPreview.cameraPath,true);
+ assert.deepEqual(check.photoCheck.peerSupport,[8,9]);
+ check.photoPreview.restore();
+ for(const patch of [{inliers:19},{pitchDeg:3},{consistentPct:90},{spanM:30},{confidence:'moderate'}]){
+   const saved={...fit}; Object.assign(fit,patch); inspector.alignPhoto();assert.equal(renderer.photoOffset,undefined);Object.assign(fit,saved);
+ }
+ report.source=[9,0];inspector.alignPhoto();assert.equal(renderer.photoOffset,undefined);
+ delete report.source;sample.sources=[source,...peers.slice(0,2)];inspector.alignPhoto();assert.equal(renderer.photoOffset,undefined);
 });

@@ -70,6 +70,7 @@ export function filterPointCloudCorridor<P extends { lon: number; lat: number }>
 }
 
 export interface PointCloudMapGeometryInput {
+  includeRole?: boolean;
   cameraLon: number;
   cameraLat: number;
   basis: PointCloudCorridorBasis;
@@ -86,7 +87,7 @@ export interface PointCloudMapGeometryInput {
 export interface PreparedPointCloudFeature {
   geometry: { type: 'point'; longitude: number; latitude: number; z: number; spatialReference: { wkid: 4326 } };
   attributes: {
-    ObjectID: number; pointIndex: number; originalIndex: number; colorCode: string;
+    cloudRole?: string; cloudSource?: number | null; ObjectID: number; pointIndex: number; originalIndex: number; colorCode: string;
     relativeHeight: number; absoluteAltitude: number; distanceFromCamera: number;
   };
 }
@@ -134,6 +135,10 @@ export function preparePointCloudMapGeometry(result: PointCloudResult, input: Po
     features.push({
       geometry: { type: 'point', longitude: p.lon + nudgeLon, latitude: p.lat + nudgeLat, z: finalZ, spatialReference: { wkid: 4326 } },
       attributes: {
+        ...(input.includeRole ? {
+          cloudRole: result.reconstructions?.[p.sourceCluster ?? -1]?.relation ?? 'nearby',
+          cloudSource: p.sourceCluster != null && p.sourceCluster >= 0 ? p.sourceCluster + 1 : null
+        } : {}),
         ObjectID: origIndex + 1, pointIndex: filteredIndex, originalIndex: origIndex, colorCode: hexColor,
         relativeHeight: parseFloat(finalZ.toFixed(2)), absoluteAltitude: parseFloat(p.alt.toFixed(2)), distanceFromCamera: parseFloat(distFromCamera.toFixed(2)),
       },
@@ -144,7 +149,32 @@ export function preparePointCloudMapGeometry(result: PointCloudResult, input: Po
 }
 
 export type PhotoComparison = NonNullable<ReturnType<import('./PointCloudViewerRenderer').PointCloudViewerRenderer['inspectProjection']>['comparison']>;
+// One deterministic neighbourhood per retained cloud. Display cropping, source
+// density elsewhere and viewer movement must not change the camera fit.
+const photoSamples = new WeakMap<readonly PointCloudPoint[], {key:string; points:PointCloudPoint[]}>();
+export function photoAnchorSample(points:readonly PointCloudPoint[], source:number, lon:number, lat:number, bearing:number) {
+  const key = [source,lon,lat,bearing].join('/');
+  const cached = photoSamples.get(points);
+  if (cached?.key === key) return cached.points;
+  const {sinB,cosB} = pointCloudCorridorBasis(bearing);
+  const scale = 111320*Math.cos(lat*Math.PI/180);
+  const sample:PointCloudPoint[] = [];
+  let count=0, seed=12345;
+  for (const p of points) {
+    if (p.sourceCluster !== source || !Number.isFinite(p.alt)) continue;
+    const east = (p.lon-lon)*scale, north = (p.lat-lat)*111320;
+    if (!(Math.abs(east*sinB+north*cosB)<=40 && Math.abs(east*cosB-north*sinB)<=20)) continue;
+    // Reservoir sampling caps memory even for a dense single reconstruction.
+    const slot = ++count <= 2048 ? count-1 :
+      Math.floor(((seed = (Math.imul(seed,1664525)+1013904223) >>> 0)/4294967296)*count);
+    if (slot < 2048) sample[slot] = p;
+  }
+  photoSamples.set(points,{key,points:sample});
+  return sample;
+}
+
 export interface SourceOrientation {
+  photoCheck?: {peerSupport?: [number,number]; samples:number; clearance?:number; pitch?:number; strong:boolean; activeShift?:number};
   range: number;
   cells: number;
   support: number;
@@ -164,7 +194,8 @@ export interface SourceOrientation {
     terrain: Record<string, number>;
     groundInfo: Record<string, string | number | boolean | null>;
   };
-  photoPreview?: { shift: number; active?: boolean; comparison?: PhotoComparison; restore?: () => void; start: (onCompare?: (result: PhotoComparison) => void) => (() => void) | undefined };
+  photoVisibility?: { hidden: boolean; difference?: number; toggle: () => boolean | undefined };
+  photoPreview?: { cameraPath?:boolean; shift: number; active?: boolean; comparison?: PhotoComparison; restore?: () => void; start: (onCompare?: (result: PhotoComparison) => void) => (() => void) | undefined };
   eligiblePitch?: number;
 }
 

@@ -219,7 +219,8 @@ export interface WidgetState {
   pointCloudAvailable?: boolean; // null = unknown, false = no sfm_cluster for this image
   pointCloudGroundMode: boolean;
   cloudShortcutsDisabled?: boolean;
-  pointCloudColorMode: "rgb" | "elevation";
+  cloudDisplay: import('../features/point-cloud/pointCloudMapPolicy').CloudDisplay;
+  pointCloudColorMode: import('../features/point-cloud/pointCloudMapPolicy').CloudColor;
   pointCloudLength: number;
   pointCloudMaxLength: number;
   pointCloudActualLength: number;
@@ -231,6 +232,7 @@ export interface WidgetState {
   /** Array of 2D screen coordinates representing the user's drawn polygon */
   lassoDepth?: LassoDepthSummary;
   lassoSelectionCount?: number;
+  lassoHeights?: { count:number; min:number; max:number; mean:number };
   lassoDepthPicking?: boolean;
   lassoPolygon: [number, number][];
   /** Maps the selected points to ArcGIS FeatureLayer ObjectIDs for highlighting */

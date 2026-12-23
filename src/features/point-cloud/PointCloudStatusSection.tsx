@@ -81,7 +81,7 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
   const item = { ...control, display: 'block', width: '100%', marginTop: 3 };
   const toggle = (name: 'list' | 'info' | 'angles' | 'photo', text: string) =>
     <button type="button" style={item} aria-expanded={pane === name} onClick={() => {
-      if ((name === 'angles' || name === 'photo') && pane !== name && focus?.clusterKey) setReport(inspect?.(focus.clusterKey));
+      if ((name === 'angles' || name === 'photo') && pane !== name && focus?.clusterKey) setReport(inspect?.(focus.clusterKey,name === 'photo'));
       setPane(pane === name ? null : name);
     }}>{pane === name ? '− ' : '+ '}{text}</button>;
   const [filter, setFilter] = React.useState('all');
@@ -136,7 +136,8 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
             <small>
               {photoActive && report.photoPreview.active && !restorePhoto.current &&
                 <strong>✓ {t('uiPoiAutoShort')} · </strong>}
-              {owned('Selected capture only')}
+              {report.photoPreview.cameraPath && <span>{t('cloudPathEstimate')} · </span>}
+              {owned(photoActive && report.photoPreview.active && !restorePhoto.current ? 'All sources' : 'Selected capture only')}
             </small>
             <button type="button" style={item} disabled={busy} aria-pressed={photoActive} onClick={() => {
               if (photoActive) {
@@ -154,7 +155,18 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
 
             {photoActive && <small style={{display:'block'}}>{owned('Approximate only. Do not measure in preview.')}</small>}
             {photoFailed && <small role="status">{owned('The photo view is not ready. Try again in a moment.')}</small>}
-          </div> : <small>{owned('Unavailable')}</small>}
+          </div> : report?.photoCheck ? <small>{report.photoCheck.activeShift != null
+            ? t('uiPoiAutoShort')+' · '+number(report.photoCheck.activeShift)+' m' : t('cloudNoShift')}</small>
+            : !report?.photoVisibility && <small>{owned('Unavailable')}</small>}
+          {report?.photoVisibility && <>
+            {report.photoVisibility.difference != null && Math.abs(report.photoVisibility.difference) >= 3 &&
+              <small>{t('cloudCheckHeight')} <bdi>{number(report.photoVisibility.difference)} m</bdi></small>}
+            <button type="button" style={item} disabled={busy || !!restorePhoto.current} onClick={() => {
+              const hidden = report.photoVisibility?.toggle();
+              if (hidden !== undefined && report.photoVisibility)
+                setReport({...report, photoVisibility:{...report.photoVisibility, hidden}});
+            }}>{t(report.photoVisibility.hidden ? 'cloudShowPhotoSource' : 'cloudHidePhotoSource')}</button>
+          </>}
       </div>}
       <details key={focus.preview ? 'preview' : 'scene'} open={!!focus.preview || pane === 'angles'}
         style={{marginBlock:4}} onToggle={event => {
@@ -205,6 +217,14 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
         style={{marginBlock:5,maxHeight:'min(36vh, 260px)',overflowY:'auto',overflowWrap:'anywhere'}}>
         <summary style={{cursor:'pointer',paddingBlock:5}}>{t('imageInfoTechnical')}</summary>
         {technical && <React.Fragment>
+          {pane === 'photo' && report?.photoCheck && <div>
+            <strong>{owned('Selected capture')} · n = {report.photoCheck.samples}</strong>
+            <div>{owned('Camera clearance')} <bdi>{report.photoCheck.clearance == null ? '—' : number(report.photoCheck.clearance)+' m'}</bdi></div>
+            <div>{owned('Cells fitting plane')} <bdi>{report.support}/{report.cells}</bdi></div>
+            {report.photoCheck.peerSupport && <div>{owned('Same connected component')} · <bdi>{report.photoCheck.peerSupport.join('/')}</bdi></div>}
+            <div>{t('cloudPitchGap')} <bdi>{report.photoCheck.pitch == null ? '—' : number(report.photoCheck.pitch)+'°'}</bdi></div>
+            {!report.photoCheck.strong && <small>{owned('Pitch not verified')}</small>}
+          </div>}
           {pane === 'photo' && report?.photoPreview && <div>
             {owned('Photo alignment')} · <bdi>{number(report.photoPreview.shift)} m</bdi>
           </div>}

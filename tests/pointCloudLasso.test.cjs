@@ -37,7 +37,7 @@ function expectedTrace(h){
    const patch={...value};
    if(patch.lassoPolygon){
      polygon=patch.lassoPolygon;
-     if(polygon.length<=1)Object.assign(patch,{lassoDepth:undefined,lassoSelectionCount:undefined});
+     if(polygon.length<=1)Object.assign(patch,{lassoDepth:undefined,lassoSelectionCount:undefined,lassoHeights:undefined});
      if(!polygon.length)patch.lassoDepthPicking=false;
    }else if(patch.lassoSelectedObjectIds){
      const distances=indices.map(i=>{
@@ -46,6 +46,7 @@ function expectedTrace(h){
      });
      const count=indices.length;
      patch.lassoSelectionCount=count;
+     patch.lassoHeights=undefined; // This baseline fixture has no calibrated altitude.
      patch.lassoDepth=undefined;
      const near=Math.floor(Math.min(...distances)*10)/10;
      const far=Math.ceil(Math.max(...distances)*10)/10;

@@ -169,7 +169,7 @@ export interface InfoBoxProps {
   pointCloudVisible?: boolean;
   pointCloudCatalog?: { imageId?: string; entries: import("../utils/pointCloudUtils").PointCloudCatalogEntry[]; searching: boolean; partial: boolean };
   onLoadRemainingPointCloud?: () => void;
-  inspectSourceOrientation?: (key: string) => import('../features/point-cloud/pointCloudGeometry').SourceOrientation | undefined;
+  inspectSourceOrientation?: (key: string, photo?: boolean) => import('../features/point-cloud/pointCloudGeometry').SourceOrientation | undefined;
   onPreviewSourceHeight?: (restoreOnly?: boolean, pitch?: boolean, compare?: boolean) => void;
   onFocusPointCloudCluster?: (key: string) => void;
   pointCloudSceneFocus?: { pending?: boolean; mode: 'photo' | 'selection' | 'cluster'; clusterKey?: string; lowHeight?: number; preview?: boolean; comparison?: import('../features/point-cloud/PointCloudMapLayer').PreviewComparison; showingOriginal?: boolean; pitchPreview?: boolean; heightPreview?: boolean; count: number };
@@ -177,6 +177,7 @@ export interface InfoBoxProps {
   lassoDepth?: LassoDepthSummary;
   hasLassoDrawing?: boolean;
   lassoSelectionCount?: number;
+  lassoHeights?: { count:number; min:number; max:number; mean:number };
   lassoDepthPicking?: boolean;
   onToggleLassoDepthPick?: () => void;
   onLassoDepthChange?: (range: LassoDepthRange) => void;
@@ -220,7 +221,13 @@ export interface InfoBoxProps {
   onCloudShortcutsChange?: (enabled: boolean) => void;
   onToggleCloudGround?: () => void;
   onToggleCloudColor?: () => void;
-  pointCloudColorMode?: "rgb" | "elevation";
+  cloudDisplay?: import('../features/point-cloud/pointCloudMapPolicy').CloudDisplay;
+  inspectPhotoPoint?: (x:number, y:number, width:number, height:number, radius:number) => void;
+  inspectPhotoHost?: HTMLElement | null;
+  inspectPhotoImage?: string | null;
+  changeCloudDisplay?: (patch: Partial<import('../features/point-cloud/pointCloudMapPolicy').CloudDisplay>, color?: import('../features/point-cloud/pointCloudMapPolicy').CloudColor) => void;
+  frameCloud?: () => void;
+  pointCloudColorMode?: import('../features/point-cloud/pointCloudMapPolicy').CloudColor;
   pointCloudCorridorPointCount?: number;
   pointCloudLength: number;
   pointCloudMaxLength: number;

@@ -5,6 +5,7 @@ type PointCloudGL = WebGLRenderingContext | WebGL2RenderingContext;
 /** Mapillary reference origin: longitude/latitude in degrees, altitude in metres. */
 export interface PointCloudReference { lng: number; lat: number; alt: number; }
 export interface PointCloudAppearance {
+  colorFor?: (point: PointCloudPoint) => readonly number[];
   colorMode: string;
   baseAltitude: number;
   nudgeZ: number;
@@ -13,6 +14,7 @@ export interface PointCloudAppearance {
 /** Live inputs are read when colors change; no Widget or React state is retained. */
 export interface PointCloudRendererDependencies {
   readAppearance(): PointCloudAppearance;
+  readDisplay?(): import('./pointCloudMapPolicy').CloudDisplay;
   readPixelRatio(): number;
   readOpaquePass(): number;
   groundHeightMeters: number;
@@ -42,7 +44,9 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
   _colorBuffer: WebGLBuffer | null;
   _lassoBuffer: WebGLBuffer | null;
   _vertexCount: number;
+  _heightMask?: (alt: number) => boolean;
   _focus?: ReadonlySet<PointCloudPoint>;
+  _excluded?: ReadonlySet<number>;
   _photoSource?: number;
   _offset?: PhotoOffset;
   _firstFrame?: () => void;
@@ -71,7 +75,9 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
 type PhotoOffset = { readonly source: number; readonly shift: number };
 export interface PointCloudProjection {
   readonly offset?: PhotoOffset;
+  readonly heightMask?: (alt: number) => boolean;
   readonly focus?: ReadonlySet<PointCloudPoint>;
+  readonly excluded?: ReadonlySet<number>;
   readonly photoSource?: number;
   readonly viewMatrix: Float32Array;
   readonly projectionMatrix: Float32Array;
@@ -110,15 +116,16 @@ export class PointCloudViewerRenderer {
       // Lasso needs the same V * translate(0,0,dz) used by the GPU.
       const viewMatrix = renderer._lastViewMatrix.slice();
       for (let i=0;i<4;i++) viewMatrix[12+i] += viewMatrix[8+i]*renderer._modelMatrix[14];
-      return {viewMatrix, photoSource:renderer._photoSource, projectionMatrix:renderer._lastProjMatrix, reference:renderer._currentReference};
+      return {viewMatrix, heightMask:renderer._heightMask, photoSource:renderer._photoSource, projectionMatrix:renderer._lastProjMatrix, reference:renderer._currentReference};
     }
-    return { ...(includePreview && renderer._focus ? {focus: renderer._focus} : {}), ...(includePreview && renderer._offset ? {offset: renderer._offset} : {}), viewMatrix: renderer._lastViewMatrix, projectionMatrix: renderer._lastProjMatrix, reference: renderer._currentReference };
+    return { ...(includePreview && renderer._heightMask ? {heightMask:renderer._heightMask} : {}), ...(includePreview && renderer._excluded ? {excluded:renderer._excluded} : {}), ...(includePreview && renderer._focus ? {focus: renderer._focus} : {}), ...(includePreview && renderer._offset ? {offset: renderer._offset} : {}), viewMatrix: renderer._lastViewMatrix, projectionMatrix: renderer._lastProjMatrix, reference: renderer._currentReference };
   }
 
   prepareReplacement(firstFrame: () => void) {
     const r = this.renderer;
     if (!r) return;
     r._focus = undefined;
+    r._excluded = undefined;
     r._offset = undefined;
     r._firstFrame = () => queueMicrotask(() => {
       if (this.active && this.renderer === r && this.ready) firstFrame();
@@ -131,6 +138,18 @@ export class PointCloudViewerRenderer {
     r._focus = points;
     r.updateColors();
     return true;
+  }
+
+  photoExcluded(source: number) { return !!this.renderer?._excluded?.has(source); }
+
+  togglePhotoSource(source: number) {
+    const r = this.renderer;
+    if (!this.active || !r || r._photoSource !== undefined || !Number.isInteger(source) || source < 0) return;
+    const next = new Set(r._excluded);
+    if (!next.delete(source)) next.add(source);
+    r._excluded = next.size ? next : undefined;
+    r.updateColors();
+    return next.has(source);
   }
 
   get photoOffset() { return this.active ? this.renderer?._offset : undefined; }
@@ -150,7 +169,7 @@ export class PointCloudViewerRenderer {
   /** Restrict the photo to one capture without changing point order or source data. */
   previewPhoto(source: number, shift: number): (() => void) | undefined {
     const renderer = this.renderer;
-    if (!renderer || !this.ready || renderer._offset || renderer._photoSource !== undefined ||
+    if (!renderer || !this.ready || renderer._offset || renderer._excluded?.has(source) || renderer._photoSource !== undefined ||
         !Number.isInteger(source) || source < 0 || !Number.isFinite(shift) ||
         !renderer._points.some(p => p.sourceCluster === source)) return;
     renderer._photoSource = source;
@@ -169,7 +188,7 @@ export class PointCloudViewerRenderer {
   /** Sample raw geometry independently of any display correction. The SDK reference is the ENU origin, not the eye.
    * The renderer uses an identity model matrix and column-major WebGL matrices.
    * Report projected centers, not pixel visibility or semantic sky detection. */
-  inspectProjection(selected: number, entries: readonly {relation: string}[] = [], photoShift?: number) {
+  inspectProjection(selected: number, entries: readonly {relation: string}[] = [], photoShift?: number, evidence?: readonly PointCloudPoint[]) {
     const projection = this.getProjection(false), renderer = this.renderer;
     if (!this.ready || !renderer || !projection) return {status:'viewerNotReady'};
     const {reference:r,viewMatrix:v,projectionMatrix:p} = projection;
@@ -181,7 +200,7 @@ export class PointCloudViewerRenderer {
     if (!rigid) return {status:'nonRigidView'};
     const eye = [0,4,8].map(i=>-(v[i]*v[12]+v[i+1]*v[13]+v[i+2]*v[14]));
     const appearance = this.dependencies.readAppearance();
-    const points = renderer._points;
+    const points = evidence ?? renderer._points;
     const buckets = new Map<number,{alts:number[]; up:number[]; inFrame:number; upperHalf:number; masked:number}>();
     const count = Math.min(points.length,2048);
     // One activation snapshot. Use the same selected points, mask and matrices
@@ -378,8 +397,9 @@ export class PointCloudViewerRenderer {
 
     const dependencies = this.dependencies;
     const geodeticToEnu = dependencies.toEnu;
-    const photoDelta = (offset: PhotoOffset | undefined, point: PointCloudPoint) =>
-      offset && point.sourceCluster === offset.source ? offset.shift : 0;
+    // The selected source establishes the camera altitude. All points are already
+    // geodetic and use the same ENU origin, including points without a source ID.
+    const photoDelta = (offset: PhotoOffset | undefined) => offset?.shift ?? 0;
     const renderer: PointCloudRendererState = {
       id: "point-cloud-renderer",
       renderPass: dependencies.readOpaquePass(),
@@ -433,6 +453,12 @@ export class PointCloudViewerRenderer {
         const base = appearance.baseAltitude;
         const nudgeZ = appearance.nudgeZ;
         const isGroundMode = appearance.groundMode;
+        const range = dependencies.readDisplay?.()?.heightRange;
+        // Match the stored scene attribute exactly, independently of photo camera correction.
+        this._heightMask = range ? (alt: number) => {
+          const height = Number((alt - base + nudgeZ).toFixed(2));
+          return (range[0] != null && height < range[0]) || (range[1] != null && height > range[1]);
+        } : undefined;
 
         // Fallback to 1.5m to ensure it never fails
         const limit = dependencies.groundHeightMeters || 1.5;
@@ -442,10 +468,13 @@ export class PointCloudViewerRenderer {
           const relH = p.alt - base + nudgeZ;
 
           // Alpha flag: 255 = visible, 0 = hidden (Ground Mode)
-          const hidden = (this._focus && !this._focus.has(p)) || this._photoSource !== undefined && p.sourceCluster !== this._photoSource;
+          const hidden = this._heightMask?.(p.alt) || this._excluded?.has(p.sourceCluster ?? -1) || (this._focus && !this._focus.has(p)) || this._photoSource !== undefined && p.sourceCluster !== this._photoSource;
           const a = hidden || (isGroundMode && relH >= limit) ? 0 : 255;
 
-          if (mode === "elevation") {
+          if (appearance.colorFor) {
+            const c = appearance.colorFor(p);
+            colors.push(c[0],c[1],c[2],a);
+          } else if (mode === "elevation") {
             let r = 0,
               g = 0,
               b = 255;
@@ -498,7 +527,7 @@ export class PointCloudViewerRenderer {
         const positions: number[] = [];
         for (const p of filteredPoints) {
           const enu = geodeticToEnu(p.rawLon, p.rawLat, p.alt, this._currentReference.lng, this._currentReference.lat, this._currentReference.alt);
-          positions.push(enu[0], enu[1], enu[2] + photoDelta(this._offset, p));
+          positions.push(enu[0], enu[1], enu[2] + photoDelta(this._offset));
         }
         gl.bindBuffer(gl.ARRAY_BUFFER, this._positionBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.DYNAMIC_DRAW);
@@ -531,7 +560,7 @@ export class PointCloudViewerRenderer {
         const enu = geodeticToEnu(p.rawLon, p.rawLat, p.alt, this._currentReference.lng, this._currentReference.lat, this._currentReference.alt);
 
         gl.bindBuffer(gl.ARRAY_BUFFER, this._highlightBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([enu[0], enu[1], enu[2] + photoDelta(this._offset, p)]), gl.DYNAMIC_DRAW);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([enu[0], enu[1], enu[2] + photoDelta(this._offset)]), gl.DYNAMIC_DRAW);
       },
 
       updatePinnedBuffer() {
@@ -543,7 +572,7 @@ export class PointCloudViewerRenderer {
         if (!this._pinnedBuffer) return;
         const enu = geodeticToEnu(point.rawLon, point.rawLat, point.alt, reference.lng, reference.lat, reference.alt);
         gl.bindBuffer(gl.ARRAY_BUFFER, this._pinnedBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([enu[0], enu[1], enu[2] + photoDelta(this._offset, point)]), gl.DYNAMIC_DRAW);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([enu[0], enu[1], enu[2] + photoDelta(this._offset)]), gl.DYNAMIC_DRAW);
       },
 
       /** SDK attachment callback: compile the existing shaders and allocate buffers in original order. */
@@ -581,7 +610,7 @@ export class PointCloudViewerRenderer {
         const positions: number[] = [];
         for (const p of this._points) {
           const enu = geodeticToEnu(p.rawLon, p.rawLat, p.alt, reference.lng, reference.lat, reference.alt);
-          positions.push(enu[0], enu[1], enu[2] + photoDelta(this._offset, p));
+          positions.push(enu[0], enu[1], enu[2] + photoDelta(this._offset));
         }
         this._vertexCount = positions.length / 3;
 
@@ -615,7 +644,7 @@ export class PointCloudViewerRenderer {
         const positions: number[] = [];
         for (const p of this._points) {
           const enu = geodeticToEnu(p.rawLon, p.rawLat, p.alt, reference.lng, reference.lat, reference.alt);
-          positions.push(enu[0], enu[1], enu[2] + photoDelta(this._offset, p));
+          positions.push(enu[0], enu[1], enu[2] + photoDelta(this._offset));
         }
         gl.bindBuffer(gl.ARRAY_BUFFER, this._positionBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
@@ -651,12 +680,16 @@ export class PointCloudViewerRenderer {
         const program = this._program;
         if (!program || !this._positionBuffer || this._vertexCount === 0) return;
 
+        const display = dependencies.readDisplay?.();
+        if (display?.comparing || display?.target === 'scene') return;
+        const size = display?.size ?? 1;
+        const opacity = (display?.opacity ?? 100)/100;
         gl.useProgram(program);
 
         gl.uniformMatrix4fv(this._uViewMatrixLoc, false, viewMatrix);
         gl.uniformMatrix4fv(this._uProjectionMatrixLoc, false, projectionMatrix);
         gl.uniformMatrix4fv(this._uModelMatrixLoc, false, this._modelMatrix);
-        if (this._uPixelRatioLoc) gl.uniform1f(this._uPixelRatioLoc, this._pixelRatio);
+        if (this._uPixelRatioLoc) gl.uniform1f(this._uPixelRatioLoc, this._pixelRatio * size);
 
         gl.uniform1f(this._uIsHighlightDrawLoc, 0.0);
 
@@ -681,14 +714,30 @@ export class PointCloudViewerRenderer {
 
         gl.enable(gl.DEPTH_TEST);
         gl.depthMask(false);
-        gl.drawArrays(gl.POINTS, 0, this._vertexCount);
+        if (opacity < 1) {
+          // The SDK shares this context. Restore its blend settings before drawing markers.
+          const enabled = gl.isEnabled(gl.BLEND);
+          const color = gl.getParameter(gl.BLEND_COLOR);
+          const src = gl.getParameter(gl.BLEND_SRC_RGB), dst = gl.getParameter(gl.BLEND_DST_RGB);
+          const srcA = gl.getParameter(gl.BLEND_SRC_ALPHA), dstA = gl.getParameter(gl.BLEND_DST_ALPHA);
+          gl.enable(gl.BLEND);
+          gl.blendColor(0,0,0,opacity);
+          gl.blendFuncSeparate(gl.CONSTANT_ALPHA,gl.ONE_MINUS_CONSTANT_ALPHA,gl.ZERO,gl.ONE);
+          try { gl.drawArrays(gl.POINTS, 0, this._vertexCount); }
+          finally {
+            gl.blendFuncSeparate(src,dst,srcA,dstA);
+            gl.blendColor(color[0],color[1],color[2],color[3]);
+            if (!enabled) gl.disable(gl.BLEND);
+          }
+        } else gl.drawArrays(gl.POINTS, 0, this._vertexCount);
         gl.depthMask(true);
 
         const source = this._photoSource;
-        const pinned = this._pinnedPoint && (!this._focus || this._focus.has(this._pinnedPoint)) && (source === undefined || this._pinnedPoint.sourceCluster === source) ? this._pinnedBuffer : null;
-        const hover = this._selectedIndex >= 0 && (!this._focus || this._focus.has(this._points[this._selectedIndex])) && (source === undefined || this._points[this._selectedIndex]?.sourceCluster === source) && (!pinned || this._points[this._selectedIndex] !== this._pinnedPoint)
+        const pinned = this._pinnedPoint && !this._heightMask?.(this._pinnedPoint.alt) && !this._excluded?.has(this._pinnedPoint.sourceCluster ?? -1) && (!this._focus || this._focus.has(this._pinnedPoint)) && (source === undefined || this._pinnedPoint.sourceCluster === source) ? this._pinnedBuffer : null;
+        const hover = this._selectedIndex >= 0 && !this._heightMask?.(this._points[this._selectedIndex]?.alt) && !this._excluded?.has(this._points[this._selectedIndex]?.sourceCluster ?? -1) && (!this._focus || this._focus.has(this._points[this._selectedIndex])) && (source === undefined || this._points[this._selectedIndex]?.sourceCluster === source) && (!pinned || this._points[this._selectedIndex] !== this._pinnedPoint)
           ? this._highlightBuffer : null;
         if (hover || pinned) {
+          if (size !== 1 && this._uPixelRatioLoc) gl.uniform1f(this._uPixelRatioLoc, this._pixelRatio);
           gl.uniform1f(this._uIsHighlightDrawLoc, hover ? 1.0 : 2.0);
           gl.bindBuffer(gl.ARRAY_BUFFER, hover ?? pinned);
           gl.vertexAttribPointer(this._aPositionLoc, 3, gl.FLOAT, false, 0, 0);

@@ -51,15 +51,24 @@ test('runtime retains typed renderer access, lasso projection math and depth cap
  const moved=projection.slice(projection.indexOf('    const selectedIndices: number[] ='),projection.indexOf('    return selectedIndices;'));
  const capture='if (onDepth) onDepth(idx, Math.hypot(vView[0], vView[1], vView[2]), screenX, screenY);';
  assert.equal(moved.split(capture).length,2);
- assert.deepEqual(tokens(moved.replace(capture,'').replace('if (projection.focus && !projection.focus.has(p as PointCloudPoint)) return;', '').replace('if (projection.offset && p.sourceCluster === projection.offset.source) enuCoords[2] += projection.offset.shift;', '').replace('if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;', '')),tokens(core(old)));
+ assert.deepEqual(tokens(moved.replace(capture,'').replace('if (projection.heightMask?.(p.alt)) return;', '').replace('if (projection.focus && !projection.focus.has(p as PointCloudPoint)) return;', '').replace('if (projection.excluded?.has(p.sourceCluster ?? -1)) return;', '').replace('if (projection.offset) enuCoords[2] += projection.offset.shift;', '').replace('if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;', '')),tokens(core(old)));
  const api={};
  new Function('exports',compile(projection))(api);
  const W=new Function('selectLassoIndices','geodeticToEnu','suggestLassoDepthRange',
    compile('return class Widget{'+next+'}'))(api.selectLassoIndices,(x,y,z)=>[x,y,z],api.suggestLassoDepthRange);
  const w=new W(),matrix=Float32Array.from({length:16},(_,i)=>Number(i%5===0));
+ const mixed=[0,1,undefined].map(sourceCluster=>({sourceCluster,rawLon:0,rawLat:0,alt:12}));
+ const view=matrix.slice(); view[6]=1;view[5]=0;view[9]=1;view[10]=0;
+ const projected={viewMatrix:view,projectionMatrix:matrix,reference:{lng:0,lat:0,alt:0},offset:{source:0,shift:-12}};
+ const select=excluded=>api.selectLassoIndices(mixed,[[30,30],[70,30],[70,70],[30,70]],{...projected,excluded},100,100,(x,y,z)=>[x,y,z]);
+ assert.deepEqual(select(),[0,1,2]);
+ projected.heightMask=alt=>alt===12;
+ assert.deepEqual(select(),[]);
+ delete projected.heightMask;
+ assert.deepEqual(select(new Set([1])),[0,2]);
  const published=[];
  Object.assign(w,{
-   state:{lassoPolygon:[[30,30],[70,30],[70,70],[30,70]]},
+   _baseAlt:2,_nudgeZ:0.5,state:{lassoPolygon:[[30,30],[70,30],[70,70],[30,70]]},
    _filteredPointCloudPoints:[{rawLon:0,rawLat:0,alt:2},{rawLon:1,rawLat:0,alt:3},{rawLon:0,rawLat:0,alt:5}],
    viewerContainer:{current:{querySelector:()=>({clientWidth:100,clientHeight:100})}},
    _pointCloudViewerRenderer:{getProjection:()=>({viewMatrix:matrix,projectionMatrix:matrix,reference:{lng:0,lat:0,alt:0}}),updateLasso:ids=>published.push(ids)},
@@ -68,8 +77,10 @@ test('runtime retains typed renderer access, lasso projection math and depth cap
  w.calculateLassoSelection();
  assert.deepEqual(w.state.lassoSelectedObjectIds,[100,102]);
  assert.deepEqual(w.state.lassoDepth.bounds,[2,5]);
+ assert.deepEqual(w.state.lassoHeights,{count:2,min:0.5,max:3.5,mean:2});
  w.calculateLassoSelection([4,5]);
  assert.deepEqual(w.state.lassoSelectedObjectIds,[102]);
+ assert.deepEqual(w.state.lassoHeights,{count:1,min:3.5,max:3.5,mean:3.5});
  w._filteredPointCloudPoints=[];
  w.calculateLassoSelection([2,3]);
  assert.deepEqual(published,[[0,2],[2]]);
@@ -163,7 +174,7 @@ test('paired projections share a frozen camera and source, count frame transitio
  assert.equal(owner.renderer._photoSource,undefined);
 });
 
-test('automatic photo correction follows the capture through crop and reference changes only',async()=>{
+test('automatic photo correction follows all sources through crop and reference changes',async()=>{
  const h=setup('working'),rows=points.map((p,i)=>({...p,sourceCluster:i%2}));
  const saved=JSON.stringify(rows), I=Float32Array.from({length:16},(_,i)=>+(i%5===0));
  let calls=0;
@@ -178,11 +189,11 @@ test('automatic photo correction follows the capture through crop and reference 
  assert.equal(h.projection().offset.shift,-12.12);
  const positions=n=>h.trace.filter(e=>e[0]==='bufferData'&&e[2].length===n*3).at(-1)[2];
  assert.ok(Math.abs(positions(10)[2]+16.12)<1e-5);
- assert.equal(positions(10)[5],-3.5);
+ assert.ok(Math.abs(positions(10)[5]+15.62)<1e-5);
  h.owner.updatePoints(rows.slice(0,2));
  h.callback.onReference(null,{lng:1,lat:2,alt:0});
  assert.ok(Math.abs(positions(2)[2]+13.12)<1e-5);
- assert.equal(positions(2)[5],-.5);
+ assert.ok(Math.abs(positions(2)[5]+12.62)<1e-5);
  h.owner.setHighlight(0);
  assert.ok(Math.abs(positions(1)[2]+13.12)<1e-5);
  h.owner.setPhotoOffset(undefined);
@@ -227,6 +238,11 @@ test('adaptive display watches once, samples during movement, respects focus and
  const owner=new api.PointCloudAdaptiveDisplay(()=>state,api.pointCloudDisplayExpression,(_,fn)=>{change=fn;return {remove:()=>removed++}});
  owner.update();change(false);assert.match(layer.definitionExpression,/MOD\(originalIndex, 20\) < 3/);
  state.focusExpression='ObjectID IN (1,2)';owner.update();assert.doesNotMatch(layer.definitionExpression,/MOD/);
+ state.heightRange=[-1,2.5];owner.update();
+ assert.match(layer.definitionExpression,/ObjectID IN.*relativeHeight >= -1.*relativeHeight <= 2.5/);
+ state.heightRange=[null,0];state.groundHeight=1.5;owner.update();
+ assert.match(layer.definitionExpression,/relativeHeight < 1.5.*relativeHeight <= 0/);
+ state.heightRange=undefined;state.groundHeight=undefined;
  state.focusExpression=undefined;state.toolsActive=true;owner.update();assert.equal(layer.definitionExpression,'1=1');
  state.toolsActive=false;owner.update();change(true);
  await new Promise(resolve=>setTimeout(resolve,430));assert.equal(layer.definitionExpression,'1=1');
@@ -243,7 +259,7 @@ test('photo snapshot projects the aligned frame and refocus can recover hidden p
  const methods=runtimeMethods('working',['focusRevision','focusPointCloudScene','applyPointCloudSceneFocus','pointCloudObjectIds','clearPointCloudSceneFocus','cancelFocusWait','trackPhotoFocus']);
  const W=new Function('selectLassoIndices','geodeticToEnu','pointCloudFocusExpression',compile('return class W{'+methods+'}'))(api.selectLassoIndices,(x,y,z)=>[x,y,z],api.pointCloudFocusExpression);
  const notices=[];
- const w=new W(),rows=[12,0,12].map(alt=>({rawLon:0,rawLat:0,alt,sourceCluster:0}));
+ const w=new W(),rows=[12,0,12].map((alt,i)=>({rawLon:0,rawLat:0,alt,sourceCluster:i+1}));
  const matrix=Float32Array.from({length:16},(_,i)=>+(i%5===0));
  matrix[10]=0;matrix[6]=1;matrix[5]=0;matrix[9]=1;
  const layer={},lv={layer,updating:true},view={whenLayerView:async()=>lv};
@@ -296,4 +312,162 @@ test('coverage feedback reports unchanged street counts, actual area gains and i
  const pending=w.changeCoverage('street');
  w.state.imageId='another';await pending;
  assert.equal(messages.length,2);
+});
+
+const styling={};
+new Function('exports',compile(fs.readFileSync(root+'/src/features/point-cloud/pointCloudMapPolicy.ts','utf8')))(styling);
+test('photo and scene use the same source palette and distance stops',()=>{
+ const methods=runtimeMethods('working',['photoColor']);
+ const W=new Function('cloudRoles','distanceColor','distanceMeters',compile('return class W{'+methods+'}'))(styling.cloudRoles,styling.distanceColor,()=>20);
+ const w=new W(),roles=Object.keys(styling.cloudRoles);
+ w._pointCloudAcquisition={result:{computedImageLocation:{lat:1,lon:1},reconstructions:roles.map(relation=>({relation}))}};
+ w.state={pointCloudColorMode:'source'};
+ const rgb=hex=>[1,3,5].map(k=>parseInt(hex.slice(k,k+2),16));
+ const style=styling.styledCloudRenderer('source',[],3);
+ assert.equal(style.field,'cloudRole');
+ style.uniqueValueInfos.forEach(({value,symbol},sourceCluster)=>{
+  assert.equal(value,roles[sourceCluster]);
+  assert.deepEqual(w.photoColor()({sourceCluster}),rgb(symbol.symbolLayers[0].material.color));
+  assert.equal(symbol.symbolLayers[0].size,6);
+ });
+ w.state.pointCloudColorMode='distance';
+ const distance=styling.styledCloudRenderer('distance',[],1);
+ for(const stop of distance.visualVariables[0].stops)assert.deepEqual(styling.distanceColor(stop.value),rgb(stop.color));
+ assert.deepEqual(w.photoColor()({}),rgb('#419aff'));
+ w.state.pointCloudColorMode='mono';
+ assert.deepEqual(w.photoColor()({}),rgb(styling.styledCloudRenderer('mono',[],1).symbol.symbolLayers[0].material.color));
+});
+test('visibility and temporary comparison suppress photo draws without losing the projection',()=>{
+ const h=setup('working'),I=Float32Array.from({length:16},(_,i)=>+(i%5===0));
+ h.w.addViewerPointCloudRenderer({points},'image');
+ const draws=()=>h.trace.filter(e=>e[0]==='drawArrays').length;
+ for(const patch of [{target:'scene'},{comparing:true},{target:'photo',size:3}]){
+  h.w.state.cloudDisplay={...styling.CLOUD_DEFAULT,...patch};
+  h.callback.render(h.gl,I,I);
+  assert(h.projection());
+  assert.equal(draws(),patch.target==='photo'?1:0);
+ }
+ assert.ok(h.trace.some(e=>e[0]==='uniform1f'&&e[2]===5.25));
+});
+test('cloud display changes do not edit points and temporary hiding restores the earlier target',()=>{
+ const methods=runtimeMethods('working',['applyCloudAppearance','changeCloudDisplay']);
+ let finish; const layer={};
+ const W=new Function('styledCloudRenderer','setTimeout','clearTimeout',compile('return class W{'+methods+'}'))(styling.styledCloudRenderer,(fn,ms)=>{assert.equal(ms,3000);finish=fn;return 1},()=>{});
+ const w=new W();let colors=0;
+ Object.assign(w,{_pointCloudMapLayer:{layer,clearHover(){}},_pointCloudViewerRenderer:{updateColors:()=>colors++},
+ state:{cloudDisplay:styling.CLOUD_DEFAULT,pointCloudColorMode:'rgb'},redrawPhoto(){},setState(update,cb){this.state={...this.state,...update(this.state)};cb()}});
+ w.changeCloudDisplay({target:'scene',opacity:65});
+ w.changeCloudDisplay({comparing:true});assert.equal(layer.visible,false);
+ finish();assert.equal(layer.visible,true);assert.equal(layer.opacity,.65);
+ assert.equal(w.state.cloudDisplay.target,'scene');assert.equal(colors,0);
+ w.changeCloudDisplay({size:2},'mono');assert.equal(layer.renderer.symbol.symbolLayers[0].size,4);assert.equal(colors,1);
+ w.changeCloudDisplay({target:'photo'});assert.equal(layer.visible,false);
+});
+
+test('translucent photo draw restores the host blend settings and leaves the original position buffer intact',()=>{
+ const h=setup('working'),I=Float32Array.from({length:16},(_,i)=>+(i%5===0));
+ h.w.addViewerPointCloudRenderer({points},'image');
+ const gl=h.gl,events=[];
+ Object.assign(gl,{BLEND:20,BLEND_COLOR:21,BLEND_SRC_RGB:22,BLEND_DST_RGB:23,BLEND_SRC_ALPHA:24,BLEND_DST_ALPHA:25,
+   CONSTANT_ALPHA:26,ONE_MINUS_CONSTANT_ALPHA:27,ZERO:0,ONE:1,
+   getParameter:k=>k===21?[.1,.2,.3,.4]:k,isEnabled:()=>false,
+   blendColor:(...args)=>events.push(args),blendFuncSeparate:(...args)=>events.push(args)});
+ const start=h.trace.length;
+ h.w.state.cloudDisplay={...styling.CLOUD_DEFAULT,opacity:65};
+ h.callback.render(gl,I,I);
+ assert.deepEqual(events,[[0,0,0,.65],[26,27,0,1],[22,23,24,25],[.1,.2,.3,.4]]);
+ assert.ok(h.trace.slice(start).some(e=>e[0]==='disable'&&e[1]===gl.BLEND));
+ assert.ok(!h.trace.slice(start).some(e=>e[0]==='bufferData'));
+});
+
+test('frame cloud fits the current extent with padding and ignores a stale result',async()=>{
+ const methods=runtimeMethods('working',['frameRequest','frameCloud']);
+ const W=new Function(compile('return class W{'+methods+'}'));
+ const w=new (W())(),moves=[];
+ const view={type:'3d',goTo:async arg=>moves.push(arg)};
+ const layer={visible:true,queryExtent:async()=>({count:10,extent:{width:20,expand:n=>n}})};
+ Object.assign(w,{state:{jimuMapView:{view}},_pointCloudAcquisition:{result:{}},_pointCloudMapLayer:{view,layer}});
+ await w.frameCloud();assert.deepEqual(moves,[1.25]);
+ const stale=w.frameCloud();w._pointCloudAcquisition.result={};await stale;
+ assert.deepEqual(moves,[1.25]);
+});
+
+test('photo exclusions preserve altitude colors, ignore hidden markers and reset on replacement',()=>{
+ const h=setup('working'),rows=points.map((p,i)=>({...p,sourceCluster:i%2,alt:0}));
+ const I=Float32Array.from({length:16},(_,i)=>+(i%5===0));
+ h.w.state.pointCloudColorMode='elevation';
+ h.w.addViewerPointCloudRenderer({points:rows},'image');
+ h.callback.render(h.gl,I,I);
+ h.owner.setPhotoOffset({source:0,shift:-12});
+ h.owner.setPinnedPoint(rows[1]);h.owner.setHighlight(3);
+ assert.equal(h.owner.togglePhotoSource(1),true);
+ assert.ok(h.projection().excluded.has(1));
+ const rgba=()=>h.trace.filter(e=>e[0]==='bufferData'&&e[2].length===40).at(-1)[2];
+ assert.deepEqual(rgba().slice(0,8),[0,255,255,255,0,255,255,0]);
+ const n=h.trace.length;
+ h.callback.render(h.gl,I,I);
+ assert.equal(h.trace.slice(n).filter(e=>e[0]==='drawArrays').length,1);
+ assert.equal(h.owner.togglePhotoSource(1),false);
+ assert.equal(rgba()[7],255);
+ h.owner.togglePhotoSource(1);
+ h.owner.prepareReplacement(()=>{});
+ assert.equal(h.projection().excluded,undefined);
+ assert.equal(h.projection().offset,undefined);
+});
+
+test('inspect one aligned photo point, respecting masks, ground and scene ID confirmations',()=>{
+ const api={};
+ new Function('exports',compile(fs.readFileSync(root+'/src/features/point-cloud/lassoProjection.ts','utf8')))(api);
+ const W=new Function('selectLassoIndices','geodeticToEnu','POINT_CLOUD_CONFIG',compile('return class W{'+runtimeMethods('working',['inspectPhotoPoint'])+'}'))(api.selectLassoIndices,(x,y,z)=>[x,y,z],{GROUND_MODE_HEIGHT_M:1.5});
+ const w=new W(),rows=[12,12,12,12.1,13].map((alt,i)=>({alt,rawLon:i===2?.08:0,rawLat:0,sourceCluster:i}));
+ const I=Float32Array.from({length:16},(_,i)=>+(i%5===0)),v=I.slice();
+ v[6]=1;v[5]=0;v[9]=1;v[10]=0;
+ const projection={reference:{lng:0,lat:0,alt:0},offset:{source:0,shift:-12},viewMatrix:v,projectionMatrix:I,excluded:new Set([0]),focus:new Set(rows.slice(2))};
+ const picks=[],ids=[],miss=[];
+ Object.assign(w,{state:{imageId:'a',pointCloudVisible:true,cloudDisplay:{target:'both'}},_pointCloudAcquisition:{result:{imageId:'a'}},
+ _filteredPointCloudPoints:rows,_pointCloudViewerRenderer:{ready:true,getProjection:()=>projection,setPinnedPoint:p=>picks.push(p)},
+ _pointCloudMapLayer:{confirmedIndex:i=>i===2},pointCloudObjectIds:()=>[77],highlightPointCloudMapSelection:id=>ids.push(id),
+ _groundMode:true,_baseAlt:11,_nudgeZ:0,redrawPhoto(){},describeCloudPoint:p=>assert.equal(p,picks.at(-1)),_t:s=>s,showToast:t=>miss.push(t)});
+ const tap=(x,y)=>w.inspectPhotoPoint(x,y,100,100,10);
+ tap(50,50);tap(50,45);tap(50,0);
+ projection.focus=undefined;tap(50,50);
+ w.state.cloudDisplay.target='scene';tap(50,50);
+ assert.deepEqual(picks,[rows[2],rows[3],rows[1]]);
+ assert.deepEqual(ids,[77,null,null]);
+ assert.deepEqual(miss,['cloudPickMiss']);
+});
+
+test('height range uses scene precision, masks pins, respects calibration and clears without rebuilding geometry',()=>{
+ const h=setup('working'),I=Float32Array.from({length:16},(_,i)=>+(i%5===0));
+ h.w.state.cloudDisplay={...styling.CLOUD_DEFAULT,heightRange:[0,1]};
+ const rows=points.map((p,i)=>({...p,alt:i===3?1.004:p.alt}));
+ h.w.addViewerPointCloudRenderer({points:rows},'image');h.callback.render(h.gl,I,I);
+ const alpha=()=>h.trace.filter(e=>e[0]==='bufferData'&&e[2].length===40).at(-1)[2].filter((_,i)=>i%4===3);
+ assert.deepEqual(alpha(),[0,0,255,255,0,0,0,0,0,0]);
+ h.owner.setPinnedPoint(rows[1]);h.owner.setHighlight(4);
+ const n=h.trace.length;h.callback.render(h.gl,I,I);
+ assert.equal(h.trace.slice(n).filter(e=>e[0]==='drawArrays').length,1);
+ h.owner.setPhotoOffset({source:0,shift:-12});
+ assert.equal(h.projection().heightMask(1.004),false);
+ assert.equal(h.projection().heightMask(1.01),true);
+ h.w._nudgeZ=1;h.w.state.cloudDisplay.heightRange=[null,0];h.owner.updateColors();
+ assert.deepEqual(alpha(),[255,0,0,0,0,0,0,0,0,0]);
+ const count=h.calls.length;
+ h.w.state.cloudDisplay=styling.CLOUD_DEFAULT;h.owner.updateColors();
+ assert.equal(h.calls.length,count);assert.ok(alpha().every(a=>a===255));
+ assert.equal(h.projection().heightMask,undefined);
+});
+
+test('257419 points cannot dilute selected capture evidence below the 20 sample gate',()=>{
+ const owner=new PointCloudViewerRenderer({toEnu:(x,y,z)=>[x,y,z-2],readAppearance:()=>({baseAltitude:10.83,nudgeZ:0,groundMode:false})});
+ const I=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
+ const selected=Array(855).fill({sourceCluster:0,rawLat:0,rawLon:0,alt:10.83});
+ const full=selected.concat(Array(257419-855).fill({...selected[0],sourceCluster:1}));
+ owner.active=true;
+ owner.renderer={_gl:{},_currentReference:{lat:0,lng:0,alt:2},_lastViewMatrix:I,_lastProjMatrix:I,_points:full};
+ assert.equal(owner.inspectProjection(0).sources[0].sampled,7);
+ const check=owner.inspectProjection(0,[],undefined,selected);
+ assert.equal(check.sources[0].sampled,855);
+ assert.equal(check.sources[0].aboveEye05,8.83);
+ assert.equal(owner.renderer._points,full);
 });

@@ -39,3 +39,30 @@ test('native redraw keeps camera unchanged for point selection and clear',()=>{
  assert.equal(frames,2);
  assert.ok(!h.trace.some(e=>['resize','getCenter','setCenter'].includes(e[0])));
 });
+
+test('scene clicks leave inspection to the native popup without a photo toast',()=>{
+ const h=setup('working'),seen=[];
+ h.w.state.pointCloudVisible=true;
+ h.w._filteredPointCloudPoints=[h.points[2],h.points[0]];
+ h.w.describeCloudPoint=p=>seen.push(p);
+ h.click([hit({pointindex:0,originalindex:2})]);
+ h.click([hit({pointIndex:0,originalIndex:1})]);
+ h.w.state.isMeasureMode=true;
+ h.click([hit({pointIndex:1,originalIndex:0})]);
+ assert.deepEqual(seen,[]);
+});
+
+test('scene popup reads either field casing and keeps coordinate copy',()=>{
+ const methods=['cloudSourceLabel','pointCloudPopupContent'].map(key=>cl.members.find(n=>n.name?.getText(sf)===key).getText(sf)).join('\n');
+ const doc={createElement:tag=>({tag,style:{},children:[],append(...items){this.children.push(...items)},addEventListener(_,fn){this.click=fn}})};
+ const W=new Function('document',compile('return class Widget{'+methods+'}'))(doc);
+ const w=new W();let coords;
+ Object.assign(w,{_t:k=>k,_owned:k=>k,_presentation:{number:String},copyImageCoordinates:(...a)=>{coords=a}});
+ for(const attrs of [{cloudsource:3,cloudrole:'nearby'},{cloudSource:3,cloudRole:'nearby'}]){
+   const popup=w.pointCloudPopupContent({graphic:{attributes:{...attrs,relativeheight:0,distancefromcamera:3,absolutealtitude:11},geometry:{latitude:1,longitude:2}}});
+   assert.equal(popup.children[0].children[1],'#3 · Nearby capture');
+   assert.ok(JSON.stringify(popup).includes('cloudEstimatedRelative'));
+   popup.children.at(-1).click();assert.deepEqual(coords,[1,2]);
+ }
+ assert.equal(w.pointCloudPopupContent({graphic:{attributes:{cloudrole:'nearby',cloudsource:null}}}).children.length,0);
+});

@@ -125,3 +125,43 @@ export function pointCloudMapLayerProperties<R>(activeRenderer: R, definitionExp
     definitionExpression: definitionExpression,
   };
 }
+
+
+export type CloudColor = 'rgb' | 'elevation' | 'distance' | 'source' | 'mono';
+export interface CloudDisplay {
+  target: 'both' | 'photo' | 'scene';
+  size: number;
+  opacity: number;
+  comparing: boolean;
+  heightRange?: readonly [number | null, number | null];
+}
+export const CLOUD_DEFAULT: CloudDisplay = {target:'both', size:1, opacity:100, comparing:false, heightRange:undefined};
+export const cloudRoles = {capture:'#22cf83', sequence:'#46a7ff', component:'#ffad42', nearby:'#cc83ff'};
+export const cloudDistances = [
+  {value:0,color:'#3cf2d2'}, {value:20,color:'#419aff'}, {value:50,color:'#ffb144'}, {value:100,color:'#ef497e'}
+];
+
+const rampRgb = cloudDistances.map(stop => [1,3,5].map(k=>parseInt(stop.color.slice(k,k+2),16)));
+export function distanceColor(metres: number): number[] {
+  const d = Math.max(0, Math.min(100, metres));
+  const i = d <= 20 ? 0 : d <= 50 ? 1 : 2;
+  const a = cloudDistances[i], b = cloudDistances[i+1];
+  const t = (d-a.value)/(b.value-a.value);
+  return rampRgb[i].map((channel,k)=>Math.round(channel + t*(rampRgb[i+1][k]-channel)));
+}
+
+export function styledCloudRenderer(mode: CloudColor, colors: readonly string[], size: number) {
+  const symbol = (color:string): PointCloudMapSymbol => ({type:'point-3d',symbolLayers:[
+    {type:'icon',resource:{primitive:'circle'},material:{color},size:2*size,outline:{size:0}}
+  ]});
+  if (mode === 'source') return {type:'unique-value',field:'cloudRole',
+    uniqueValueInfos:Object.entries(cloudRoles).map(([value,color])=>({value,symbol:symbol(color)}))};
+  if (mode === 'mono') return {type:'simple',symbol:symbol('#fff4ce')};
+  if (mode === 'distance') return {type:'simple',symbol:symbol('white'),visualVariables:[
+    {type:'color',field:'distanceFromCamera',stops:cloudDistances.map(s=>({...s}))}
+  ]};
+  const renderer = pointCloudMapRenderer(mode, mode === 'rgb' ? colors : []);
+  if (renderer.type === 'simple') renderer.symbol.symbolLayers[0].size = 2*size;
+  else for (const row of renderer.uniqueValueInfos) row.symbol.symbolLayers[0].size = 2*size;
+  return renderer;
+}

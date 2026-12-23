@@ -1,10 +1,12 @@
 /** @jsx jsx */
 import { CloudInfoIcon } from './PointCloudStatusSection';
-import { OwnedMessage } from '../../i18n/WidgetLocale';
 import { useWidgetLocale } from '../../i18n/WidgetLocale';
 import { React, jsx } from 'jimu-core';
 import type { InfoBoxProps } from '../../components/types';
-import { cloudCorridorButtonStyle, cloudCorridorDividerStyle, cloudCorridorPanelStyle, cloudCorridorHeaderStyle, cloudCorridorHelpButtonStyle, cloudCorridorHelpPanelStyle, cloudCorridorTitleStyle, cloudCorridorHintStyle, cloudCorridorHeadingStyle, cloudCorridorAxisStyle, cloudCorridorStepRowStyle, cloudCorridorLengthValueStyle, cloudCorridorLengthIncreaseStyle, cloudCorridorSliderTrackStyle, cloudCorridorLengthMarkerStyle, cloudCorridorSliderStyle, cloudCorridorScaleStyle, cloudCorridorScaleMaximumStyle, cloudCorridorWidthDecreaseStyle, cloudCorridorWidthValueStyle, cloudCorridorWidthIncreaseStyle, cloudCorridorWidthMarkerStyle } from '../../styles/pointCloudControls';
+import { cloudCorridorButtonStyle, cloudCorridorDividerStyle, cloudCorridorPanelStyle,
+  cloudCorridorHeaderStyle, cloudCorridorHelpButtonStyle, cloudCorridorHelpPanelStyle,
+  cloudCorridorTitleStyle, cloudCorridorHintStyle, cloudCorridorSliderStyle,
+  cloudCorridorScaleStyle } from '../../styles/pointCloudControls';
 
 export type PointCloudCorridorControlsProps = Pick<InfoBoxProps, 'pointCloudLength' | 'pointCloudMaxLength' | 'pointCloudActualLength' | 'onLengthChange' | 'pointCloudWidth' | 'pointCloudMaxWidth' | 'pointCloudActualWidth' | 'onWidthChange' | 'pointCloudCorridorPointCount'> & {
  sliderDragValue: number | null;
@@ -16,10 +18,10 @@ export type PointCloudCorridorControlsProps = Pick<InfoBoxProps, 'pointCloudLeng
 const rangeKeys = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 
 /** Preview continuous input, then apply the expensive cloud update once per gesture. */
-function useCorridorRange(max: number, preview: (value: number | null) => void, apply?: (value: number) => void) {
+function useCorridorRange(preview: (value: number | null) => void, apply?: (value: number) => void) {
   const gesture = React.useRef<"pointer" | "key" | null>(null);
   const draft = React.useRef<number | null>(null);
-  const commit = (value: number) => apply?.(value >= max ? 0 : value);
+  const commit = (value: number) => apply?.(value);
   function finish(cancel = false) {
     const value = draft.current;
     gesture.current = null;
@@ -51,66 +53,48 @@ function useCorridorRange(max: number, preview: (value: number | null) => void, 
   };
 }
 
+function CorridorAxis({label, min, max, value, draft, preview, apply, decrease, increase}: {
+  label: string; min: number; max: number; value: number; draft: number | null;
+  preview: (n:number | null)=>void; apply: (n:number)=>void; decrease: string; increase: string;
+}) {
+  const {t,presentation} = useWidgetLocale();
+  const last = React.useRef(max);
+  const events = useCorridorRange(preview,apply);
+  const full = value <= 0;
+  const current = draft ?? (full ? max : value);
+  const metres = (n:number) => presentation.number(n) + ' ' + t('uiM');
+  const active = full && draft == null;
+  const step = (direction:number) => apply(full ? max : Math.min(max,Math.max(min,value+direction*5)));
+  return <div role="group" aria-label={label} style={{fontSize:10,minWidth:0}}>
+    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:3,marginBottom:3,flexWrap:'wrap'}}>
+      <strong style={{flex:'1 1 42px',lineHeight:1.2}}>{label}</strong>
+      <button type="button" aria-pressed={full} aria-label={label+' · '+t('uiFull')}
+        style={{...cloudCorridorButtonStyle,width:'auto',height:'auto',minHeight:24,maxWidth:'100%',padding:'2px 5px',
+          fontSize:10,background:full?'var(--mly-action-active)':'transparent',
+          color:full?'var(--mly-theme-accent, #53dc9b)':'inherit',
+          borderColor:full?'currentColor':'var(--mly-theme-border, #638974)'}}
+        onClick={()=>{if(!full)last.current=value;apply(full?Math.min(max,last.current):0);}}>{t('uiFull')}</button>
+    </div>
+    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:2}}>
+      <button type="button" aria-label={decrease} disabled={!full && current<=min} onClick={()=>step(-1)}
+        style={{...cloudCorridorButtonStyle,opacity:!full && current<=min ? .4 : 1}}>−</button>
+      <bdi style={{fontSize:11,fontWeight:650,fontVariantNumeric:'tabular-nums',color:'var(--mly-theme-accent, #53dc9b)'}}>
+        {active ? t('uiFull') : metres(current)}
+      </bdi>
+      <button type="button" aria-label={increase} disabled={full || current>=max} onClick={()=>step(1)}
+        style={{...cloudCorridorButtonStyle,opacity:full || current>=max ? .4 : 1}}>+</button>
+    </div>
+    <input className="point-cloud-slider" type="range" aria-label={label} min={min} max={max} step={5}
+      value={current} aria-valuetext={active?t('uiFull'):metres(current)}
+      {...events} style={{...cloudCorridorSliderStyle,opacity:active ? .45 : 1}}/>
+    <div style={{...cloudCorridorScaleStyle,marginTop:0}}><bdi>{metres(min)}</bdi><bdi>{metres(max)}</bdi></div>
+  </div>;
+}
+
 export const PointCloudCorridorControls: React.FC<PointCloudCorridorControlsProps> = props => {
- const { t, owned, presentation, locale } = useWidgetLocale();
- const titleId = React.useId();
-
-const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthChange, pointCloudWidth, pointCloudMaxWidth, pointCloudActualWidth, onWidthChange } =
-                props;
-
-              const lengthStep = 5;
-              const lengthSliderMax = pointCloudMaxLength + lengthStep;
-              const isLengthFull = pointCloudLength <= 0;
-              const lengthSliderValue = isLengthFull ? lengthSliderMax : pointCloudLength;
-
-              const handleLengthDec = () => {
-                if (isLengthFull) {
-                  onLengthChange(pointCloudMaxLength);
-                } else {
-                  const next = pointCloudLength - lengthStep;
-                  onLengthChange(next < 10 ? 10 : next);
-                }
-              };
-              const handleLengthInc = () => {
-                if (isLengthFull) return;
-                const next = pointCloudLength + lengthStep;
-                onLengthChange(next > pointCloudMaxLength ? 0 : next);
-              };
-
-              const hasWidth = pointCloudWidth !== undefined && !!onWidthChange;
-              const minWidth = 5;
-              const maxWidth = pointCloudMaxWidth ?? 80;
-              const widthStep = 5;
-              const widthValue = pointCloudWidth ?? minWidth;
-              const widthSliderMax = maxWidth + widthStep;
-              const isWidthFull = (pointCloudWidth as number) <= 0 || widthValue >= widthSliderMax;
-              const widthSliderValue = isWidthFull ? widthSliderMax : widthValue;
-
-              const handleWidthDec = () => {
-                if (!onWidthChange) return;
-                if (isWidthFull) {
-                  onWidthChange(maxWidth);
-                } else {
-                  onWidthChange(Math.max(minWidth, widthValue - widthStep));
-                }
-              };
-              const handleWidthInc = () => {
-                if (!onWidthChange) return;
-                const next = widthValue + widthStep;
-                onWidthChange(next > maxWidth ? 0 : next);
-              };
-
-              const lengthEvents = useCorridorRange(lengthSliderMax, props.onLengthDragChange, onLengthChange);
-              const widthEvents = useCorridorRange(widthSliderMax, props.onWidthDragChange, onWidthChange);
-              const valueText = (value: number, max: number, actual: number) => value >= max
-                ? actual > 0 ? owned("FULL (~{value0}m)", { value0: presentation.number(actual) }) : t("uiFull")
-                : presentation.number(value) + " " + t("uiM");
-              const btnBase = cloudCorridorButtonStyle;
-
-              const divider = <div style={cloudCorridorDividerStyle} />;
-
-              return (
-                <div
+  const {t, owned, presentation} = useWidgetLocale();
+  const titleId = React.useId();
+  return (<div
                   style={cloudCorridorPanelStyle} role="group" aria-labelledby={titleId}
                 >
                   <div style={cloudCorridorHeaderStyle}>
@@ -131,123 +115,15 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                       </div>
                     </details>
                   </div>
-                  {/* LENGTH sub-section */}
-                  <div style={cloudCorridorHeadingStyle}>
-                     {t('uiLength')} <span style={cloudCorridorAxisStyle}> {t('uiNS')} </span>
-                  </div>
-                  <div style={cloudCorridorStepRowStyle}>
-                    <button
-                      type="button" aria-label={t('uiDecreaseLengthBy5m')}
-                      title={t('uiDecreaseLengthBy5m')}
-                      disabled={lengthSliderValue <= 10}
-                      onClick={handleLengthDec}
-                      style={btnBase}
-                    >
-                      &#8722;
-                    </button>
-                    <div style={cloudCorridorLengthValueStyle(isLengthFull)}>
-                      {props.sliderDragValue != null
-                        ? props.sliderDragValue >= lengthSliderMax
-                          ? <OwnedMessage source={"FULL (~{value0}m)"} values={{value0:String(pointCloudActualLength)}}/>
-                          : `${props.sliderDragValue}m`
-                        : isLengthFull
-                          ? <OwnedMessage source={"FULL (~{value0}m)"} values={{value0:String(pointCloudActualLength)}}/>
-                          : `${pointCloudLength}m`}
-                    </div>
-                    <button
-                      type="button" aria-label={t('uiIncreaseLengthBy5m')}
-                      title={isLengthFull ? t('uiAlreadyAtFullLength') : t('uiIncreaseLengthBy5m')}
-                      disabled={isLengthFull}
-                      onClick={handleLengthInc}
-                      style={cloudCorridorLengthIncreaseStyle(isLengthFull, btnBase)}
-
-                    >
-                      +
-                    </button>
-                  </div>
-                  <div style={cloudCorridorSliderTrackStyle}>
-                    <div
-                      style={cloudCorridorLengthMarkerStyle(pointCloudMaxLength, lengthSliderMax)}
-                    />
-                    <input
-                      className="point-cloud-slider"
-                      type="range"
-                      aria-label={t('uiLength')}
-                      min={10}
-                      max={lengthSliderMax}
-                      step={lengthStep}
-                      value={props.sliderDragValue ?? lengthSliderValue}
-                      aria-valuetext={valueText(props.sliderDragValue ?? lengthSliderValue, lengthSliderMax, pointCloudActualLength)}
-                      {...lengthEvents}
-                      style={cloudCorridorSliderStyle}
-                    />
-                  </div>
-                  <div style={cloudCorridorScaleStyle}>
-                    <span> {t('ui10m2')} </span>
-                    <span style={cloudCorridorScaleMaximumStyle}>{pointCloudMaxLength} {t('uiM')} </span>
-                    <span> {t('uiFull')} </span>
-                  </div>
-
-                  {/* WIDTH sub-section */}
-                  {hasWidth && (
-                    <React.Fragment>
-                      {divider}
-                      <div style={cloudCorridorHeadingStyle}>
-                         {t('uiWidth')} <span style={cloudCorridorAxisStyle}> {t('uiEW')} </span>
-                      </div>
-                      <div style={cloudCorridorStepRowStyle}>
-                        <button
-                          type="button" aria-label={t('uiDecreaseWidthBy5m')}
-                          title={t('uiDecreaseWidthBy5m')}
-                          disabled={widthSliderValue <= minWidth}
-                          onClick={handleWidthDec}
-                          style={cloudCorridorWidthDecreaseStyle(widthSliderValue, minWidth, btnBase)}
-                        >
-                          &#8722;
-                        </button>
-                        <div style={cloudCorridorWidthValueStyle(isWidthFull)}>
-                          {props.sliderDragWidthValue != null
-                            ? props.sliderDragWidthValue >= widthSliderMax
-                              ? <OwnedMessage source={"FULL (~{value0}m)"} values={{value0:String(pointCloudActualWidth)}}/>
-                              : `${props.sliderDragWidthValue}m`
-                            : isWidthFull
-                              ? <OwnedMessage source={"FULL (~{value0}m)"} values={{value0:String(pointCloudActualWidth)}}/>
-                              : `${widthValue}m`}
-                        </div>
-                        <button
-                          type="button" aria-label={t('uiIncreaseWidthBy5m')}
-                          title={isWidthFull ? t('uiAlreadyAtFullWidth') : t('uiIncreaseWidthBy5m')}
-                          disabled={isWidthFull}
-                          onClick={handleWidthInc}
-                          style={cloudCorridorWidthIncreaseStyle(isWidthFull, btnBase)}
-                        >
-                          +
-                        </button>
-                      </div>
-                      <div style={cloudCorridorSliderTrackStyle}>
-                        <div
-                          style={cloudCorridorWidthMarkerStyle(minWidth, maxWidth, widthSliderMax)}
-                        />
-                        <input
-                          className="point-cloud-slider"
-                          type="range"
-                          aria-label={t('uiWidth')}
-                          min={minWidth}
-                          max={widthSliderMax}
-                          step={widthStep}
-                          value={props.sliderDragWidthValue ?? widthSliderValue}
-                          aria-valuetext={valueText(props.sliderDragWidthValue ?? widthSliderValue, widthSliderMax, pointCloudActualWidth)}
-                          {...widthEvents}
-                          style={cloudCorridorSliderStyle}
-                        />
-                      </div>
-                      <div style={cloudCorridorScaleStyle}>
-                        <span>{minWidth} {t('uiM')} </span>
-                        <span style={cloudCorridorScaleMaximumStyle}>{maxWidth} {t('uiM')} </span>
-                        <span> {t('uiFull')} </span>
-                      </div>
-                    </React.Fragment>
-                  )}
-                </div>
-              );
+    <div style={{...cloudCorridorHintStyle,marginBlock:3}}>{t('cloudEachSide')}</div>
+    <CorridorAxis label={t('cloudAlong')} min={10} max={props.pointCloudMaxLength}
+      value={props.pointCloudLength} draft={props.sliderDragValue} preview={props.onLengthDragChange}
+      apply={props.onLengthChange} decrease={t('uiDecreaseLengthBy5m')} increase={t('uiIncreaseLengthBy5m')} />
+    {props.pointCloudWidth != null && props.onWidthChange && <React.Fragment>
+      <div style={cloudCorridorDividerStyle}/>
+      <CorridorAxis label={t('cloudAcross')} min={5} max={props.pointCloudMaxWidth ?? 80}
+        value={props.pointCloudWidth} draft={props.sliderDragWidthValue} preview={props.onWidthDragChange}
+        apply={props.onWidthChange} decrease={t('uiDecreaseWidthBy5m')} increase={t('uiIncreaseWidthBy5m')} />
+    </React.Fragment>}
+  </div>);
 };

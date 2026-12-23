@@ -50,7 +50,19 @@ test('reset zeroes offsets before feedback and immediately rebuilds map only',as
 test('reset retains original pending debounce and later reads reset offsets',async()=>{await compare(h=>{h.w.handleJoystickNudge('z',1);h.w.resetCalibration();h.flush();assert.deepEqual(h.trace.filter(x=>x[0]==='map').map(x=>x.slice(1)),[[0,0,0],[0,0,0]])})});
 test('cancelled pending debounce performs no map/ring/viewer work',async()=>{await compare(h=>{h.w.handleJoystickNudge('x',1);h.timers[0].cancel();h.flush();assert(!h.trace.some(x=>x[0]==='map'))})});
 test('commit uses live corridor extent and viewer availability at timer execution',async()=>{for(const mode of ['actual','no-renderer','no-viewer'])await compare(h=>{h.w.handleJoystickNudge('z',1);h.w.state.pointCloudLength=0;h.w.state.pointCloudActualLength=123;if(mode==='no-renderer')h.w._pointCloudViewerRenderer=null;if(mode==='no-viewer')h.w.mapillaryViewer=null;h.flush();assert(h.trace.some(x=>x[0]==='rings'&&x[1]===123))})});
-test('color shortcut keeps state, toast, map and viewer ordering unchanged',async()=>{await compare(h=>{h.w.handleNudgeKeyDown(h.event('c'));h.w.handleNudgeKeyDown(h.event('C'));assert.equal(h.w.state.pointCloudColorMode,'rgb')})});
+test('color shortcut updates the renderer after the toast without replacing geometry',()=>{
+ const h=setup('working');
+ h.w.applyCloudAppearance=(style,color)=>h.trace.push(['appearance',style,color]);
+ for(const key of ['c','C']){
+  h.w.handleNudgeKeyDown(h.event(key));
+  assert.equal(h.w.state.pointCloudColorMode,key==='c'?'elevation':'rgb');
+  const appearance=h.trace.findLastIndex(e=>e[0]==='appearance');
+  const toast=h.trace.findLastIndex(e=>e[0]==='toast');
+  assert.ok(toast>=0 && appearance>toast);
+  assert.deepEqual(h.trace[appearance],['appearance',true,true]);
+ }
+ assert.ok(!h.trace.some(e=>e[0]==='map'));
+});
 test('ground shortcut keeps color updates, asynchronous viewer refresh and preventDefault',async()=>{await compare(async h=>{h.w.handleNudgeKeyDown(h.event('x'));await Promise.resolve();assert.equal(h.w._groundMode,true)})});
 test('calibration panel remains a state-only toggle',async()=>{await compare(h=>{h.w.toggleCalibrationPanel();h.w.toggleCalibrationPanel();assert.equal(h.w.state.showCalibrationPanel,false)})});
 

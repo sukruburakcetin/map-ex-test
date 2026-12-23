@@ -3,8 +3,12 @@
 import { hasImageToolsContent } from './info-box/infoBoxVisibility';
 import { imageInformationCss } from '../styles/infoBox';
 import { ImageInformationSection, imageInformationPageLabels, type ImageInformationPage } from '../features/image-information/ImageInformationSection';
+import { CLOUD_DEFAULT, cloudRoles, cloudDistances, type CloudColor } from '../features/point-cloud/pointCloudMapPolicy';
 import { WidgetLocaleContext } from '../i18n/WidgetLocale';
 import { React, jsx } from 'jimu-core';
+import { Eye } from './Icons';
+import { cloudMeasurePanelStyle, cloudToolToggleStyle, cloudMeasureHeadingStyle, cloudToolIconStyle,
+  cloudMeasureTrackStyle, cloudMeasureThumbStyle } from '../styles/pointCloudTools';
 
 import type { InfoBoxProps } from './types';
 
@@ -32,9 +36,107 @@ import { infoPanelShellStyle, infoControlsViewportStyle, infoStatusCardStyle, in
 
 /** Extra-time presets are owned by features/routing/RouteControls.tsx. */
 
-type CloudToolPage = 'cloud-help' | 'cloud-coverage' | 'cloud-sources' | 'cloud-area' | 'cloud-focus' | 'cloud-tools' | 'cloud-settings';
+function CloudHeightFilter({range,change,ground}: {
+  range: typeof CLOUD_DEFAULT.heightRange;
+  change: NonNullable<InfoBoxProps['changeCloudDisplay']>;
+  ground?: boolean;
+}) {
+  const {t} = React.useContext(WidgetLocaleContext);
+  const [values,setValues] = React.useState(() => [String(range?.[0] ?? ''),String(range?.[1] ?? '')]);
+  const numeric = values.map(v=>v.trim().replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632))
+    .replace(/[٫,]/g,'.').replace('−','-'));
+  const [min,max] = numeric.map(v=>v ? Number(v) : null);
+  const invalid = numeric.some(v=>v.trim() && !/^[+-]?(?:\d+(?:[.,]\d{0,2})?|[.,]\d{1,2})$/.test(v.trim())) ||
+    [min,max].some(v=>v != null && !Number.isFinite(v)) ||
+    (min != null && max != null && min > max);
+  const apply = () => {
+    if (!invalid) change({heightRange:min == null && max == null ? undefined : [min,max]});
+  };
+  return <div className="mly-cloud-display"><details>
+    <summary style={{cursor:'pointer',paddingBlock:5}}>{t('cloudHeightRange')}
+      {range && <span dir="ltr" style={{display:'inline-block',marginInlineStart:4,padding:'1px 5px',borderRadius:6,
+        background:'var(--mly-action-active)',color:'var(--mly-theme-text)',border:'1px solid var(--mly-theme-accent)',
+        fontSize:10,fontWeight:600}}>{range[0] ?? '…'} – {range[1] ?? '…'} m</span>}
+    </summary>
+    <small>{t('cloudRelativeHeight')}</small>
+    {ground && <div><small>{t('appGroundMode')} &lt; 1.5 m</small></div>}
+    {values.map((v,index)=><label key={index} style={{display:'block'}}>
+      {index ? t('cloudUpper') : t('cloudLower')}
+      <input type="text" inputMode="text" value={v} placeholder="—" maxLength={12}
+        style={{width:'100%',boxSizing:'border-box',background:'var(--mly-theme-control)',color:'inherit',border:'1px solid var(--mly-theme-border)',borderRadius:4,padding:4}}
+        onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();apply();}}}
+        onChange={e=>setValues(index ? [values[0],e.currentTarget.value] : [e.currentTarget.value,values[1]])}/>
+    </label>)}
+    {invalid && <small role="alert">{t('cloudHeightError')}</small>}
+    <button type="button" style={{width:'100%',marginBlock:4}} disabled={!!invalid || (min==null && max==null)} onClick={apply}>{t('cloudApplyRange')}</button>
+    <button type="button" style={{width:'100%'}} onClick={()=>{setValues(['','']);change({heightRange:undefined});}}>{t('uiClear')}</button>
+  </details></div>;
+}
+
+function LassoHeights({stats}: {stats: NonNullable<InfoBoxProps['lassoHeights']>}) {
+  const {t,formatLocale} = React.useContext(WidgetLocaleContext);
+  return <details style={{fontSize:11,paddingBlock:3}}>
+    <summary style={{cursor:'pointer'}}>{t('cloudStats')} · {stats.count.toLocaleString(formatLocale)}</summary>
+    <small>{t('cloudRelativeHeight')}</small>
+    {([['cloudLower',stats.min],['cloudAverage',stats.mean],['cloudUpper',stats.max]] as const).map(([key,value])=>
+      <div key={key} style={{display:'flex',justifyContent:'space-between',flexWrap:'wrap',gap:2}}>
+        <span>{t(key)}</span><bdi>{value.toLocaleString(formatLocale,{maximumFractionDigits:2})}</bdi>
+      </div>)}
+  </details>;
+}
+
+function PhotoPointTool({host, pick}: {host: HTMLElement; pick: NonNullable<InfoBoxProps['inspectPhotoPoint']>}) {
+  const {t} = React.useContext(WidgetLocaleContext);
+  const [armed,setArmed] = React.useState(false);
+  React.useEffect(() => {
+    if (!armed) return;
+    const target = host.ownerDocument.createElement('div');
+    Object.assign(target.style,{position:'absolute',inset:'0',zIndex:'1000',cursor:'crosshair',touchAction:'none'});
+    const cancel = () => setArmed(false);
+    const escape = (e:KeyboardEvent) => { if(e.key === 'Escape') { e.stopPropagation(); cancel(); } };
+    let start: PointerEvent | undefined;
+    target.onpointerdown = e => {
+      e.stopPropagation();
+      if (e.isPrimary && e.button === 0) { start=e; target.setPointerCapture(e.pointerId); }
+    };
+    target.onpointercancel = () => { start=undefined; };
+    // Consume the generated click before removing the overlay. On touch devices
+    // removing it on pointerup can send the click to the viewer underneath.
+    target.onpointerup = e => e.stopPropagation();
+    target.onclick = e => {
+      e.stopPropagation();
+      e.preventDefault();
+      if (!start) return;
+      const radius = start.pointerType === 'touch' ? 18 : 10;
+      const moved = Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY);
+      start=undefined;
+      if (moved > 8) return;
+      const rect=target.getBoundingClientRect();
+      cancel();
+      pick(e.clientX-rect.left,e.clientY-rect.top,rect.width,rect.height,radius);
+    };
+    target.onmousedown = target.onmouseup = e => e.stopPropagation();
+    target.ontouchstart = target.ontouchend = e => e.stopPropagation();
+    host.appendChild(target);
+    host.ownerDocument.addEventListener('keydown',escape,true);
+    return () => { target.remove(); host.ownerDocument.removeEventListener('keydown',escape,true); };
+  },[armed,host,pick]);
+  return <div className="mly-cloud-tool-card" style={cloudMeasurePanelStyle(armed)}>
+    <button type="button" className="mly-text-action" data-cloud-tool-toggle="" style={cloudToolToggleStyle}
+      aria-pressed={armed} title={armed ? t('cloudTapPoint') : t('cloudInspectPoint')} onClick={()=>setArmed(!armed)}>
+      <span className="mly-tool-heading" style={{...cloudMeasureHeadingStyle(armed),whiteSpace:'normal'}}>
+        <Eye size={12} style={cloudToolIconStyle}/>
+        <span className="mly-tool-text">{t('cloudInspectShort')}</span>
+      </span>
+      <span aria-hidden="true" style={cloudMeasureTrackStyle(armed)}><span style={{...cloudMeasureThumbStyle(armed),display:'block'}}/></span>
+    </button>
+    {armed && <small role="status">{t('cloudTapPoint')}</small>}
+  </div>;
+}
+
+type CloudToolPage = 'cloud-display' | 'cloud-help' | 'cloud-coverage' | 'cloud-sources' | 'cloud-area' | 'cloud-focus' | 'cloud-tools' | 'cloud-settings';
 const isCloudToolPage = (page: InfoBoxPage): page is CloudToolPage =>
-  page === 'cloud-help' || page === 'cloud-coverage' || page === 'cloud-sources' || page === 'cloud-area' || page === 'cloud-focus' || page === 'cloud-tools' || page === 'cloud-settings';
+  page === 'cloud-display' || page === 'cloud-help' || page === 'cloud-coverage' || page === 'cloud-sources' || page === 'cloud-area' || page === 'cloud-focus' || page === 'cloud-tools' || page === 'cloud-settings';
 
 type InfoBoxPage = 'home' | 'details' | 'coverage' | 'route' | 'cloud' | CloudToolPage | 'scene' | ImageInformationPage;
 
@@ -394,6 +496,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       'cloud-help': this.context.t('cloudCoverageGuide'),
       'cloud-coverage': this.context.t('cloudExpand'),
       'cloud-sources': this.context.owned('Inspect sources'),
+      'cloud-display': this.context.t('cloudDisplay'),
       'cloud-area': this.context.owned('Visible Area'),
       'cloud-focus': this.context.owned('Focus'),
       'cloud-tools': this.context.owned('Tools'),
@@ -405,6 +508,8 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     const activeCloudTool = !pointCloudVisible ? undefined : isLassoMode ? this.context.t('uiLasso') :
       isMeasureMode ? this.context.owned('Measure') : isSightMode ? this.context.owned('Sight') :
       isViewshedMode ? this.context.owned('Viewshed') : undefined;
+    const display = this.props.cloudDisplay ?? CLOUD_DEFAULT;
+    const change = this.props.changeCloudDisplay;
     const taskButton = (target: InfoBoxPage, activeTool?: string) => (
       <button className="mly-task-link" type="button" data-task-page={target} onClick={() => this.showPage(target)}>
         <span className="mly-task-caption"><span>{pageLabel(target)}</span>{activeTool && <small className="mly-cloud-active-tool">{activeTool}</small>}</span><span className="mly-task-chevron" aria-hidden="true">›</span>
@@ -536,7 +641,59 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
             <RouteControls hideHeading routePreviewHost={this.props.routePreviewHost} runtimeRoutingEngine={runtimeRoutingEngine} isGeneratingRoute={isGeneratingRoute} onChangeRuntimeRoutingEngine={onChangeRuntimeRoutingEngine} runtimeTravelMode={runtimeTravelMode} onChangeRuntimeTravelMode={onChangeRuntimeTravelMode} travelModeAvailability={travelModeAvailability} routeData={routeData} routePickMode={routePickMode} onSetRoutePickMode={onSetRoutePickMode} routeStartPoint={routeStartPoint} routeEndPoint={routeEndPoint} onResetRoutePoints={onResetRoutePoints} routeSpareMinutes={routeSpareMinutes} onChangeSpareMinutes={onChangeSpareMinutes} onGenerateRoute={onGenerateRoute} routeGenerationProgress={routeGenerationProgress} onDownloadRouteGPX={onDownloadRouteGPX} />
           </section>}
 
+          {page === 'cloud-display' && change && <section className="mly-task-content mly-info-point-cloud mly-cloud-compact" aria-label={labels['cloud-display']}>
+            <div className="mly-cloud-display">
+              <div className="mly-cloud-target" role="group" aria-label={labels['cloud-display']}>
+                {(['photo','scene','both'] as const).map(target =>
+                  <button key={target} type="button" aria-pressed={display.target===target}
+                    onClick={()=>change({target,comparing:false})}>
+                    {target==='photo' ? this.context.t('cloudPhoto') : target==='scene' ? '3D' : this.context.t('cloudBoth')}
+                  </button>)}
+              </div>
+              <label>{this.context.t('appColorMode')}
+                <select value={pointCloudColorMode} onChange={e=>change({},e.currentTarget.value as CloudColor)}>
+                  <option value="rgb">{this.context.t('appTrueRgb')}</option>
+                  <option value="elevation">{this.context.owned('Height Classification')}</option>
+                  <option value="distance">{this.context.t('cloudDistance')}</option>
+                  <option value="source">{this.context.t('appSource')}</option>
+                  <option value="mono">{this.context.t('cloudMono')}</option>
+                </select>
+              </label>
+              {pointCloudColorMode === 'elevation' && <PointCloudElevationLegend />}
+              {pointCloudColorMode === 'distance' && <div>
+                <div dir="ltr" className="mly-cloud-ramp" style={{background:'linear-gradient(to right,' + cloudDistances.map(d=>d.color+' '+d.value+'%').join(',') + ')'}}/>
+                <div dir="ltr" style={{display:'flex',justifyContent:'space-between'}}><span>0 m</span><span>100+ m</span></div>
+              </div>}
+              {pointCloudColorMode === 'source' && <details>
+                <summary>{this.context.t('appSource')}</summary>
+                {([['capture','Selected capture'],['sequence','Same sequence'],['component','Same connected component'],['nearby','Nearby capture']] as const).map(([key,label])=>
+                  <div key={key}><span aria-hidden="true" className="mly-cloud-swatch" style={{background:cloudRoles[key]}}/>{this.context.owned(label)}</div>)}
+              </details>}
+              <label>{this.context.t('cloudSize')} <bdi>{display.size}×</bdi>
+                <input type="range" min={1} max={5} step={1} value={display.size}
+                  onChange={e=>change({size:e.currentTarget.valueAsNumber})}/>
+              </label>
+              <label>{this.context.t('cloudOpacity')} <bdi>{display.opacity}%</bdi>
+                <input type="range" min={10} max={100} step={5} value={display.opacity}
+                  onChange={e=>change({opacity:e.currentTarget.valueAsNumber})}/>
+              </label>
+            <PointCloudAdaptiveControl count={this.props.pointCloudCorridorPointCount ?? 0}
+              paused={!!(this.props.pointCloudSceneFocus || isMeasureMode || isLassoMode || isSightMode || isViewshedMode)}
+              pointCloudAdaptive={this.props.pointCloudAdaptive} onPointCloudAdaptiveChange={this.props.onPointCloudAdaptiveChange} />
+              <button type="button" disabled={display.target==='photo' || display.comparing || this.props.pointCloudPrevious}
+                onClick={this.props.frameCloud}>{this.context.t('cloudFrame')}</button>
+              <button type="button" aria-pressed={display.comparing} onClick={()=>change({comparing:!display.comparing})}>
+                {display.comparing ? this.context.t('cloudRestore') : this.context.t('cloudCompare')}
+              </button>
+              <button type="button" onClick={()=>{change(CLOUD_DEFAULT,'rgb');this.props.onPointCloudAdaptiveChange?.(false);}}>
+                {this.context.t('cloudReset')}
+              </button>
+            </div>
+          </section>}
+
           {page === 'cloud-area' && <section className="mly-task-content mly-info-point-cloud mly-cloud-compact" aria-label={labels['cloud-area']}>
+            {change && <CloudHeightFilter key={display.heightRange?.join(':') ?? 'all'} range={display.heightRange}
+              change={change} ground={this.props.pointCloudGroundMode}/>}
             <PointCloudCorridorControls
               pointCloudCorridorPointCount={this.props.pointCloudCorridorPointCount}
               pointCloudLength={this.props.pointCloudLength}
@@ -552,9 +709,6 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               onLengthDragChange={value => this.setState({ sliderDragValue: value })}
               onWidthDragChange={value => this.setState({ sliderDragWidthValue: value })}
             />
-            <PointCloudAdaptiveControl count={this.props.pointCloudCorridorPointCount ?? 0}
-              paused={!!(this.props.pointCloudSceneFocus || isMeasureMode || isLassoMode || isSightMode || isViewshedMode)}
-              pointCloudAdaptive={this.props.pointCloudAdaptive} onPointCloudAdaptiveChange={this.props.onPointCloudAdaptiveChange} />
           </section>}
 
           {page === 'cloud-focus' && <section className="mly-task-content mly-info-point-cloud mly-cloud-compact" aria-label={labels['cloud-focus']}>
@@ -588,8 +742,13 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           {page === 'cloud-tools' && <section className="mly-task-content mly-info-point-cloud mly-cloud-tools-page" aria-label={labels['cloud-tools']}>
             <h3 className="mly-cloud-page-heading">{labels['cloud-tools']}</h3>
             <div className="mly-cloud-tools mly-cloud-tool-list">
+              {!activeCloudTool && !this.props.pointCloudLoading && !this.props.pointCloudPrevious &&
+                display.target !== 'scene' && !display.comparing && this.props.inspectPhotoHost && this.props.inspectPhotoPoint &&
+                <PhotoPointTool key={this.props.inspectPhotoImage} host={this.props.inspectPhotoHost} pick={this.props.inspectPhotoPoint}/>}
               <PointCloudLassoTools isLassoMode={isLassoMode} onToggleLassoMode={onToggleLassoMode} onClearLasso={onClearLasso}
                 hasLassoDrawing={this.props.hasLassoDrawing} lassoSelectionCount={this.props.lassoSelectionCount} />
+              {isLassoMode && !!this.props.lassoSelectionCount && this.props.lassoHeights &&
+                <LassoHeights stats={this.props.lassoHeights}/>}
               {isLassoMode && this.props.lassoSelectionCount === 0 &&
                 <span role="status" style={{ fontSize: 10 }}>{this.context.owned("No reconstructed points inside the lasso.")}</span>}
               {isLassoMode && !!this.props.lassoSelectionCount && !this.props.pointCloudLassoCount &&
@@ -619,12 +778,6 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               onResetCalibration={onResetCalibration}
               onSetNudgeStep={onSetNudgeStep}
             />
-            {this.props.onToggleCloudColor && <button type="button" className="mly-text-action mly-compact-action mly-cloud-shortcut-switch"
-              role="switch" aria-checked={pointCloudColorMode === "elevation"} aria-keyshortcuts={this.props.cloudShortcutsDisabled ? undefined : "C"}
-              onClick={this.props.onToggleCloudColor}>
-              <span>{this.context.owned("Height Classification")}</span>{!this.props.cloudShortcutsDisabled && <kbd aria-hidden="true">C</kbd>}
-            </button>}
-            {pointCloudColorMode === "elevation" && <PointCloudElevationLegend />}
             {this.props.onToggleCloudGround && <button type="button" className="mly-text-action mly-compact-action mly-cloud-shortcut-switch"
               role="switch" aria-checked={!!this.props.pointCloudGroundMode} aria-keyshortcuts={this.props.cloudShortcutsDisabled ? undefined : "X"}
               onClick={this.props.onToggleCloudGround}>
@@ -670,7 +823,8 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               {pointCloudVisible && page === 'cloud' && <>
                 <nav className="mly-task-list mly-cloud-navigation" aria-label={labels.cloud}>
                   {this.props.pointCloudCatalog && !this.props.pointCloudPrevious && !this.props.pointCloudLoading && taskButton('cloud-sources')}
-                  {taskButton('cloud-area')}
+                  {this.props.changeCloudDisplay && taskButton('cloud-display')}
+                  {taskButton('cloud-area',display.heightRange ? (display.heightRange[0] ?? '…') + ' – ' + (display.heightRange[1] ?? '…') + ' m' : undefined)}
                   {!!this.props.onFocusPointCloudScene && taskButton('cloud-focus')}
                   {taskButton('cloud-tools', activeCloudTool)}
                   {taskButton('cloud-settings')}

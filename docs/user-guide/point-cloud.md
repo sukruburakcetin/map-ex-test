@@ -34,15 +34,56 @@ Check **Technical details** for the load summary. The source count and the point
 
 For one object rather than the entire frame, [draw a lasso and refine the depth range](analysis-tools.md#inspect-an-object-in-point-cloud).
 
+## Compare the cloud with the photo
+
+Open **Point Cloud → Display**. Choose **Photo**, **3D**, or **Both** to show points in the views you need. The controls affect the display only. Hiding the cloud in one view does not remove points from exports.
+
+- **Point size** scales the dots in both views. Try 2× for sparse points. Lower **Opacity** to see details underneath.
+- **Frame cloud** moves the scene camera to the cloud extent. Choose **3D** or **Both** first.
+- **Hide for 3 s** temporarily hides the overlay and scene cloud. Choose **Show now** to end the comparison early.
+- **Reset display** restores RGB, 1× size, full opacity and both views, and turns Adaptive off. It keeps your area and focus.
+
+| Color mode | What the colors mean |
+| --- | --- |
+| True RGB | Colors recorded in the reconstruction. Scene colors are grouped into similar shades. |
+| Height | Estimated height relative to the cloud floor. Press **C** to switch between height and RGB when shortcuts are enabled. |
+| Distance | Horizontal distance from the capture location. Mint starts at 0 m, blue at 20 m, amber at 50 m and pink at 100 m or farther. |
+| Source | Expand the legend to distinguish the selected capture (green), same sequence (blue), connected component (orange) and nearby sources (purple). Multiple reconstructions can share a color. |
+| Monochrome | A uniform light color helps reveal the shape against a dark background. |
+
 ## Adjust the area and performance
 
-**Visible Area** controls the length and width around the image position. Each value extends in both directions along its axis. **Full** removes that axis limit within the loaded data. Widen the area before searching for more sources if the feature lies beyond the guides.
+**Visible Area** follows the street bearing. **Along street** sets the forward and backward limits. **Across street** sets the limits to the left and right. For example, 40 m along and 20 m across describes an 80 m × 40 m area. Use the separate **Full** toggle to remove a limit or return to the previous setting. Widen the area before searching for more sources if the feature lies beyond the guides.
 
-**Adaptive** temporarily reduces the number of points drawn while the 3D scene moves. It restores full detail after movement stops. It leaves fewer than 5,000 points at full detail and pauses during focus or analysis. For example, with 6,509 points in the area, the target while rotating is about half. Rotating the photo alone does not trigger scene sampling.
+**Display → Adaptive** temporarily reduces the number of points drawn while the 3D scene moves. It restores full detail after movement stops. It leaves fewer than 5,000 points at full detail and pauses during focus or analysis. For example, with 6,509 points in the area, the target while rotating is about half. Rotating the photo alone does not trigger scene sampling.
+
+## Filter by height
+
+Open **Point Cloud → Visible Area → Height range**. Enter either or both limits in metres and choose **Apply**. For example, enter 2 and 5 to show points from 2 through 5 m above the estimated baseline. Negative values are allowed. Blank limits are open. Both endpoints are included at the scene’s centimetre precision.
+
+This display filter combines with Ground Mode, the current area and focus. Clear it with **Clear** or **Reset display**. It leaves the original cloud and exports unchanged. Existing selections remain snapshots. Refocus to select from the new range.
+
+## Lasso statistics
+
+Draw a lasso in **Tools** and open **Statistics** for the count and minimum, average and maximum estimated heights in metres. Adjusting the depth range updates the summary. It uses selected photo points with valid heights, including points without a matching scene feature. Each point contributes equally to the average.
+
+## Inspect a point
+
+With other cloud tools off, click a point in the 3D scene to see its source, estimated relative height, distance, altitude and coordinates in the ArcGIS popup. You can copy coordinates there. In the photo, turn on **Point Cloud → Tools → Inspect**, then tap a dot. The photo returns to navigation after one tap. Press Escape or the tool button again to cancel.
+
+The photo toast shows the source number from **Inspect sources**, estimated height relative to the cloud baseline and horizontal distance from the capture. Height is approximate. In crowded areas the photo picks the closest dot on screen, preferring the nearer point on ties. The photo correction affects where you tap and leaves these measurements unchanged.
 
 ## Check alignment
 
-Open **Inspect sources** and select the source marked **Selected**. Use **Photo alignment** to check whether **Auto** is active. When the camera and reconstruction provide enough evidence, the widget adjusts the selected capture’s photo overlay. **Restore photo overlay** lets you compare the original. This correction does not move the 3D scene or rewrite source coordinates.
+Open **Inspect sources** and select the source marked **Selected**. Use **Photo alignment** to check whether **Auto** is active. When the camera and reconstruction provide enough evidence, the widget uses the selected capture to correct the photo camera height for all sources. A manual preview still isolates one capture. **Restore photo overlay** lets you compare the original. This correction does not move the 3D scene or rewrite source coordinates.
+
+Under **Photo alignment**, hide or show a source in the photo. Hidden sources stay out of new photo focus and lasso selections until restored or the cloud is replaced. The scene and exports retain the data. A warning appears when a source’s fifth percentile altitude differs from the selected capture by at least 3 m with at least 20 samples each. Slopes or elevated structures can also cause this difference.
+
+**Display → Height Classification** shows estimated height in metres relative to the cloud baseline. Cyan means approximately zero, with no terrain verification. Photo alignment changes the projection only, so the same point keeps its height color.
+
+The photo camera check uses at most 2,048 points from the selected reconstruction within 40 m forward and backward and 20 m on either side. It uses the same neighbourhood even at **Full**. Open **Photo alignment → Technical details** to check the sample count, uncorrected camera clearance, plane support and pitch difference. A missing correction can mean the camera already clears the surface or the evidence was insufficient. Full can still reveal distant points, reconstruction errors or objects hidden by nearer surfaces.
+
+If the local points yield no plane, **Camera estimate** can correct the photo vertically using a stable, nearly level camera path and corroborating heights from at least three connected sources. Technical details show agreeing sources over eligible sources. The separate check samples up to 2,048 retained points and can also check a sparse selected capture. A conflicting plane prevents this fallback. The estimate is approximate and can be switched off with **Restore photo overlay**. It does not change scene coordinates, terrain, pitch or exports.
 
 Use **Scene alignment** for separate height or pitch previews when available. **All sources** leaves source isolation. Some sources have too few points to estimate a reliable tilt.
 

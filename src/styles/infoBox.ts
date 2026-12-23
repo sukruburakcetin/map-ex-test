@@ -578,6 +578,39 @@ export const infoTaskNavigationCss = `
 .mly-info-panel .mly-cloud-compact details[open] > summary.mly-cloud-guide {
   background: var(--mly-theme-hover, #24533d) !important;
 }
+.mly-info-panel .mly-cloud-display {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 4px;
+  padding: 3px;
+}
+.mly-info-panel .mly-cloud-display .mly-cloud-target {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.mly-info-panel .mly-cloud-target button { flex: 1 0 auto; max-width: 100%; }
+.mly-info-panel .mly-cloud-display :is(button, select, input) {
+  min-width: 0;
+  box-sizing: border-box;
+  font: inherit;
+  min-height: 26px;
+  padding: 2px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.mly-info-panel .mly-cloud-display :is(select,input) {
+  display: block;
+  width: 100%;
+  margin: 0;
+  accent-color: var(--mly-theme-check, #38c593);
+}
+.mly-info-panel .mly-cloud-display label { margin: 0; min-width: 0; }
+.mly-info-panel .mly-cloud-display bdi { float: inline-end; font-weight: 650; }
+.mly-info-panel .mly-cloud-swatch {
+  display:inline-block; width:9px; height:9px; border-radius:50%; margin-inline-end:4px;
+}
+.mly-info-panel .mly-cloud-ramp { height:6px; border-radius:4px; }
 .mly-info-panel .mly-cloud-brief { container-type: inline-size; }
 .mly-info-panel .mly-cloud-brief > strong,
 .mly-info-panel .mly-cloud-brief > [role="status"] {
