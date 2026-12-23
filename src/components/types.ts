@@ -172,7 +172,7 @@ export interface InfoBoxProps {
   inspectSourceOrientation?: (key: string) => import('../features/point-cloud/pointCloudGeometry').SourceOrientation | undefined;
   onPreviewSourceHeight?: (restoreOnly?: boolean, pitch?: boolean, compare?: boolean) => void;
   onFocusPointCloudCluster?: (key: string) => void;
-  pointCloudSceneFocus?: { mode: 'photo' | 'selection' | 'cluster'; clusterKey?: string; lowHeight?: number; preview?: boolean; comparison?: import('../features/point-cloud/PointCloudMapLayer').PreviewComparison; showingOriginal?: boolean; pitchPreview?: boolean; heightPreview?: boolean; count: number };
+  pointCloudSceneFocus?: { pending?: boolean; mode: 'photo' | 'selection' | 'cluster'; clusterKey?: string; lowHeight?: number; preview?: boolean; comparison?: import('../features/point-cloud/PointCloudMapLayer').PreviewComparison; showingOriginal?: boolean; pitchPreview?: boolean; heightPreview?: boolean; count: number };
   pointCloudLassoCount?: number;
   lassoDepth?: LassoDepthSummary;
   hasLassoDrawing?: boolean;

@@ -1,4 +1,5 @@
 /** @jsx jsx */
+import { CloudInfoIcon } from './PointCloudStatusSection';
 import { OwnedMessage } from '../../i18n/WidgetLocale';
 import { useWidgetLocale } from '../../i18n/WidgetLocale';
 import { React, jsx } from 'jimu-core';
@@ -122,8 +123,8 @@ const { pointCloudLength, pointCloudMaxLength, pointCloudActualLength, onLengthC
                       )}
                     </div>
                     <details>
-                      <summary aria-label={owned('About the visible area')} style={cloudCorridorHelpButtonStyle}>
-                        <span aria-hidden="true">?</span>
+                      <summary className="mly-cloud-guide" aria-label={owned('About the visible area')} style={cloudCorridorHelpButtonStyle}>
+                        <CloudInfoIcon />
                       </summary>
                       <div style={{ ...cloudCorridorHelpPanelStyle, ...cloudCorridorHintStyle }}>
                         {owned('Map guides follow these limits. Each value applies on both sides of the image. Full removes that axis limit.')}

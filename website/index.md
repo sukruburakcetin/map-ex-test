@@ -46,6 +46,12 @@ Mapillary Explorer connects an ArcGIS Experience Builder map to Mapillary imager
 
 </div>
 
+## Compare a street photo with its 3D points
+
+[![Three views of a crossroads showing points from the selected capture, the street and the surrounding area.](assets/quick-start/cloud-coverage.svg)](../docs/user-guide/point-cloud.md)
+
+[Open the illustrated Point Cloud guide](../docs/user-guide/point-cloud.md) to choose a coverage area, focus on the current photo and check whether the points align.
+
 ## Find a direct answer
 
 [Configuration and integrations](../docs/reference.md) · [Troubleshooting](../docs/troubleshooting.md) · [Changelog](../CHANGELOG.md)

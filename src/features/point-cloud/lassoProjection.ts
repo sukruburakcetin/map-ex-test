@@ -1,3 +1,4 @@
+import type { PointCloudPoint } from '../../utils/pointCloudUtils';
 import type { PointCloudProjection } from './PointCloudViewerRenderer';
 
 /** SVG lasso vertices use canvas CSS pixels, not device pixels. */
@@ -53,9 +54,11 @@ export function selectLassoIndices(points: readonly LassoProjectedPoint[], lasso
 
     // Mathematically project all 3D map points back onto the 2D Screen
     points.forEach((p, idx) => {
+      if (projection.focus && !projection.focus.has(p as PointCloudPoint)) return;
       if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;
       // 1. Convert WGS84 to local ENU (East-North-Up) relative to the camera
       const enuCoords = toEnu(p.rawLon, p.rawLat, p.alt, ref.lng, ref.lat, ref.alt);
+      if (projection.offset && p.sourceCluster === projection.offset.source) enuCoords[2] += projection.offset.shift;
       // 2. Project into camera view space
       const vView = transform(viewMat, [enuCoords[0], enuCoords[1], enuCoords[2], 1.0]);
       // 3. Project into clip space

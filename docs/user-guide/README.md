@@ -17,6 +17,7 @@ Open the Experience Builder app and look for Mapillary Explorer. Your app builde
 - [Compare image dates](time-travel.md)
 - [Explore NeRF tours](nerf-tours.md)
 - [Filter traffic signs and objects](detection-filters.md)
+- [Load a point cloud, expand coverage and focus on a photo](point-cloud.md)
 - [Use optional coverage, routing, and analysis tools](analysis-tools.md)
 - [Select notes](note-selection.md), [search notes](notes-search.md), or [use a collaboration workspace](workspaces.md)
 - [Explore configured Places data](../places/README.md#explore-the-published-data)

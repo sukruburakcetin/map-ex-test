@@ -30,12 +30,12 @@ export const cloudCorridorButtonStyle: React.CSSProperties = {
     padding: 0,
     transition: "background 0.15s",
 };
-export const cloudCorridorDividerStyle: React.CSSProperties = { borderTop: "1px solid var(--mly-theme-border, #638974)", margin: "6px 0 5px" };
+export const cloudCorridorDividerStyle: React.CSSProperties = { borderTop: "1px solid var(--mly-theme-border, #638974)", margin: "4px 0 3px" };
 export const cloudCorridorPanelStyle: React.CSSProperties = {
-    marginTop: "4px",
+    marginTop: 0,
     background: "var(--mly-theme-panel, #142126)",
     borderRadius: "6px",
-    padding: "6px",
+    padding: "4px",
     width: "100%",
     border: "1px solid var(--mly-theme-border, #638974)",
     boxShadow: "none",
@@ -46,11 +46,11 @@ export const cloudCorridorPanelStyle: React.CSSProperties = {
 };
 export const cloudCorridorHeaderStyle: React.CSSProperties = {
   position: "relative", display: "flex", alignItems: "start", justifyContent: "space-between",
-  gap: 4, marginBlockEnd: 4,
+  gap: 4, marginBlockEnd: 2,
 };
 export const cloudCorridorHelpButtonStyle: React.CSSProperties = {
   display: "grid", placeItems: "center", width: 24, height: 24, boxSizing: "border-box",
-  border: "1px solid var(--mly-theme-border, #52736b)", borderRadius: 5, fontSize: 10,
+  border: "none", borderRadius: "50%", fontSize: 10,
   color: "var(--mly-theme-muted, #b9d4c4)", cursor: "pointer",
 };
 export const cloudCorridorHelpPanelStyle: React.CSSProperties = {
@@ -64,9 +64,9 @@ export const cloudCorridorTitleStyle: React.CSSProperties = {
 export const cloudCorridorHintStyle: React.CSSProperties = {
   color: "var(--mly-theme-muted, #b9d4c4)", fontSize: 10, lineHeight: 1.35,
 };
-export const cloudCorridorHeadingStyle: React.CSSProperties = { fontSize: "10px", fontWeight: 600, color: "var(--mly-theme-text, #edf5f0)", marginBottom: "4px", textAlign: "center" };
+export const cloudCorridorHeadingStyle: React.CSSProperties = { fontSize: "10px", fontWeight: 600, color: "var(--mly-theme-text, #edf5f0)", marginBottom: "2px", textAlign: "center" };
 export const cloudCorridorAxisStyle: React.CSSProperties = { fontWeight: 400, color: "var(--mly-theme-muted,#b5d7c6)", fontSize: "10px" };
-export const cloudCorridorStepRowStyle: React.CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "5px", gap: "3px" };
+export const cloudCorridorStepRowStyle: React.CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "2px", gap: "3px" };
 export function cloudCorridorLengthValueStyle(isLengthFull: boolean): React.CSSProperties { return { fontSize: "10px", fontWeight: "bold", color: isLengthFull ? "var(--mly-theme-text, #edf5f0)" : "var(--mly-theme-accent, #37d582)", textAlign: "center", flex: 1, minWidth: 0, overflowWrap: "anywhere", fontVariantNumeric: "tabular-nums" }; }
 export function cloudCorridorLengthIncreaseStyle(isLengthFull: boolean, btnBase: React.CSSProperties): React.CSSProperties { return { ...btnBase, opacity: isLengthFull ? 0.35 : 1, cursor: isLengthFull ? "default" : "pointer" }; }
 export const cloudCorridorSliderTrackStyle: React.CSSProperties = { position: "relative", width: "100%" };

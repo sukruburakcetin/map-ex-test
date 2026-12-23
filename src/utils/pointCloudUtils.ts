@@ -1090,7 +1090,9 @@ export function summarizePointCloud(result: PointCloudResult, visible: number, l
 /** Display-only filter. Original indices and stored geometry are never changed. */
 export function pointCloudDisplayExpression(count: number, adaptive: boolean, moving: boolean, toolsActive: boolean, groundHeight?: number): string {
     const ground = groundHeight === undefined ? '1=1' : `relativeHeight < ${groundHeight}`;
-    const stride = adaptive && moving && !toolsActive ? Math.max(1, Math.ceil(count / 20000)) : 1;
+    if (!adaptive || !moving || toolsActive || count < 5000) return ground;
+    if (count > 40000 && count <= 100000) return `(${ground}) AND MOD(originalIndex, 20) < 3`;
+    const stride = count <= 15000 ? 2 : count <= 40000 ? 4 : 10;
     return stride > 1 ? `(${ground}) AND MOD(originalIndex, ${stride}) = 0` : ground;
 }
 

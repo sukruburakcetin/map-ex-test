@@ -34,6 +34,7 @@ export interface PointCloudResultDependencies {
   clearMapSelection?(): void;
   readViewerRenderer(): { readonly ready: boolean; setHighlight(index: number): void; setPinnedPoint?(point: PointCloudPoint | null): void; updatePoints(points: PointCloudPoint[]): void } | null;
   resizeViewer(): void;
+  prepareReplacement?(): void;
   attachViewer(result: PointCloudResult, imageId: string): void;
   recordIssue(message: string, automatic: boolean, toast?: string): void;
   notifyLoaded(result: PointCloudResult, points: PointCloudPoint[]): void;
@@ -91,6 +92,7 @@ export class PointCloudResultApplication {
     const initialPoints = filterPointCloudCorridor(result.points, camera.lon, camera.lat, basis, currentLength, halfWidth);
     d.setFilteredPoints(initialPoints);
     if (d.readViewerRenderer()?.ready) {
+      d.prepareReplacement?.();
       d.readViewerRenderer()!.setHighlight(-1);
       d.readViewerRenderer()!.updatePoints(initialPoints);
       d.resizeViewer();

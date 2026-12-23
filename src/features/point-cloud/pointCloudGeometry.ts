@@ -164,7 +164,7 @@ export interface SourceOrientation {
     terrain: Record<string, number>;
     groundInfo: Record<string, string | number | boolean | null>;
   };
-  photoPreview?: { shift: number; start: (onCompare?: (result: PhotoComparison) => void) => (() => void) | undefined };
+  photoPreview?: { shift: number; active?: boolean; comparison?: PhotoComparison; restore?: () => void; start: (onCompare?: (result: PhotoComparison) => void) => (() => void) | undefined };
   eligiblePitch?: number;
 }
 

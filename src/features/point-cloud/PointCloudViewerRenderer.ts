@@ -42,7 +42,10 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
   _colorBuffer: WebGLBuffer | null;
   _lassoBuffer: WebGLBuffer | null;
   _vertexCount: number;
+  _focus?: ReadonlySet<PointCloudPoint>;
   _photoSource?: number;
+  _offset?: PhotoOffset;
+  _firstFrame?: () => void;
   _modelMatrix: Float32Array;
   _points: PointCloudPoint[];
   _selectedIndex: number;
@@ -65,7 +68,10 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
   updateHighlightBuffer(): void;
   updatePinnedBuffer(): void;
 }
+type PhotoOffset = { readonly source: number; readonly shift: number };
 export interface PointCloudProjection {
+  readonly offset?: PhotoOffset;
+  readonly focus?: ReadonlySet<PointCloudPoint>;
   readonly photoSource?: number;
   readonly viewMatrix: Float32Array;
   readonly projectionMatrix: Float32Array;
@@ -106,13 +112,45 @@ export class PointCloudViewerRenderer {
       for (let i=0;i<4;i++) viewMatrix[12+i] += viewMatrix[8+i]*renderer._modelMatrix[14];
       return {viewMatrix, photoSource:renderer._photoSource, projectionMatrix:renderer._lastProjMatrix, reference:renderer._currentReference};
     }
-    return { viewMatrix: renderer._lastViewMatrix, projectionMatrix: renderer._lastProjMatrix, reference: renderer._currentReference };
+    return { ...(includePreview && renderer._focus ? {focus: renderer._focus} : {}), ...(includePreview && renderer._offset ? {offset: renderer._offset} : {}), viewMatrix: renderer._lastViewMatrix, projectionMatrix: renderer._lastProjMatrix, reference: renderer._currentReference };
+  }
+
+  prepareReplacement(firstFrame: () => void) {
+    const r = this.renderer;
+    if (!r) return;
+    r._focus = undefined;
+    r._offset = undefined;
+    r._firstFrame = () => queueMicrotask(() => {
+      if (this.active && this.renderer === r && this.ready) firstFrame();
+    });
+  }
+
+  setPhotoFocus(points?: ReadonlySet<PointCloudPoint>): boolean {
+    const r = this.renderer;
+    if (!this.active || !r || r._focus === points) return false;
+    r._focus = points;
+    r.updateColors();
+    return true;
+  }
+
+  get photoOffset() { return this.active ? this.renderer?._offset : undefined; }
+
+  // Rebuild only the photo positions and markers. Preserve lasso flags and point IDs.
+  setPhotoOffset(offset?: PhotoOffset): boolean {
+    const r = this.renderer;
+    if (!this.ready || !r?._currentReference || r._photoSource !== undefined) return false;
+    if (offset && (!Number.isInteger(offset.source) || offset.source < 0 ||
+        !Number.isFinite(offset.shift) || offset.shift < -30 || offset.shift > -1)) return false;
+    if (r._offset?.source === offset?.source && r._offset?.shift === offset?.shift) return true;
+    r._offset = offset;
+    r.onReference(this.viewer, r._currentReference);
+    return true;
   }
 
   /** Restrict the photo to one capture without changing point order or source data. */
   previewPhoto(source: number, shift: number): (() => void) | undefined {
     const renderer = this.renderer;
-    if (!renderer || !this.ready || renderer._photoSource !== undefined ||
+    if (!renderer || !this.ready || renderer._offset || renderer._photoSource !== undefined ||
         !Number.isInteger(source) || source < 0 || !Number.isFinite(shift) ||
         !renderer._points.some(p => p.sourceCluster === source)) return;
     renderer._photoSource = source;
@@ -128,7 +166,7 @@ export class PointCloudViewerRenderer {
     };
   }
 
-  /** Manual inspection only. The SDK reference is the ENU origin, not the eye.
+  /** Sample raw geometry independently of any display correction. The SDK reference is the ENU origin, not the eye.
    * The renderer uses an identity model matrix and column-major WebGL matrices.
    * Report projected centers, not pixel visibility or semantic sky detection. */
   inspectProjection(selected: number, entries: readonly {relation: string}[] = [], photoShift?: number) {
@@ -242,10 +280,13 @@ export class PointCloudViewerRenderer {
    * Point arrays retain identity/order. A failed registration keeps the prior
    * cached callback state and warning behavior, without claiming an active owner.
    */
-  attach(viewer: PointCloudRendererViewer | null, points: PointCloudPoint[]): boolean {
+  attach(viewer: PointCloudRendererViewer | null, points: PointCloudPoint[], firstFrame?: () => void): boolean {
     if (!viewer) return false;
     this.detach();
     const renderer = this.createRenderer(points);
+    if (firstFrame) renderer._firstFrame = () => queueMicrotask(() => {
+      if (this.active && this.renderer === renderer && this.ready) firstFrame();
+    });
     try {
       viewer.addCustomRenderer(renderer);
       this.viewer = viewer; this.renderer = renderer; this.active = true;
@@ -337,6 +378,8 @@ export class PointCloudViewerRenderer {
 
     const dependencies = this.dependencies;
     const geodeticToEnu = dependencies.toEnu;
+    const photoDelta = (offset: PhotoOffset | undefined, point: PointCloudPoint) =>
+      offset && point.sourceCluster === offset.source ? offset.shift : 0;
     const renderer: PointCloudRendererState = {
       id: "point-cloud-renderer",
       renderPass: dependencies.readOpaquePass(),
@@ -399,7 +442,7 @@ export class PointCloudViewerRenderer {
           const relH = p.alt - base + nudgeZ;
 
           // Alpha flag: 255 = visible, 0 = hidden (Ground Mode)
-          const hidden = this._photoSource !== undefined && p.sourceCluster !== this._photoSource;
+          const hidden = (this._focus && !this._focus.has(p)) || this._photoSource !== undefined && p.sourceCluster !== this._photoSource;
           const a = hidden || (isGroundMode && relH >= limit) ? 0 : 255;
 
           if (mode === "elevation") {
@@ -455,7 +498,7 @@ export class PointCloudViewerRenderer {
         const positions: number[] = [];
         for (const p of filteredPoints) {
           const enu = geodeticToEnu(p.rawLon, p.rawLat, p.alt, this._currentReference.lng, this._currentReference.lat, this._currentReference.alt);
-          positions.push(enu[0], enu[1], enu[2]);
+          positions.push(enu[0], enu[1], enu[2] + photoDelta(this._offset, p));
         }
         gl.bindBuffer(gl.ARRAY_BUFFER, this._positionBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.DYNAMIC_DRAW);
@@ -488,7 +531,7 @@ export class PointCloudViewerRenderer {
         const enu = geodeticToEnu(p.rawLon, p.rawLat, p.alt, this._currentReference.lng, this._currentReference.lat, this._currentReference.alt);
 
         gl.bindBuffer(gl.ARRAY_BUFFER, this._highlightBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(enu), gl.DYNAMIC_DRAW);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([enu[0], enu[1], enu[2] + photoDelta(this._offset, p)]), gl.DYNAMIC_DRAW);
       },
 
       updatePinnedBuffer() {
@@ -500,7 +543,7 @@ export class PointCloudViewerRenderer {
         if (!this._pinnedBuffer) return;
         const enu = geodeticToEnu(point.rawLon, point.rawLat, point.alt, reference.lng, reference.lat, reference.alt);
         gl.bindBuffer(gl.ARRAY_BUFFER, this._pinnedBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(enu), gl.DYNAMIC_DRAW);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([enu[0], enu[1], enu[2] + photoDelta(this._offset, point)]), gl.DYNAMIC_DRAW);
       },
 
       /** SDK attachment callback: compile the existing shaders and allocate buffers in original order. */
@@ -538,7 +581,7 @@ export class PointCloudViewerRenderer {
         const positions: number[] = [];
         for (const p of this._points) {
           const enu = geodeticToEnu(p.rawLon, p.rawLat, p.alt, reference.lng, reference.lat, reference.alt);
-          positions.push(enu[0], enu[1], enu[2]);
+          positions.push(enu[0], enu[1], enu[2] + photoDelta(this._offset, p));
         }
         this._vertexCount = positions.length / 3;
 
@@ -572,7 +615,7 @@ export class PointCloudViewerRenderer {
         const positions: number[] = [];
         for (const p of this._points) {
           const enu = geodeticToEnu(p.rawLon, p.rawLat, p.alt, reference.lng, reference.lat, reference.alt);
-          positions.push(enu[0], enu[1], enu[2]);
+          positions.push(enu[0], enu[1], enu[2] + photoDelta(this._offset, p));
         }
         gl.bindBuffer(gl.ARRAY_BUFFER, this._positionBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
@@ -599,6 +642,11 @@ export class PointCloudViewerRenderer {
         // [4.5.0 Update] Intercept and cache matrices for the outside Raycaster
         this._lastViewMatrix = new Float32Array(viewMatrix);
         this._lastProjMatrix = new Float32Array(projectionMatrix);
+        if (this._firstFrame && this._vertexCount) {
+          const run = this._firstFrame;
+          this._firstFrame = undefined;
+          run();
+        }
         const gl = context;
         const program = this._program;
         if (!program || !this._positionBuffer || this._vertexCount === 0) return;
@@ -637,8 +685,8 @@ export class PointCloudViewerRenderer {
         gl.depthMask(true);
 
         const source = this._photoSource;
-        const pinned = this._pinnedPoint && (source === undefined || this._pinnedPoint.sourceCluster === source) ? this._pinnedBuffer : null;
-        const hover = this._selectedIndex >= 0 && (source === undefined || this._points[this._selectedIndex]?.sourceCluster === source) && (!pinned || this._points[this._selectedIndex] !== this._pinnedPoint)
+        const pinned = this._pinnedPoint && (!this._focus || this._focus.has(this._pinnedPoint)) && (source === undefined || this._pinnedPoint.sourceCluster === source) ? this._pinnedBuffer : null;
+        const hover = this._selectedIndex >= 0 && (!this._focus || this._focus.has(this._points[this._selectedIndex])) && (source === undefined || this._points[this._selectedIndex]?.sourceCluster === source) && (!pinned || this._points[this._selectedIndex] !== this._pinnedPoint)
           ? this._highlightBuffer : null;
         if (hover || pinned) {
           gl.uniform1f(this._uIsHighlightDrawLoc, hover ? 1.0 : 2.0);

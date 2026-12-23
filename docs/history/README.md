@@ -13,7 +13,7 @@ The [5.0 inventory](../releases/5.0-change-inventory.md) retains the release com
 
 ## Refactoring and installer history
 
-These records preserve dated installer prerequisites, rollback instructions, and test evidence. Use the [current resume page](../../CONTINUE-HERE.md) for active work.
+These records preserve dated installer prerequisites, rollback instructions, and test evidence. For current development instructions, see the [widget development guide](../widget-development.md).
 
 - [ACCOUNT-HANDOFF.md](refactoring/ACCOUNT-HANDOFF.md)
 - [CONTINUE-HERE.md](refactoring/CONTINUE-HERE.md)

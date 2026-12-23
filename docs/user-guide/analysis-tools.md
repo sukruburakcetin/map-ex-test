@@ -13,6 +13,8 @@ These workflows use the active map and selected capture. Availability depends on
 !!! tip "Choose the right view"
     If a map tool is unavailable, check the selected capture and the active map type. Some point-cloud analysis and scene-lighting controls depend on a 3D view.
 
+New to reconstructed points? [Start with the illustrated Point Cloud guide](point-cloud.md) to load one capture and check its alignment.
+
 ## Inspect an object in Point Cloud
 
 ![Illustration of a photo lasso around a sign and a side view where reconstructed points near the sign sit closer to the camera than background points.](../../website/assets/quick-start/point-cloud.svg)
@@ -27,6 +29,6 @@ These workflows use the active map and selected capture. Availability depends on
 
 - **Background still selected.** Use **Pick Depth** near the object, then narrow **Near** and **Far** around the group you want to inspect.
 - **The object disappears.** Reset the range and try a slightly wider lasso. A sparse reconstruction may contain only a few points on the object, even when it looks clear in the photo.
-- **You need more context.** Return to **Point Cloud** and expand along the sequence or explore nearby reconstructions when offered. Check the loaded reconstruction count before relying on the result.
+- **You need more context.** Open **Point Cloud → Coverage** and try **Along street** or **Surrounding area**. Check the loaded reconstruction count before relying on the result.
 
 **You’ve finished when** you can isolate a group, see how it sits in the scene, and tell whether the reconstruction captured enough of the object for your task.

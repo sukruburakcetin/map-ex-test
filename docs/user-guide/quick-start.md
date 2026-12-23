@@ -26,6 +26,7 @@ For a single capture, open **More** in the image tools and choose **Share view**
 | --- | --- |
 | Explore a reconstructed landmark | [Open a NeRF tour](nerf-tours.md). |
 | Find streets that may need newer imagery | [Analyze Street Coverage](street-coverage.md#example-find-a-street-to-recapture). |
+| Compare a photo with 3D points | [Open Point Cloud and focus the scene](point-cloud.md). |
 | Inspect reconstructed points around a sign | [Use Point Cloud lasso](analysis-tools.md#inspect-an-object-in-point-cloud) in an app with a 3D scene. |
 
 [Get help with imagery or previews](../troubleshooting.md)

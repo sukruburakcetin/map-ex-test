@@ -544,6 +544,84 @@ export const infoTaskNavigationCss = `
   border-radius: var(--mly-action-radius);
   box-shadow: none;
 }
+.mly-info-panel .mly-task-content.mly-cloud-compact {
+  container-type: inline-size;
+  padding-block: 3px 5px;
+  overflow-wrap: anywhere;
+}
+.mly-info-panel .mly-cloud-compact > div {
+  min-width: 0;
+  font-size: 10px;
+  font-size: clamp(10px, 10cqi, 12px);
+  line-height: 1.32;
+}
+.mly-info-panel .mly-source-compact :is(button,select) {
+  font-size: inherit;
+  line-height: 1.25;
+  padding-block: 2px;
+}
+.mly-info-panel .mly-cloud-compact .mly-focus-row {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) 24px;
+  align-items: center;
+  gap: 3px;
+  box-sizing: border-box;
+}
+.mly-info-panel .mly-focus-row details { display: contents; }
+.mly-info-panel .mly-focus-row details > p { grid-column: 1 / -1; }
+.mly-info-panel .mly-cloud-compact summary.mly-cloud-guide {
+  cursor: pointer;
+  list-style: none;
+  color: var(--mly-theme-text, #effaf4);
+}
+.mly-info-panel .mly-cloud-guide::-webkit-details-marker { display: none; }
+.mly-info-panel .mly-cloud-compact details[open] > summary.mly-cloud-guide {
+  background: var(--mly-theme-hover, #24533d) !important;
+}
+.mly-info-panel .mly-cloud-brief { container-type: inline-size; }
+.mly-info-panel .mly-cloud-brief > strong,
+.mly-info-panel .mly-cloud-brief > [role="status"] {
+  display: block;
+  font-size: 10px;
+  font-size: clamp(10px, 10cqi, 12px);
+  line-height: 1.32;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+.mly-info-panel .mly-cloud-brief > [role="status"] {
+  opacity: .9;
+  font-variant-numeric: tabular-nums;
+}
+.mly-info-panel .mly-cloud-brief-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 3px;
+  margin-top: 4px;
+}
+.mly-info-panel .mly-cloud-brief-actions button {
+  font: inherit;
+  font-size: 10px;
+  min-width: 0;
+  min-height: 24px;
+  padding: 2px;
+  line-height: 1.2;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.mly-info-panel .mly-info-point-cloud :is(.mly-cloud-brief-actions,.mly-source-compact,.mly-focus-row) :is(button,summary).mly-cloud-guide {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent !important;
+  border-color: transparent !important;
+}
+.mly-info-panel .mly-info-point-cloud :is(.mly-cloud-brief-actions,.mly-source-compact,.mly-focus-row) :is(button,summary).mly-cloud-guide:hover {
+  background: var(--mly-theme-hover, #24533d) !important;
+}
 .mly-info-panel .mly-info-point-cloud button[data-cloud-clear] {
   color: var(--mly-theme-danger, #ffb6a6) !important;
 }

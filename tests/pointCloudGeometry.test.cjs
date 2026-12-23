@@ -219,9 +219,9 @@ test('diagnostic pose sample survives source disposal without raw point or ID re
  assert.equal(sampleViewerPoses([record,record],0),undefined);
 });
 
-test('Houston photo preview requires explicit activation and restores independently of scene geometry',()=>{
+test('Houston photo alignment works without source focus and restores independently of scene geometry',()=>{
  const widget=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
- const body=widget.slice(widget.indexOf('  private inspectSource ='),widget.indexOf('  private previewSourceHeight ='));
+ const body=widget.slice(widget.indexOf('  private photoPending ='),widget.indexOf('  private previewSourceHeight ='));
  const make=englishFunction('inspectSourceOrientation','sourceCameraPath','supportedPitch',
    compile('class Inspector {'+body+'}\nreturn new Inspector();'));
  const calls=[],fit={status:'estimated',confidence:'strong',estimatedAnchorAltitude:14.12,differenceDeg:.23};
@@ -233,7 +233,7 @@ test('Houston photo preview requires explicit activation and restores independen
   _pointCloudViewerRenderer:{inspectProjection:()=>sample,previewPhoto:(i,z)=>{calls.push([i,z]);return ()=>calls.push('restore')}}});
  assert.equal(inspector.inspectSource('a').photoPreview,undefined);
  const withFit=make(()=>({source:[.26,.4],cells:91,support:87}),(records)=>({diagnostics:{identity:{relation:'capture',sourceIsAnchor:true},centerFit:records?fit:null}}),()=>undefined);
- Object.assign(withFit,Object.fromEntries(Object.entries(inspector).filter(([k])=>k!=='inspectSource')));
+ Object.assign(withFit,Object.fromEntries(Object.entries(inspector).filter(([k])=>!['inspectSource','alignPhoto','redrawPhoto'].includes(k))));
  withFit._pointCloudAcquisition.result.diagnosticPoses={source:0,records:[poses209()]};
  const report=withFit.inspectSource('a');
  assert.equal(report.diagnostics.poseSource,'cacheMiss');
@@ -242,6 +242,21 @@ test('Houston photo preview requires explicit activation and restores independen
  const stop=report.photoPreview.start();
  assert.equal(calls[0][0],0);assert.ok(Math.abs(calls[0][1]+12.12)<1e-6);
  stop();stop();assert.deepEqual(calls.slice(1),['restore']);
+ const r=withFit._pointCloudViewerRenderer;
+ Object.assign(r,{ready:true,getProjection:()=>({reference:{alt:2},viewMatrix:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}),
+   setPhotoOffset(offset){this.photoOffset=offset;return true}});
+ withFit._pointCloudAcquisition.result.reconstructions[0].relation='capture';
+ delete withFit.state.pointCloudSceneFocus;
+ withFit.alignPhoto();
+ assert.equal(r.photoOffset.source,0);
+ assert.ok(Math.abs(r.photoOffset.shift+12.12)<1e-6);
+ withFit.state.pointCloudSceneFocus={clusterKey:'a'};
+ const active=withFit.inspectSource('a').photoPreview;
+ assert.ok(active.active);
+ active.restore();
+ assert.equal(r.photoOffset,undefined);
  sample.eyeAboveFloorApprox=1.5;
+ withFit.alignPhoto();
+ assert.equal(r.photoOffset,undefined);
  assert.equal(withFit.inspectSource('a').photoPreview,undefined);
 });

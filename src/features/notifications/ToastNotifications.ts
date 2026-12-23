@@ -1,5 +1,5 @@
 /** Notification ownership lets cloud cleanup preserve a newer unrelated toast. */
-export type ToastOwner = 'point-cloud-progress';
+export type ToastOwner = 'point-cloud-progress' | 'photo-focus';
 
 /** Rendering/localization and React state publication stay with the host. */
 export interface ToastNotificationHost<Message> {

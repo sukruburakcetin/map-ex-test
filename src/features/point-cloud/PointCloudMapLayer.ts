@@ -67,7 +67,7 @@ export interface PointCloudMapUpdate<V, R> {
   definitionExpression: string;
   silent: boolean;
 }
-export interface PointCloudMapDependencies<L, V, R> {
+export interface PointCloudMapDependencies<L, V extends PointCloudMapView<L>, R> {
   createHoverMarker?(view: V, layer: L): {
     show(geometry: PointCloudFeature['geometry']): void;
     hide(): void;
@@ -171,6 +171,10 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
   /** Resolve filtered viewer indices to confirmed SDK ObjectIDs; omit unconfirmed points.
    * originalIndex + 1 is a logical ID, while an assigned ObjectID may differ.
    */
+  confirmedIndex(index: number): boolean {
+    return Number.isFinite(this.viewerObjectIds[index]);
+  }
+
   objectIds(indices: readonly number[]): number[] {
     return indices.map(index => this.viewerObjectIds[index]).filter(Number.isFinite);
   }

@@ -215,7 +215,7 @@ export interface WidgetState {
   pointCloudLoading?: boolean;
   pointCloudVisible?: boolean;
   pointCloudCatalog?: { imageId: string; entries: import("../utils/pointCloudUtils").PointCloudCatalogEntry[]; searching: boolean; partial: boolean };
-  pointCloudSceneFocus?: { mode: 'photo' | 'selection' | 'cluster'; clusterKey?: string; lowHeight?: number; preview?: boolean; comparison?: import('../features/point-cloud/PointCloudMapLayer').PreviewComparison; showingOriginal?: boolean; pitchPreview?: boolean; heightPreview?: boolean; count: number };
+  pointCloudSceneFocus?: { pending?: boolean; mode: 'photo' | 'selection' | 'cluster'; clusterKey?: string; lowHeight?: number; preview?: boolean; comparison?: import('../features/point-cloud/PointCloudMapLayer').PreviewComparison; showingOriginal?: boolean; pitchPreview?: boolean; heightPreview?: boolean; count: number };
   pointCloudAvailable?: boolean; // null = unknown, false = no sfm_cluster for this image
   pointCloudGroundMode: boolean;
   cloudShortcutsDisabled?: boolean;

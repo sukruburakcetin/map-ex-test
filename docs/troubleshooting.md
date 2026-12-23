@@ -4,6 +4,7 @@
 
 - **I see coverage lines but no image points.** Zoom in until individual captures appear. If the map looks empty, try a covered street, clear the date filter, and set the panorama filter to **All**.
 - **A hover preview is slow or unavailable.** Select a visible capture point to open it directly. If the viewer also fails, try another covered area. [First capture](getting-started.md)
+- **Point Cloud looks unchanged.** [Check the point count, photo frame and active filters](user-guide/point-cloud.md#when-the-view-looks-unchanged) before downloading more data.
 - **Time Travel or another tool is missing.** Time Travel needs eligible nearby captures. NeRF tours, Point Cloud, and shared workspaces also depend on the app’s configuration or available data. [Quick Start](user-guide/quick-start.md)
 
 ## Building and publishing an app

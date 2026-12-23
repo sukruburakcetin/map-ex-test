@@ -22,7 +22,7 @@ import { PointCloudCalibrationControls } from '../features/point-cloud/PointClou
 import { PointCloudCorridorControls } from '../features/point-cloud/PointCloudCorridorControls';
 import { PointCloudElevationLegend } from '../features/point-cloud/PointCloudElevationLegend';
 import { PointCloudExportControls } from '../features/point-cloud/PointCloudExportControls';
-import { PointCloudAdaptiveControl, PointCloudStatus } from '../features/point-cloud/PointCloudStatusSection';
+import { CloudInfoIcon, PointCloudAdaptiveControl, PointCloudStatus } from '../features/point-cloud/PointCloudStatusSection';
 import { PointCloudMeasureTools, PointCloudLassoTools, PointCloudSightTools, PointCloudViewshedTools } from '../features/point-cloud/PointCloudToolSections';
 import { RouteControls, RoutePointControls } from '../features/routing/RouteControls';
 import { SolarToolsSection } from '../features/solar/SolarToolsSection';
@@ -32,9 +32,9 @@ import { infoPanelShellStyle, infoControlsViewportStyle, infoStatusCardStyle, in
 
 /** Extra-time presets are owned by features/routing/RouteControls.tsx. */
 
-type CloudToolPage = 'cloud-sources' | 'cloud-area' | 'cloud-focus' | 'cloud-tools' | 'cloud-settings';
+type CloudToolPage = 'cloud-help' | 'cloud-coverage' | 'cloud-sources' | 'cloud-area' | 'cloud-focus' | 'cloud-tools' | 'cloud-settings';
 const isCloudToolPage = (page: InfoBoxPage): page is CloudToolPage =>
-  page === 'cloud-sources' || page === 'cloud-area' || page === 'cloud-focus' || page === 'cloud-tools' || page === 'cloud-settings';
+  page === 'cloud-help' || page === 'cloud-coverage' || page === 'cloud-sources' || page === 'cloud-area' || page === 'cloud-focus' || page === 'cloud-tools' || page === 'cloud-settings';
 
 type InfoBoxPage = 'home' | 'details' | 'coverage' | 'route' | 'cloud' | CloudToolPage | 'scene' | ImageInformationPage;
 
@@ -391,6 +391,8 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       coverage: this.context.t('uiStreetCoverage'),
       route: this.context.t('appPlanRoute'),
       cloud: this.context.t('appInfoPointCloud'),
+      'cloud-help': this.context.t('cloudCoverageGuide'),
+      'cloud-coverage': this.context.t('cloudExpand'),
       'cloud-sources': this.context.owned('Inspect sources'),
       'cloud-area': this.context.owned('Visible Area'),
       'cloud-focus': this.context.owned('Focus'),
@@ -534,7 +536,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
             <RouteControls hideHeading routePreviewHost={this.props.routePreviewHost} runtimeRoutingEngine={runtimeRoutingEngine} isGeneratingRoute={isGeneratingRoute} onChangeRuntimeRoutingEngine={onChangeRuntimeRoutingEngine} runtimeTravelMode={runtimeTravelMode} onChangeRuntimeTravelMode={onChangeRuntimeTravelMode} travelModeAvailability={travelModeAvailability} routeData={routeData} routePickMode={routePickMode} onSetRoutePickMode={onSetRoutePickMode} routeStartPoint={routeStartPoint} routeEndPoint={routeEndPoint} onResetRoutePoints={onResetRoutePoints} routeSpareMinutes={routeSpareMinutes} onChangeSpareMinutes={onChangeSpareMinutes} onGenerateRoute={onGenerateRoute} routeGenerationProgress={routeGenerationProgress} onDownloadRouteGPX={onDownloadRouteGPX} />
           </section>}
 
-          {page === 'cloud-area' && <section className="mly-task-content mly-info-point-cloud" aria-label={labels['cloud-area']}>
+          {page === 'cloud-area' && <section className="mly-task-content mly-info-point-cloud mly-cloud-compact" aria-label={labels['cloud-area']}>
             <PointCloudCorridorControls
               pointCloudCorridorPointCount={this.props.pointCloudCorridorPointCount}
               pointCloudLength={this.props.pointCloudLength}
@@ -550,22 +552,32 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               onLengthDragChange={value => this.setState({ sliderDragValue: value })}
               onWidthDragChange={value => this.setState({ sliderDragWidthValue: value })}
             />
+            <PointCloudAdaptiveControl count={this.props.pointCloudCorridorPointCount ?? 0}
+              paused={!!(this.props.pointCloudSceneFocus || isMeasureMode || isLassoMode || isSightMode || isViewshedMode)}
+              pointCloudAdaptive={this.props.pointCloudAdaptive} onPointCloudAdaptiveChange={this.props.onPointCloudAdaptiveChange} />
           </section>}
 
-          {page === 'cloud-focus' && <section className="mly-task-content mly-info-point-cloud" aria-label={labels['cloud-focus']}>
+          {page === 'cloud-focus' && <section className="mly-task-content mly-info-point-cloud mly-cloud-compact" aria-label={labels['cloud-focus']}>
             <div className="mly-cloud-tools mly-cloud-focus-actions">
-              <button className="mly-text-action mly-coverage-action" type="button"
-                disabled={!!this.props.pointCloudPrevious}
-                title={this.context.owned("Filters 3D points to the current photo frame.")}
-                onClick={() => this.props.onFocusPointCloudScene?.("photo")}>
-                {this.context.owned(this.props.pointCloudSceneFocus?.mode === "photo" ? "Refocus Photo View" : "Focus Photo View")}
-              </button>
-              {!this.props.pointCloudSceneFocus && !this.props.pointCloudPrevious &&
-                <p className="mly-drilldown-action-help">{this.context.owned("Filters 3D points to the current photo frame.")}</p>}
+              <div className="mly-focus-row">
+                <button className="mly-text-action mly-coverage-action" type="button"
+                  disabled={!!this.props.pointCloudPrevious}
+                  title={this.context.t('cloudFocusHelp')}
+                  onClick={() => this.props.onFocusPointCloudScene?.("photo")}>
+                  {this.context.owned(this.props.pointCloudSceneFocus?.mode === "photo" ? "Refocus Photo View" : "Focus Photo View")}
+                </button>
+                <details>
+                  <summary className="mly-cloud-guide" aria-label={this.context.t('cloudFocusHelp')}><CloudInfoIcon /></summary>
+                  <p className="mly-drilldown-action-help">{this.context.t('cloudFocusHelp')}</p>
+                </details>
+              </div>
               {this.props.pointCloudSceneFocus && <>
                 <span role="status" style={{ fontSize: 10, overflowWrap: "anywhere" }}>
-                  {this.context.owned("{value0} points in focus", { value0: this.context.presentation.number(this.props.pointCloudSceneFocus.count) })}
+                  {this.props.pointCloudSceneFocus.pending ? this.context.t('appWorkspaceUpdatingResults') : this.context.owned("{value0} points in focus", { value0: this.context.presentation.number(this.props.pointCloudSceneFocus.count) })}
                 </span>
+                {this.props.pointCloudSceneFocus.mode === 'photo' && !this.props.pointCloudSceneFocus.pending &&
+                  this.props.pointCloudSceneFocus.count === this.props.pointCloudCorridorPointCount &&
+                  <p role="status" className="mly-drilldown-action-help">{this.context.t('cloudAllInFrame')}</p>}
                 <button className="mly-text-action" type="button" onClick={this.props.onClearPointCloudSceneFocus}>
                   {this.context.owned("Clear Scene Focus")}
                 </button>
@@ -618,7 +630,6 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               onClick={this.props.onToggleCloudGround}>
               <span>{this.context.owned("Ground Mode")}</span>{!this.props.cloudShortcutsDisabled && <kbd aria-hidden="true">X</kbd>}
             </button>}
-            <PointCloudAdaptiveControl pointCloudAdaptive={this.props.pointCloudAdaptive} onPointCloudAdaptiveChange={this.props.onPointCloudAdaptiveChange} />
             <PointCloudExportControls
               format={this.state.pointCloudExportFormat || "csv"}
               onFormatChange={format => this.setState({ pointCloudExportFormat: format })}
@@ -645,9 +656,11 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
             </details>
           </section>}
 
-          {(page === 'cloud' || page === 'cloud-sources') && (
-            <section className="mly-task-content mly-info-section mly-info-point-cloud" aria-label={labels.cloud}>
-              {this.props.pointCloudSummary && <PointCloudStatus pointCloudSummary={this.props.pointCloudSummary} pointCloudIncomplete={this.props.pointCloudIncomplete} pointCloudPrevious={this.props.pointCloudPrevious} pointCloudLoading={this.props.pointCloudLoading} pointCloudAutoPaused={this.props.pointCloudAutoPaused} onRetryPointCloud={this.props.onRetryPointCloud} pointCloudScope={this.props.pointCloudScope} pointCloudSourceImageId={this.props.pointCloudSourceImageId}
+          {(page === 'cloud' || page === 'cloud-sources' || page === 'cloud-coverage' || page === 'cloud-help') && (
+            <section className={`mly-task-content mly-info-section mly-info-point-cloud${page !== 'cloud' ? ' mly-cloud-compact' : ''}`} aria-label={pageLabel(page)}>
+              {this.props.pointCloudSummary && <PointCloudStatus guide={page === 'cloud-help'} coverage={page === 'cloud-coverage'}
+                openHelp={() => this.showPage('cloud-help')} openCoverage={() => this.showPage('cloud-coverage')}
+                pointCloudSummary={this.props.pointCloudSummary} pointCloudIncomplete={this.props.pointCloudIncomplete} pointCloudPrevious={this.props.pointCloudPrevious} pointCloudLoading={this.props.pointCloudLoading} pointCloudAutoPaused={this.props.pointCloudAutoPaused} onRetryPointCloud={this.props.onRetryPointCloud} pointCloudScope={this.props.pointCloudScope} pointCloudSourceImageId={this.props.pointCloudSourceImageId}
                 onExpandPointCloud={this.props.onExpandPointCloud} onCapturePointCloud={this.props.onCapturePointCloud} onFindNearbyPointCloud={this.props.onFindNearbyPointCloud}
                 inspectSourceOrientation={this.props.inspectSourceOrientation} inspect={page === 'cloud-sources'} onPreviewSourceHeight={this.props.onPreviewSourceHeight}
                 pointCloudCorridorPointCount={this.props.pointCloudCorridorPointCount}

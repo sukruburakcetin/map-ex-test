@@ -22,10 +22,12 @@ export class PointCloudAdaptiveDisplay {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private moving = false;
 
+  private readonly fallback?: (view: AdaptiveDisplayView, callback: (stationary: boolean) => void) => { remove(): void };
   private readonly read: () => AdaptiveDisplayState;
   private readonly expression: DisplayExpression;
 
-  constructor(read: () => AdaptiveDisplayState, expression: DisplayExpression) {
+  constructor(read: () => AdaptiveDisplayState, expression: DisplayExpression, fallback?: PointCloudAdaptiveDisplay['fallback']) {
+    this.fallback = fallback;
     this.read = read;
     this.expression = expression;
   }
@@ -37,22 +39,24 @@ export class PointCloudAdaptiveDisplay {
   update(): void {
     const state = this.read(), { layer, view } = state;
     if (!layer || layer.destroyed || !view || view.destroyed || view !== state.ownerView) return;
+    if (this.view && this.view !== view) this.dispose();
     const base = this.expression(state.count, state.adaptive, this.moving, state.toolsActive || !!state.focusExpression, state.groundHeight);
     const expression = state.focusExpression ? `(${base}) AND (${state.focusExpression})` : base;
     if (layer.definitionExpression !== expression) layer.definitionExpression = expression;
     if (!state.adaptive) { this.dispose(); return; }
-    if (this.view !== view && typeof view.watch === 'function') {
+    if (this.view !== view && (typeof view.watch === 'function' || this.fallback)) {
       this.watch?.remove();
       if (this.timer) clearTimeout(this.timer); this.timer = null;
       this.view = view;
       this.moving = view.stationary === false;
-      this.watch = view.watch('stationary', (stationary: boolean) => {
+      const changed = (stationary: boolean) => {
         const current = this.read();
-        if (current.view !== view || !current.adaptive) return;
+        if (this.view !== view || current.view !== view || !current.adaptive) return;
         if (this.timer) clearTimeout(this.timer); this.timer = null;
         if (!stationary) { this.moving = true; this.update(); }
         else this.timer = setTimeout(() => { this.timer = null; this.moving = false; this.update(); }, 400);
-      });
+      };
+      this.watch = typeof view.watch === 'function' ? view.watch('stationary', changed) : this.fallback!(view, changed);
       this.update();
     }
   }

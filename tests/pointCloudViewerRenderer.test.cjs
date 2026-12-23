@@ -51,7 +51,7 @@ test('runtime retains typed renderer access, lasso projection math and depth cap
  const moved=projection.slice(projection.indexOf('    const selectedIndices: number[] ='),projection.indexOf('    return selectedIndices;'));
  const capture='if (onDepth) onDepth(idx, Math.hypot(vView[0], vView[1], vView[2]), screenX, screenY);';
  assert.equal(moved.split(capture).length,2);
- assert.deepEqual(tokens(moved.replace(capture,'').replace('if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;', '')),tokens(core(old)));
+ assert.deepEqual(tokens(moved.replace(capture,'').replace('if (projection.focus && !projection.focus.has(p as PointCloudPoint)) return;', '').replace('if (projection.offset && p.sourceCluster === projection.offset.source) enuCoords[2] += projection.offset.shift;', '').replace('if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;', '')),tokens(core(old)));
  const api={};
  new Function('exports',compile(projection))(api);
  const W=new Function('selectLassoIndices','geodeticToEnu','suggestLassoDepthRange',
@@ -161,4 +161,139 @@ test('paired projections share a frozen camera and source, count frame transitio
  assert.equal(shift.preview.lowerHalf,1);
  assert.equal(owner.inspectProjection(1,[],-.9).comparison.preview.lowerPct,100);
  assert.equal(owner.renderer._photoSource,undefined);
+});
+
+test('automatic photo correction follows the capture through crop and reference changes only',async()=>{
+ const h=setup('working'),rows=points.map((p,i)=>({...p,sourceCluster:i%2}));
+ const saved=JSON.stringify(rows), I=Float32Array.from({length:16},(_,i)=>+(i%5===0));
+ let calls=0;
+ h.w.alignPhoto=()=>{calls++; h.owner.setPhotoOffset({source:0,shift:-12.12})};
+ h.w.addViewerPointCloudRenderer({points:rows},'image');
+ h.callback.render(h.gl,I,I);
+ h.callback.render(h.gl,I,I);
+ await Promise.resolve();
+ assert.equal(calls,1);
+ assert.equal(h.projection().photoSource,undefined);
+ assert.equal(h.owner.getProjection(false).offset,undefined);
+ assert.equal(h.projection().offset.shift,-12.12);
+ const positions=n=>h.trace.filter(e=>e[0]==='bufferData'&&e[2].length===n*3).at(-1)[2];
+ assert.ok(Math.abs(positions(10)[2]+16.12)<1e-5);
+ assert.equal(positions(10)[5],-3.5);
+ h.owner.updatePoints(rows.slice(0,2));
+ h.callback.onReference(null,{lng:1,lat:2,alt:0});
+ assert.ok(Math.abs(positions(2)[2]+13.12)<1e-5);
+ assert.equal(positions(2)[5],-.5);
+ h.owner.setHighlight(0);
+ assert.ok(Math.abs(positions(1)[2]+13.12)<1e-5);
+ h.owner.setPhotoOffset(undefined);
+ assert.equal(positions(2)[2],-1);
+ assert.equal(JSON.stringify(rows),saved);
+ h.owner.prepareReplacement(h.w.alignPhoto);
+ h.callback.render(h.gl,I,I);
+ h.owner.detach();
+ await Promise.resolve();
+ assert.equal(calls,1);
+});
+
+test('photo focus masks colors and markers, retains aligned projection and clears without changing points',()=>{
+ const h=setup('working'),rows=points.map((p,i)=>({...p,sourceCluster:i%2}));
+ const I=Float32Array.from({length:16},(_,i)=>+(i%5===0));
+ h.w.addViewerPointCloudRenderer({points:rows},'image');
+ h.callback.render(h.gl,I,I);
+ h.owner.setPhotoOffset({source:0,shift:-12});
+ const alpha=()=>h.trace.filter(e=>e[0]==='bufferData'&&e[2].length===40).at(-1)[2].filter((_,i)=>i%4===3);
+ h.owner.setPhotoFocus(new Set([rows[0]]));
+ assert.deepEqual(alpha(),rows.map((_,i)=>i===0?255:0));
+ h.owner.setPinnedPoint(rows[1]);h.owner.setHighlight(2);
+ const n=h.trace.length;
+ h.callback.render(h.gl,I,I);
+ assert.equal(h.trace.slice(n).filter(e=>e[0]==='drawArrays').length,1);
+ assert.equal(h.projection().offset.shift,-12);
+ assert.equal(h.projection().focus.has(rows[0]),true);
+ h.owner.setPhotoFocus(new Set([rows[1]]));
+ assert.equal(alpha()[1],255);
+ h.owner.setPhotoFocus(undefined);
+ assert.ok(alpha().every(a=>a===255));
+ assert.equal(h.projection().offset.shift,-12);
+});
+
+test('adaptive display watches once, samples during movement, respects focus and restores detail',async()=>{
+ const api={};
+ new Function('exports',compile(fs.readFileSync(root+'/src/features/point-cloud/PointCloudAdaptiveDisplay.ts','utf8')))(api);
+ const source=fs.readFileSync(root+'/src/utils/pointCloudUtils.ts','utf8');
+ new Function('exports',compile(source.match(/export function pointCloudDisplayExpression[^]*?\n}/)[0]))(api);
+ const view={stationary:true},layer={},state={view,ownerView:view,layer,adaptive:true,count:45000,toolsActive:false};
+ let change,removed=0;
+ const owner=new api.PointCloudAdaptiveDisplay(()=>state,api.pointCloudDisplayExpression,(_,fn)=>{change=fn;return {remove:()=>removed++}});
+ owner.update();change(false);assert.match(layer.definitionExpression,/MOD\(originalIndex, 20\) < 3/);
+ state.focusExpression='ObjectID IN (1,2)';owner.update();assert.doesNotMatch(layer.definitionExpression,/MOD/);
+ state.focusExpression=undefined;state.toolsActive=true;owner.update();assert.equal(layer.definitionExpression,'1=1');
+ state.toolsActive=false;owner.update();change(true);
+ await new Promise(resolve=>setTimeout(resolve,430));assert.equal(layer.definitionExpression,'1=1');
+ for(const [n,divisor] of [[5000,2],[6509,2],[15000,2],[15001,4],[40000,4],[100000,20],[100001,10]]) {
+   state.count=n;change(false);assert.ok(layer.definitionExpression.includes('MOD(originalIndex, '+divisor+')'));
+ }
+ state.count=4999;change(false);assert.equal(layer.definitionExpression,'1=1');
+ state.adaptive=false;owner.update();assert.equal(removed,1);
+});
+
+test('photo snapshot projects the aligned frame and refocus can recover hidden points while scene updates',async()=>{
+ const api={};
+ for(const file of ['lassoProjection','pointCloudSceneFocus'])new Function('exports',compile(fs.readFileSync(root+'/src/features/point-cloud/'+file+'.ts','utf8')))(api);
+ const methods=runtimeMethods('working',['focusRevision','focusPointCloudScene','applyPointCloudSceneFocus','pointCloudObjectIds','clearPointCloudSceneFocus','cancelFocusWait','trackPhotoFocus']);
+ const W=new Function('selectLassoIndices','geodeticToEnu','pointCloudFocusExpression',compile('return class W{'+methods+'}'))(api.selectLassoIndices,(x,y,z)=>[x,y,z],api.pointCloudFocusExpression);
+ const notices=[];
+ const w=new W(),rows=[12,0,12].map(alt=>({rawLon:0,rawLat:0,alt,sourceCluster:0}));
+ const matrix=Float32Array.from({length:16},(_,i)=>+(i%5===0));
+ matrix[10]=0;matrix[6]=1;matrix[5]=0;matrix[9]=1;
+ const layer={},lv={layer,updating:true},view={whenLayerView:async()=>lv};
+ const projection={reference:{lng:0,lat:0,alt:0},offset:{source:0,shift:-12},viewMatrix:matrix,projectionMatrix:Float32Array.from({length:16},(_,i)=>+(i%5===0))};
+ Object.assign(w,{state:{jimuMapView:{view}},_filteredPointCloudPoints:rows,
+   _pointCloudMapLayer:{view,layer,confirmedIndex:i=>i!==2,objectIds:indices=>indices.map(i=>42+i)},
+   _pointCloudViewerRenderer:{ready:true,getProjection:()=>projection,setPhotoFocus:f=>{projection.focus=f;return true}},
+   viewerContainer:{current:null},
+   setState(p){Object.assign(this.state,typeof p==='function'?p(this.state):p)},
+   _toastNotifications:{show:(m,d,o)=>notices.push(o),dismiss:o=>{if(notices.at(-1)===o)notices.pop()}},
+   _owned:s=>s,_t:s=>s,redrawPhoto(){},restoreSourceHeight(){},updatePointCloudDisplay(){}});
+ w._pointCloudViewerRenderer.ready=false;
+ w.focusPointCloudScene('photo');
+ assert.deepEqual(notices,['photo-focus']);
+ w._pointCloudViewerRenderer.ready=true;
+ await new Promise(resolve=>setTimeout(resolve,160));
+ assert.deepEqual([...projection.focus],[rows[0]]);
+ assert.match(w._pointCloudFocusExpression,/42/);
+ assert.ok(w.state.pointCloudSceneFocus.pending);
+ assert.deepEqual(notices,[]);
+ await new Promise(resolve=>setTimeout(resolve,400));
+ assert.deepEqual(notices,['photo-focus']);
+ matrix[13]=12;
+ w.focusPointCloudScene('photo');
+ assert.deepEqual([...projection.focus],[rows[1]]);
+ assert.match(w._pointCloudFocusExpression,/43/);
+ assert.deepEqual(notices,[]);
+ lv.updating=false;
+ await new Promise(resolve=>setTimeout(resolve,200));
+ assert.equal(w.state.pointCloudSceneFocus.pending,false);
+ w.clearPointCloudSceneFocus();
+ assert.equal(projection.focus,undefined);
+ assert.equal(w._pointCloudFocusExpression,undefined);
+});
+
+test('coverage feedback reports unchanged street counts, actual area gains and ignores stale results',async()=>{
+ const body=runtimeMethods('working',['coverageRequest','changeCoverage']);
+ const W=new Function(compile('return class W{'+body+'}'))(),w=new W(),messages=[];
+ const cloud=(scope,keys)=>({imageId:'h',scope,reconstructions:keys.map(key=>({key,status:'loaded'}))});
+ Object.assign(w,{state:{imageId:'h'},_pointCloudAcquisition:{result:cloud('capture',['a'])},
+  _filteredPointCloudPoints:{length:6509},_presentation:{number:String},_t:(key,args)=>[key,args],
+  showToast:m=>messages.push(m),loadPointCloudLayer:async(_,force,scope)=>{
+   w._pointCloudAcquisition.result=cloud(scope,scope==='street'?['a']:['a','b']);
+   w._filteredPointCloudPoints.length=scope==='street'?6509:8021;
+  }});
+ await w.changeCoverage('street');
+ assert.equal(messages[0][0],'cloudNoGain');
+ await w.changeCoverage('area');
+ assert.deepEqual(messages[1],['cloudDelta',{points:'+1512',sources:'1'}]);
+ const pending=w.changeCoverage('street');
+ w.state.imageId='another';await pending;
+ assert.equal(messages.length,2);
 });

@@ -66,6 +66,7 @@ nav:
       - Time Travel: docs/user-guide/time-travel.md
       - NeRF tours: docs/user-guide/nerf-tours.md
       - Street coverage and capture routes: docs/user-guide/street-coverage.md
+      - Point Cloud: docs/user-guide/point-cloud.md
       - Coverage and analysis: docs/user-guide/analysis-tools.md
       - Traffic signs and objects: docs/user-guide/detection-filters.md
       - Notes:
