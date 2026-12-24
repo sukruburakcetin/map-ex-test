@@ -14,7 +14,7 @@ export const CloudInfoIcon = () => (
   </svg>
 );
 
-export type PointCloudAdaptiveControlProps = Pick<InfoBoxProps, 'pointCloudAdaptive' | 'onPointCloudAdaptiveChange'> & { count: number; paused: boolean };
+export type PointCloudAdaptiveControlProps = Pick<InfoBoxProps, 'cloudGpu' | 'pointCloudAdaptive' | 'onPointCloudAdaptiveChange'> & { count: number; paused: boolean };
 
 /** Forward the existing adaptive toggle; display sampling and scene behavior remain parent-owned. */
 export const PointCloudAdaptiveControl: React.FC<PointCloudAdaptiveControlProps> = props => {
@@ -23,6 +23,9 @@ export const PointCloudAdaptiveControl: React.FC<PointCloudAdaptiveControlProps>
   const { pointCloudAdaptive, onPointCloudAdaptiveChange } = props;
   const percent = props.paused || props.count < 5000 ? 100 : props.count <= 15000 ? 50 :
     props.count <= 40000 ? 25 : props.count <= 100000 ? 15 : 10;
+  const pct=(value:number)=>(value/100).toLocaleString(formatLocale,{style:'percent',maximumFractionDigits:1});
+  const motion=props.cloudGpu && props.count>15000
+    ? pct(props.count>40000 ? 12.5 : 25)+'–'+pct(50) : pct(percent);
   return (<div style={{width:'100%',overflowWrap:'anywhere'}}>
 <button className="mly-text-action"
             type="button" role="switch" aria-checked={!!pointCloudAdaptive}
@@ -34,7 +37,7 @@ export const PointCloudAdaptiveControl: React.FC<PointCloudAdaptiveControlProps>
             <span aria-hidden="true" style={getCloudAdaptiveTrackStyle(pointCloudAdaptive)}><span style={getCloudAdaptiveThumbStyle(pointCloudAdaptive)} /></span>
           </button>
           {pointCloudAdaptive && <small role="status" style={{display:'block',marginBlock:4}}>
-            {props.paused ? 'Ⅱ · ' + t('uiFull') : t('cloudMotion', {percent:(percent/100).toLocaleString(formatLocale,{style:'percent'})})}
+            {props.paused ? 'Ⅱ · ' + t('uiFull') : t('cloudMotion', {percent:motion})}
           </small>}
   </div>);
 };
@@ -350,7 +353,7 @@ export const PointCloudStatus: React.FC<PointCloudStatusProps> = props => {
       isolate={props.onFocusPointCloudCluster} clear={props.onClearPointCloudSceneFocus}/>
   </div>;
   const choices = [
-    {id:'capture', label:owned('Selected capture'), help:t('cloudInitialHelp'), run:onCapturePointCloud},
+    {id:'capture', label:t('cloudCurrent'), help:t('cloudInitialHelp'), run:onCapturePointCloud},
     {id:'street', label:t('cloudStreet'), help:t('cloudStreetHelp'), run:onExpandPointCloud},
     {id:'area', label:t('cloudArea'), help:t('cloudAreaHelp'), run:props.onLoadRemainingPointCloud}
   ];
@@ -371,7 +374,7 @@ export const PointCloudStatus: React.FC<PointCloudStatusProps> = props => {
     <strong>{t('cloudExpand')}</strong>
     {choices.map(c=><button key={c.id} type="button" style={{...control,width:'100%',marginBlock:2}}
       aria-pressed={c===current} disabled={pointCloudLoading || !c.run || (c===current && !(c.id==='area' && (failed || remaining || catalog?.partial)))}
-      onClick={c.run}>{c===current ? '✓ ' : ''}{c.label}</button>)}
+      onClick={c.run}>{c.label}</button>)}
             {catalog && <div style={{overflowWrap:'anywhere',marginTop:4}}>
               <OwnedMessage source="{value0}/{value1} sources loaded" values={{value0:loaded,value1:entries.length}}/>
               {entries.some(e=>e.status==='deferred') && <div><OwnedMessage source="Loading limit reached"/></div>}

@@ -210,6 +210,8 @@ export interface InfoBoxProps {
   onRetryPointCloud?: () => void;
   pointCloudScope?: "capture" | "street" | "nearby" | "area";
   pointCloudSourceImageId?: string;
+  onMaxCoverage?: () => void;
+  canRestoreCoverage?: boolean;
   onExpandPointCloud?: () => void;
   onCapturePointCloud?: () => void;
   onFindNearbyPointCloud?: () => void;
@@ -226,6 +228,10 @@ export interface InfoBoxProps {
   inspectPhotoHost?: HTMLElement | null;
   inspectPhotoImage?: string | null;
   changeCloudDisplay?: (patch: Partial<import('../features/point-cloud/pointCloudMapPolicy').CloudDisplay>, color?: import('../features/point-cloud/pointCloudMapPolicy').CloudColor) => void;
+  cloudAuto?: boolean;
+  cloudGpu?: boolean;
+  changeCloudGpu?: (mode:'auto'|'layer'|'gpu')=>void;
+  sampleCloudMotion?: (done:(report:string)=>void, hidden?:boolean) => () => void;
   frameCloud?: () => void;
   pointCloudColorMode?: import('../features/point-cloud/pointCloudMapPolicy').CloudColor;
   pointCloudCorridorPointCount?: number;

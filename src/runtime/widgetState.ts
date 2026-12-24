@@ -208,6 +208,9 @@ export interface WidgetState {
   pointCloudAutoPaused?: boolean;
   pointCloudPrevious?: boolean;
   pointCloudFollowImages?: boolean;
+  cloudInspection?: {point:import('../utils/pointCloudUtils').PointCloudPoint;imageId:string};
+  cloudAuto?: boolean;
+  cloudGpu?: boolean;
   pointCloudAdaptive?: boolean;
   pointCloudSummary?: string;
   pointCloudIncomplete?: boolean;
@@ -221,6 +224,10 @@ export interface WidgetState {
   cloudShortcutsDisabled?: boolean;
   cloudDisplay: import('../features/point-cloud/pointCloudMapPolicy').CloudDisplay;
   pointCloudColorMode: import('../features/point-cloud/pointCloudMapPolicy').CloudColor;
+  coverageRestore?: {
+    image: string; scope: 'capture' | 'street' | 'area' | 'nearby'; length: number; width: number;
+    source?: import('../utils/pointCloudUtils').PointCloudCatalogEntry;
+  };
   pointCloudLength: number;
   pointCloudMaxLength: number;
   pointCloudActualLength: number;

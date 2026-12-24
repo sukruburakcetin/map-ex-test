@@ -68,6 +68,7 @@ export interface MapClickHost {
   sharedNotesPopup: Removable | null;
   readonly nerfLayer?: __esri.GraphicsLayer;
   openNerfSite?(graphic: __esri.Graphic, overlapping: readonly __esri.Graphic[]): boolean;
+  readonly gpuClick?: (x:number,y:number,radius:number,current:()=>boolean,pin:boolean)=>Promise<boolean>;
   readonly cloudHits: Pick<PointCloudHitRouting<__esri.Point & PointCloudHitGeometry>, 'route'>;
   readonly tilePlacesOwner: Places | null;
   readonly sequenceCache: Record<string, LoadedFramePoint[]>;
@@ -285,6 +286,14 @@ export async function dispatchMapClick(evt: __esri.ViewClickEvent, host: MapClic
       openNote(); return;
     }
 
+    if (host.gpuClick) {
+      const touch=(evt.native as PointerEvent | undefined)?.pointerType==='touch';
+      if (await host.gpuClick(evt.x,evt.y,touch?12:6,clickCurrent,true)) {
+        evt.stopPropagation();
+        return;
+      }
+      if (!clickCurrent()) return;
+    }
     if (host.cloudHits.route(response.results)) return;
     const nerfLayer = host.nerfLayer;
     const nerf = nerfLayer ? nerfMarkerHits(response.results, nerfLayer) : [];

@@ -45,6 +45,8 @@ export interface MapHoverHost {
   readonly previewStatus: Pick<DelayedHoverStatus, 'begin'> | null;
   readonly nerfHover?: { pick(point: { x: number; y: number }, signal: AbortSignal): Promise<boolean> };
   readonly pendingHover: Pick<PendingCoverageHover<HoverView>, 'begin'> | null;
+  readonly gpuHover?: (x:number,y:number,radius:number,current:()=>boolean,pin:boolean)=>Promise<boolean>;
+  clearGpuHover?():void;
   readonly cloudMap: {
     readonly updating: boolean;
     readonly pending?: Promise<void>;
@@ -159,7 +161,7 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
   let disposed = false;
   let suspended = false;
   const suspend = () => {
-    host.cloudMap?.clearHover?.();
+    host.cloudMap?.clearHover?.(); host.clearGpuHover?.();
     if (suspended) return;
     suspended = true;
     if (hoverHitTestTimeout !== null) clearTimeout(hoverHitTestTimeout);
@@ -213,7 +215,7 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
   host.hoverResume = hoverResume;
   if (mapContainer) {
     const onMapLeave = () => {
-      host.cloudMap?.clearHover?.();
+      host.cloudMap?.clearHover?.(); host.clearGpuHover?.();
       host.forgetPointer?.();
       hoverResume.leave();
       host.places?.setHover(null);
@@ -267,7 +269,7 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
       host.forgetPointer?.();
       interaction?.remove();
       disposed = true;
-      if (host.currentView === view) host.cloudMap?.clearHover?.();
+      if (host.currentView === view) { host.cloudMap?.clearHover?.(); host.clearGpuHover?.(); }
       movement?.remove();
       diagnostics?.stop();
       touchHover.dispose();
@@ -336,7 +338,7 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
           const ownsHover = await nerfHover.pick(screenPoint, hoverController.signal);
           if (hoverController.signal.aborted || host.currentView !== view) return;
           if (ownsHover) {
-            host.cloudMap?.clearHover?.();
+            host.cloudMap?.clearHover?.(); host.clearGpuHover?.();
             host.clearTurboHoverDetails();
             host.places?.setHover(null);
             host.tilePlaces?.cancelHover();
@@ -361,6 +363,9 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
           if (picked) host.updateTurboHover(picked, globalX, globalY, dwellMs, pointerAt);
           else host.clearTurboHoverDetails();
         }).catch(() => { if (!hoverController.signal.aborted && !featureOwnsHover) host.clearTurboHoverDetails(); }).finally(() => { finishPending?.(); finishCoveragePreview?.(); });
+        const gpu=host.gpuHover;
+        if (gpu) void gpu(screenPoint.x,screenPoint.y,5,
+          ()=>!disposed && !hoverController.signal.aborted && host.currentView===view,false);
         const startingCloud = host.cloudMap;
         const startingTask = startingCloud?.pending;
         const editingAtPick = startingCloud?.updating;
@@ -387,9 +392,9 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
           else viewer?.resize();
         };
         const stale = cloud !== startingCloud || editingAtPick || cloud?.pending !== startingTask;
-        syncCloud(stale ? [] : hit.results);
+        if (!gpu && !host.gpuHover) syncCloud(stale ? [] : hit.results);
         // Only retry the SDK hit, without restarting coverage, card or detection work.
-        if (cloud?.pending && (stale || cloud.updating) && host.cloudRenderer) {
+        if (!gpu && cloud?.pending && (stale || cloud.updating) && host.cloudRenderer) {
           const current = () => !hoverController.signal.aborted && host.currentView === view &&
             host.cloudMap === cloud;
           const pending = cloud.pending;

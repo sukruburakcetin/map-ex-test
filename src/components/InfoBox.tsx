@@ -36,6 +36,43 @@ import { infoPanelShellStyle, infoControlsViewportStyle, infoStatusCardStyle, in
 
 /** Extra-time presets are owned by features/routing/RouteControls.tsx. */
 
+function MotionCheck({sample,cloudAuto,cloudGpu:gpu,changeCloudGpu}: Pick<InfoBoxProps,'cloudAuto'|'cloudGpu'|'changeCloudGpu'> & {sample:NonNullable<InfoBoxProps['sampleCloudMotion']>}) {
+  const {t} = React.useContext(WidgetLocaleContext);
+  const [hidden,setHidden] = React.useState(false);
+  const [report,setReport] = React.useState<string | null>('');
+  const cancel = React.useRef<(() => void) | undefined>(undefined);
+  React.useEffect(()=>()=>cancel.current?.(),[]);
+  const stop=()=>{cancel.current?.();cancel.current=undefined;setReport('');};
+  const metrics = report?.startsWith('{') ? JSON.parse(report) as {medianMs:number; p95Ms:number} : undefined;
+  return <details onToggle={e=>{if(!e.currentTarget.open)stop();}}>
+    <summary style={{cursor:'pointer'}}>{t('cloudBench')}</summary>
+    <select aria-label={t('cloudBench')} style={{width:'100%'}} disabled={report===null}
+      value={cloudAuto?'auto':gpu?'gpu':'layer'} onChange={e=>{
+        changeCloudGpu?.(e.target.value as 'auto'|'layer'|'gpu');setReport('');
+      }}>
+      <option value="auto">{t('uiPoiAutoShort')} · {gpu?'GPU':'FeatureLayer'}</option>
+      <option value="layer">FeatureLayer</option><option value="gpu">GPU · β</option>
+    </select>
+    <label style={{display:'block',fontSize:'0.8em'}}>
+      <input type="checkbox" checked={hidden} disabled={report===null}
+        onChange={e=>{setHidden(e.target.checked);setReport('');}}/> {t('cloudGpuTrial')}
+    </label>}
+    <small>{t('cloudBenchHelp')}</small>
+    <button type="button" style={{width:'100%'}} onClick={()=>{
+      if(report===null)return stop();
+      setReport(null);
+      cancel.current=sample(setReport,hidden);
+    }}>{report===null?t('cloudStopBench'):t('cloudStartBench')}</button>
+    {metrics && <div role="status" dir="ltr" style={{fontVariantNumeric:'tabular-nums'}}>
+      <div>P50 · {metrics.medianMs} ms</div><div>P95 · {metrics.p95Ms} ms</div>
+    </div>}
+    {report && (metrics ? <textarea readOnly aria-label={t('cloudBench')} rows={6}
+      value={report} onFocus={e=>e.currentTarget.select()}
+      style={{width:'100%',boxSizing:'border-box',fontSize:11,color:'inherit',background:'var(--mly-theme-panel)'}}/> :
+      <small role="status">{report}</small>)}
+  </details>;
+}
+
 function CloudHeightFilter({range,change,ground}: {
   range: typeof CLOUD_DEFAULT.heightRange;
   change: NonNullable<InfoBoxProps['changeCloudDisplay']>;
@@ -510,6 +547,20 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       isViewshedMode ? this.context.owned('Viewshed') : undefined;
     const display = this.props.cloudDisplay ?? CLOUD_DEFAULT;
     const change = this.props.changeCloudDisplay;
+    const fullAxis = this.props.pointCloudLength === 0 || this.props.pointCloudWidth === 0;
+    const areaLoaded = this.props.pointCloudScope === 'area';
+    const catalog = this.props.pointCloudCatalog;
+    const coverageShortcut = !this.props.pointCloudPrevious && this.props.pointCloudScope &&
+      <div className="mly-cloud-display">
+        {page === 'cloud-area' && (areaLoaded
+          ? <small>{this.context.t('cloudArea')} {catalog && <bdi>{catalog.entries.filter(e=>e.status==='loaded').length}/{catalog.entries.length}</bdi>}</small>
+          : <button type="button" disabled={this.props.pointCloudLoading || !this.props.onLoadRemainingPointCloud}
+              onClick={this.props.onLoadRemainingPointCloud}>{this.context.t('cloudLoadArea')}</button>)}
+        {this.props.onMaxCoverage && (page === 'cloud-coverage' || this.props.canRestoreCoverage) &&
+          <button type="button" disabled={this.props.pointCloudLoading || (!this.props.canRestoreCoverage &&
+              areaLoaded && this.props.pointCloudLength===0 && this.props.pointCloudWidth===0)}
+            onClick={this.props.onMaxCoverage}>{this.context.t(this.props.canRestoreCoverage?'cloudRestoreArea':'cloudMaxArea')}</button>}
+      </div>;
     const taskButton = (target: InfoBoxPage, activeTool?: string) => (
       <button className="mly-task-link" type="button" data-task-page={target} onClick={() => this.showPage(target)}>
         <span className="mly-task-caption"><span>{pageLabel(target)}</span>{activeTool && <small className="mly-cloud-active-tool">{activeTool}</small>}</span><span className="mly-task-chevron" aria-hidden="true">›</span>
@@ -677,7 +728,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                 <input type="range" min={10} max={100} step={5} value={display.opacity}
                   onChange={e=>change({opacity:e.currentTarget.valueAsNumber})}/>
               </label>
-            <PointCloudAdaptiveControl count={this.props.pointCloudCorridorPointCount ?? 0}
+            <PointCloudAdaptiveControl cloudGpu={this.props.cloudGpu} count={this.props.pointCloudCorridorPointCount ?? 0}
               paused={!!(this.props.pointCloudSceneFocus || isMeasureMode || isLassoMode || isSightMode || isViewshedMode)}
               pointCloudAdaptive={this.props.pointCloudAdaptive} onPointCloudAdaptiveChange={this.props.onPointCloudAdaptiveChange} />
               <button type="button" disabled={display.target==='photo' || display.comparing || this.props.pointCloudPrevious}
@@ -688,6 +739,8 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               <button type="button" onClick={()=>{change(CLOUD_DEFAULT,'rgb');this.props.onPointCloudAdaptiveChange?.(false);}}>
                 {this.context.t('cloudReset')}
               </button>
+              {this.props.sampleCloudMotion && display.target!=='photo' && !display.comparing &&
+                <MotionCheck cloudAuto={this.props.cloudAuto} cloudGpu={this.props.cloudGpu} changeCloudGpu={this.props.changeCloudGpu} key={this.props.inspectPhotoImage} sample={this.props.sampleCloudMotion}/>}
             </div>
           </section>}
 
@@ -709,6 +762,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               onLengthDragChange={value => this.setState({ sliderDragValue: value })}
               onWidthDragChange={value => this.setState({ sliderDragWidthValue: value })}
             />
+            {(fullAxis || this.props.canRestoreCoverage) && coverageShortcut}
           </section>}
 
           {page === 'cloud-focus' && <section className="mly-task-content mly-info-point-cloud mly-cloud-compact" aria-label={labels['cloud-focus']}>
@@ -820,6 +874,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                 pointCloudCatalog={this.props.pointCloudCatalog} onLoadRemainingPointCloud={this.props.onLoadRemainingPointCloud}
                 pointCloudSceneFocus={this.props.pointCloudSceneFocus} onClearPointCloudSceneFocus={this.props.onClearPointCloudSceneFocus}
                 onFocusPointCloudCluster={this.props.onFocusPointCloudCluster} />}
+              {page === 'cloud-coverage' && coverageShortcut}
               {pointCloudVisible && page === 'cloud' && <>
                 <nav className="mly-task-list mly-cloud-navigation" aria-label={labels.cloud}>
                   {this.props.pointCloudCatalog && !this.props.pointCloudPrevious && !this.props.pointCloudLoading && taskButton('cloud-sources')}

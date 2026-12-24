@@ -37,6 +37,7 @@ interface PointCloudRendererCallbacks {
 interface PointCloudRendererState extends PointCloudRendererCallbacks {
   _gl: PointCloudGL | null;
   _program: WebGLProgram | null;
+  _hoverPositions?: Float32Array;
   _positionBuffer: WebGLBuffer | null;
   _highlightBuffer: WebGLBuffer | null;
   _pinnedBuffer: WebGLBuffer | null;
@@ -102,6 +103,33 @@ export class PointCloudViewerRenderer {
   get ready(): boolean { return !!(this.active && this.renderer?._gl && this.renderer._currentReference); }
 
   /** Current index in the filtered viewer point array; -1 clears the highlight. */
+  /** Pick in the same aligned ENU buffer used for the photo draw. */
+  photoHover(x:number,y:number,width:number,height:number,radius=6):number {
+    const r=this.renderer, xyz=r?._hoverPositions, v=r?._lastViewMatrix, p=r?._lastProjMatrix;
+    if (!r || !xyz || !v || !p || !width || !height || !this.ready) return -1;
+    const m=new Float64Array(16);
+    for (let col=0;col<16;col+=4) for (let row=0;row<4;row++) {
+      for (let k=0;k<4;k++) m[col+row]+=p[k*4+row]*v[col+k];
+    }
+    let best=-1, limit=radius*radius, depth=Infinity;
+    for (let i=0;i<xyz.length;i+=3) {
+      const a=xyz[i], b=xyz[i+1], c=xyz[i+2]+r._modelMatrix[14];
+      const w=m[3]*a+m[7]*b+m[11]*c+m[15];
+      if (w<=0) continue;
+      const dx=((m[0]*a+m[4]*b+m[8]*c+m[12])/w+1)*width/2-x;
+      if (dx*dx>limit) continue;
+      const dy=(1-(m[1]*a+m[5]*b+m[9]*c+m[13])/w)*height/2-y;
+      const distance=dx*dx+dy*dy;
+      const z=(m[2]*a+m[6]*b+m[10]*c+m[14])/w;
+      if (distance>limit || !(z>=-1 && z<=1) || (distance===limit && z>=depth)) continue;
+      const point=r._points[i/3];
+      if (!point || r._heightMask?.(point.alt) || r._excluded?.has(point.sourceCluster ?? -1) ||
+          (r._focus && !r._focus.has(point)) || (r._photoSource!==undefined && r._photoSource!==point.sourceCluster)) continue;
+      best=i/3; limit=distance; depth=z;
+    }
+    return best;
+  }
+
   get selectedIndex(): number { return this.renderer?._selectedIndex ?? -1; }
 
   /** Last rendered projection for synchronous lasso hit testing.
@@ -530,7 +558,8 @@ export class PointCloudViewerRenderer {
           positions.push(enu[0], enu[1], enu[2] + photoDelta(this._offset));
         }
         gl.bindBuffer(gl.ARRAY_BUFFER, this._positionBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.DYNAMIC_DRAW);
+        this._hoverPositions=new Float32Array(positions);
+        gl.bufferData(gl.ARRAY_BUFFER, this._hoverPositions, gl.DYNAMIC_DRAW);
 
         // Rebuild color buffer for the new subset
         this.updateColors();
@@ -617,7 +646,8 @@ export class PointCloudViewerRenderer {
         // [4.5.0 Update] Setup empty lasso buffer
         this._positionBuffer = gl.createBuffer()!;
         gl.bindBuffer(gl.ARRAY_BUFFER, this._positionBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+        this._hoverPositions=new Float32Array(positions);
+        gl.bufferData(gl.ARRAY_BUFFER, this._hoverPositions, gl.STATIC_DRAW);
 
         this._colorBuffer = gl.createBuffer()!;
         this.updateColors(); // Generate initial RGBA array
@@ -647,7 +677,8 @@ export class PointCloudViewerRenderer {
           positions.push(enu[0], enu[1], enu[2] + photoDelta(this._offset));
         }
         gl.bindBuffer(gl.ARRAY_BUFFER, this._positionBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+        this._hoverPositions=new Float32Array(positions);
+        gl.bufferData(gl.ARRAY_BUFFER, this._hoverPositions, gl.STATIC_DRAW);
 
         this.updateHighlightBuffer();
         this.updatePinnedBuffer();

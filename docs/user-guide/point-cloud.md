@@ -5,7 +5,7 @@ A point cloud is a set of 3D locations estimated from overlapping photos. A sing
 ## Start with one photo
 
 1. In an app with a **3D scene**, open a street photo. Choose **Point Cloud** in the image toolbar. Availability depends on the app and the imagery.
-2. Wait for the cloud to load. **Selected capture** starts with the reconstruction linked to this photo. The number underneath counts points inside the current area.
+2. Wait for the cloud to load. **Current photo** starts with the reconstruction linked to this photo. The number underneath counts points inside the current area.
 3. Find a recognizable feature, such as a sign or a building corner. Compare the dots in the photo with the shape in the scene. Rotate the scene to check the height.
 4. Choose the **ⓘ** beside **Coverage** for short explanations. Use the back arrow to return to Point Cloud.
 
@@ -17,9 +17,13 @@ Open **Point Cloud → Coverage**. Each option changes which sources the widget 
 
 | Choose | When to use it |
 | --- | --- |
-| **Selected capture** | Start here, or return to the original reconstruction after exploring. |
-| **Along street** | Look for more detail ahead or behind you along the same photo sequence. |
+| **Current photo** | Start here, or return to the original reconstruction after exploring. |
+| **Street sequence** | Look for more detail ahead or behind you along the same photo sequence. |
 | **Surrounding area** | Look for other viewpoints around a junction or a gap along the route. This can require more downloads. |
+
+**Full** removes a display limit using only loaded points. When either axis is Full, **Load surrounding area** in Visible Area requests additional sources while keeping your limits. This may download more data.
+
+**Coverage → Max coverage** requests the surrounding area and sets both axes to Full. **Restore coverage** returns to the previous source scope and both limits for this photo. Restoring another scope can require a reload. Height filters still apply. The point change in the notification compares counts inside the area before height filtering.
 
 Check **Technical details** for the load summary. The source count and the point count answer different questions. For example, **1/30 sources loaded** means one source loaded from a catalog of 30. It does not mean the scene is 1/30 complete.
 
@@ -57,6 +61,19 @@ Open **Point Cloud → Display**. Choose **Photo**, **3D**, or **Both** to show 
 
 **Display → Adaptive** temporarily reduces the number of points drawn while the 3D scene moves. It restores full detail after movement stops. It leaves fewer than 5,000 points at full detail and pauses during focus or analysis. For example, with 6,509 points in the area, the target while rotating is about half. Rotating the photo alone does not trigger scene sampling.
 
+With GPU rendering, the full cloud stays in memory. Above 40,000 points, slow, normal and fast navigation draw approximately 50%, 25% and 12.5% respectively. Clouds of 15,001–40,000 points stop at 25%. Full detail returns in stages over roughly a quarter second when the scene settles. Changing Adaptive leaves the photo and exported points unchanged.
+
+## Compare scene performance
+
+With a visible 3D cloud, open **Display → Performance**. Wait for the cloud to finish drawing, then start the 12-second test. Orbit the scene for eight seconds and stop for the remaining four. Keep the tab visible and the settings unchanged. Close Performance to cancel. Select the report to copy it. The test sends no data and does not move the camera.
+
+For a comparison, repeat the same route three times with Adaptive off, then on. Keep the same photo, crop, filters, zoom and point size. Leave Focus and analysis tools off. Compare **3D** with **Both** to check the additional photo workload. Use a separate scene for testing if preserving the exact camera viewpoint is essential.
+
+- P50 is the typical browser frame interval during movement. P95 is the interval at or below which 95% of those frames fell. Smaller is smoother. These include other browser work and do not measure GPU draw time directly.
+- **points** counts scene features prepared before display filters. **geometryMs** and **editQueueMs** describe the latest cloud rebuild, not the orbit. The latter includes queue wait, renderer setup and edits through settlement. Neither measures downloads or first visible frame.
+- **samplingObserved** indicates a reduced GPU draw or a FeatureLayer sampling expression. **gpuMinPoints** is the smallest GPU draw count observed by the benchmark. **gpuFinalPoints** should match **points** after stopping. These are submitted counts before clipping or occlusion. **over50ms** counts long movement intervals. **recoveryMs** is the longest observed wait after stopping until the view reports idle and sampling clears. A null value means the last stop was not observed through recovery. **recoveryPending** gives the last observed reason.
+- **scene** counts motion starts, filter changes and frames where the layer was hidden or its ArcGIS layer view was hidden, suspended or updating across the entire test. **featureLimitObserved** flags a reported feature limit. Null means unavailable. These samples can miss changes between frames and cannot confirm which points reached the screen.
+
 ## Filter by height
 
 Open **Point Cloud → Visible Area → Height range**. Enter either or both limits in metres and choose **Apply**. For example, enter 2 and 5 to show points from 2 through 5 m above the estimated baseline. Negative values are allowed. Blank limits are open. Both endpoints are included at the scene’s centimetre precision.
@@ -69,7 +86,11 @@ Draw a lasso in **Tools** and open **Statistics** for the count and minimum, ave
 
 ## Inspect a point
 
-With other cloud tools off, click a point in the 3D scene to see its source, estimated relative height, distance, altitude and coordinates in the ArcGIS popup. You can copy coordinates there. In the photo, turn on **Point Cloud → Tools → Inspect**, then tap a dot. The photo returns to navigation after one tap. Press Escape or the tool button again to cancel.
+With **Auto · GPU** and **Both** selected, pause over a dot in either view. An amber ring highlights the corresponding point where it is visible. Click or tap a 3D dot to pin it in cyan. The **Point details** card stays open while you explore. Select another dot to update it, or dismiss it with the close button, Escape or an empty scene click. On small screens expand the card to see source, altitude and coordinates.
+
+Select the coordinates to copy the calibrated map position. **Show on map** centers the scene on the point. **Isolate source** appears for multiple reconstructions and switches to FeatureLayer for source focus. Hovering elsewhere keeps the pin. Wait for movement to stop before picking. Points behind opaque scene surfaces are excluded when the renderer supplies a compatible depth buffer.
+
+For the ArcGIS popup with altitude and copyable coordinates, choose **FeatureLayer** and click a scene point with other tools off. In the photo, turn on **Point Cloud → Tools → Inspect**, then tap a dot. The photo returns to navigation after one tap. Press Escape or the tool button again to cancel.
 
 The photo toast shows the source number from **Inspect sources**, estimated height relative to the cloud baseline and horizontal distance from the capture. Height is approximate. In crowded areas the photo picks the closest dot on screen, preferring the nearer point on ties. The photo correction affects where you tap and leaves these measurements unchanged.
 
@@ -96,3 +117,17 @@ Use **Scene alignment** for separate height or pitch previews when available. **
 - **Focus keeps every point.** All points may already fit the frame. Zoom in on the photo and refocus.
 - **The photo is still preparing.** Allow the first redraw to finish. If the message persists, check that the photo and cloud belong to the same capture and retry Focus in the 3D scene.
 - **The object is still missing.** Clear focus, check **Ground Mode** under **Cloud Settings & Export**, and check the area limits. Missing surfaces may never have been reconstructed.
+
+## Automatic 3D rendering (experimental)
+
+**Display → Performance** starts in **Auto**. The selector shows the chosen renderer. **Auto · GPU** sends the first cloud directly to the GPU, including the existing corrected coordinates and flat-ground offset. Closing Performance or finishing a test leaves the renderer active.
+
+GPU rendering requires a 3D scene without elevation layers, RGB, 100% opacity and no focus or height filters. Auto checks these conditions again on each cloud build. Unsupported settings, focus, framing and analysis tools use FeatureLayer. Switching back to FeatureLayer can take several seconds for dense clouds.
+
+Select **FeatureLayer** to keep native ArcGIS popups available across loads. Choose **Auto** to resume automatic selection or **GPU · β** to try the GPU directly. If GPU startup fails, the widget selects FeatureLayer for the rest of the session unless you explicitly retry.
+
+To compare, orbit the same scene for eight seconds and stop for four. Run once per renderer, then check **Test without 3D points** and repeat. This temporarily hides only the 3D points. The photo overlay and other scene content stay unchanged. The points return when the test finishes or is cancelled.
+
+- **bulkEditsSkipped** is true when the current build bypassed the FeatureLayer edit queue. In this case **editQueueMs** is null. Switching an already loaded FeatureLayer to GPU retains its previous load timing. **automatic** indicates whether Auto was selected.
+- **gpuDraws** counts draws during the test. **gpuPreparationMs** covers module loading, coordinate conversion, buffer setup and the wait for the first GPU draw. Layer diagnostics are omitted during GPU rendering.
+- Check road markings, poles and building edges for shifts and flicker. This experimental mode uses the same corrected scene positions and ground offset as the flat FeatureLayer scene.

@@ -217,6 +217,8 @@ import { selectLassoIndices, suggestLassoDepthRange, pickLassoDepth, type LassoD
 import { PointCloudMeasurement } from '../features/point-cloud/PointCloudMeasurement';
 import { PointCloudAcquisition } from '../features/point-cloud/PointCloudAcquisition';
 import type { PointCloudLoadSession, PointCloudScope } from '../features/point-cloud/PointCloudAcquisition';
+import { PointDetailsCard } from '../features/point-cloud/PointDetailsCard';
+import { startTrial, trialBuffers } from '../features/point-cloud/CloudGpuTrial';
 import { PointCloudMapLayer } from '../features/point-cloud/PointCloudMapLayer';
 import { PointCloudViewerRenderer } from '../features/point-cloud/PointCloudViewerRenderer';
 import type { PointCloudResult, PointCloudPoint } from "../utils/pointCloudUtils";
@@ -1727,17 +1729,52 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private describeCloudPoint(point: PointCloudPoint) {
     const result = this._pointCloudAcquisition.result;
     if (!result || result.imageId !== this.state.imageId || this.state.pointCloudPrevious || this.state.pointCloudLoading) return;
-    const height = point.alt - this._baseAlt + this._nudgeZ;
-    const origin = result.computedImageLocation;
-    const distance = distanceMeters(origin.lat, origin.lon, point.rawLat, point.rawLon);
-    const format = (n:number) => Number.isFinite(n) ? n.toLocaleString(this._runtimeLocale?.formatLocale, {maximumFractionDigits:1}) : '—';
-    const index = point.sourceCluster ?? -1;
-    const role = result.reconstructions?.[index]?.relation;
-    const label = this.cloudSourceLabel(role);
-    this.showToast(<div>
-      <div><strong>{this._t('appSource')} <bdi>{index >= 0 ? '#' + (index+1) : '—'}</bdi></strong> {label}</div>
-      <div>{this._t('cloudRelativeHeight')} <bdi>{format(height)}</bdi> · {this._t('cloudHorizontal')} <bdi>{format(distance)} m</bdi></div>
-    </div>, 5500);
+    this.setState({cloudInspection:{point,imageId:result.imageId}});
+  }
+
+  private dismissCloudPoint = () => {
+    if (!this.state.cloudInspection) return;
+    this.gpuSession?.node?.mark(-1,true);
+    this._pointCloudViewerRenderer?.setPinnedPoint(null);
+    this.highlightPointCloudMapSelection(null);
+    this.redrawPhoto();
+    this.setState({cloudInspection:undefined});
+  };
+
+  private renderCloudPointCard() {
+    const selected=this.state.cloudInspection;
+    if (!selected || !this.state.pointCloudVisible || this.state.pointCloudLoading || this.state.pointCloudPrevious) return null;
+    const result=this._pointCloudAcquisition.result;
+    if (!result || selected.imageId!==this.state.imageId || result.imageId!==selected.imageId) return null;
+    const {point}=selected;
+    // Match the scene geometry. Photo-only altitude alignment never changes these values.
+    const lat=point.lat+this._nudgeY/111320;
+    const lon=point.lon+this._nudgeX/(111320*Math.cos(this._cameraLat*Math.PI/180));
+    const origin=result.computedImageLocation;
+    const distance=distanceMeters(origin.lat,origin.lon,point.rawLat,point.rawLon);
+    const metres=(n:number)=>Number.isFinite(n)
+      ? this._presentation.number(n,{style:'unit',unit:'meter',maximumFractionDigits:2}) : '—';
+    const index=point.sourceCluster ?? -1;
+    const source=result.reconstructions?.[index];
+    const role=this.cloudSourceLabel(source?.relation);
+    const view=this.state.jimuMapView?.view;
+    return <PointDetailsCard
+      height={metres(point.alt-this._baseAlt+this._nudgeZ)} distance={metres(distance)}
+      altitude={metres(point.alt)} altitudeLabel={this._owned("Absolute Altitude")}
+      source={index<0 ? '—' : ['#'+(index+1),role].filter(Boolean).join(' · ')}
+      lat={lat.toFixed(6)} lon={lon.toFixed(6)}
+      copy={()=>void this.copyImageCoordinates(lat,lon)}
+      close={this.dismissCloudPoint}
+      locate={view?.type==='3d' && !view.destroyed ? ()=>{
+        void view.goTo({target:[lon,lat],scale:Math.min(view.scale,600),
+          heading:view.camera.heading,tilt:view.camera.tilt}).catch(error=>{
+          if (error?.name!=='AbortError') this.log('Point navigation failed',error);
+        });
+      } : undefined}
+      isolate={source?.key && (result.reconstructions?.length ?? 0)>1 ? ()=>{
+        this.dismissCloudPoint();
+        this.isolateLoadedCluster(source.key);
+      } : undefined}/>;
   }
 
   private inspectPhotoPoint = (x:number, y:number, width:number, height:number, radius:number) => {
@@ -1758,7 +1795,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           best = index; limit = delta; depth = distance;
         }
       });
-    if (best < 0) { this.showToast(this._t('cloudPickMiss'),2200); return; }
+    if (best < 0) { this.dismissCloudPoint?.(); this.showToast(this._t('cloudPickMiss'),2200); return; }
+    this.gpuSession?.node?.mark(best,true);
     renderer.setPinnedPoint(points[best]);
     this.redrawPhoto();
     const owner = this._pointCloudMapLayer;
@@ -1779,6 +1817,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     readViewer: () => this.mapillaryViewer,
     notifyUpdating: () => this.showToast(this._t('appUpdatingPointCloudDisplaySelectThePointAgainIn'), 2000),
     highlightMapSelection: objectId => {
+      if (this.state.cloudInspection) this.setState({cloudInspection:undefined});
       if (this._pointCloudMapLayer?.layer) this.highlightPointCloudMapSelection(objectId);
     },
   });
@@ -2238,6 +2277,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     pointCloudMaxWidth: POINT_CLOUD_CONFIG.WIDTH_MAX,
     pointCloudActualWidth: 50,
     pointCloudFollowImages: false,
+    cloudAuto: true,
     pointCloudAdaptive: false,
     cloudDisplay: CLOUD_DEFAULT,
     pointCloudColorMode: "rgb",
@@ -8685,6 +8725,56 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   /** Forward load intent; acquisition serializes transport and waits for pending map edits. */
   private coverageRequest = 0;
+  private coverageBusy = false;
+  private toggleMaxCoverage = async () => {
+    const before = this._pointCloudAcquisition.result;
+    const {imageId:image,pointCloudLength:length,pointCloudWidth:width,coverageRestore} = this.state;
+    if (this.coverageBusy || !image || !before?.scope || before.imageId !== image ||
+        this.state.pointCloudLoading || this.state.pointCloudPrevious) return;
+    const restore = coverageRestore?.image === image ? coverageRestore : undefined;
+    const scope = restore?.scope ?? 'area';
+    const next = {pointCloudLength:restore?.length ?? 0,pointCloudWidth:restore?.width ?? 0};
+    const source = before.scope === 'nearby' ? before.reconstructions?.[0] : undefined;
+    if (!restore && before.scope === 'nearby' && !source) return;
+    const visible = this._filteredPointCloudPoints.length;
+    const ticket = ++this.coverageRequest;
+    const live = () => !this._startupDisposed && ticket === this.coverageRequest && this.state.imageId === image;
+    const local = scope === before.scope;
+    this.coverageBusy = true;
+    try {
+      // Commit both axes before acquisition so the result draws only once.
+      await new Promise<void>(resolve=>this.setState(next,resolve));
+      if (!live()) return;
+      if (local) {
+        this._pointCloudCrop.changeLength(next.pointCloudLength);
+      } else if (restore?.source) {
+        await this._pointCloudAcquisition.load(false,false,scope,restore.source);
+      } else {
+        await this.loadPointCloudLayer(false,scope==='area' && !!this.state.pointCloudCatalog?.partial,scope);
+      }
+      const after = this._pointCloudAcquisition.result;
+      if (!live() || !after || after.imageId !== image || after.scope !== scope || (!local && before === after)) return;
+      this.setState({coverageRestore:restore ? undefined : {image,scope:before.scope,length,width,source}},()=>{
+        if (!live() || after !== this._pointCloudAcquisition.result || after.diagnostics?.partial) return;
+        this.coverageFeedback(visible);
+      });
+    } finally {
+      if (!this._startupDisposed && !local && (before === this._pointCloudAcquisition.result || !this._pointCloudAcquisition.result) &&
+          ticket === this.coverageRequest && this.state.pointCloudLength === next.pointCloudLength &&
+          this.state.pointCloudWidth === next.pointCloudWidth) {
+        this.setState({pointCloudLength:length,pointCloudWidth:width});
+      }
+      this.coverageBusy = false;
+    }
+  };
+
+  private coverageFeedback = (previous:number) => {
+    const total = this._filteredPointCloudPoints.length;
+    const loaded = this._pointCloudAcquisition.result?.reconstructions?.filter(e=>e.status==='loaded').length ?? 0;
+    const delta = total-previous;
+    this.showToast(this._t('cloudCoverageResult',{total:this._presentation.number(total),
+      sources:this._presentation.number(loaded),delta:(delta>0?'+':'')+this._presentation.number(delta)}),4000);
+  };
   private changeCoverage = async (scope: "capture" | "street" | "area") => {
     const before = this._pointCloudAcquisition.result;
     const visible = this._filteredPointCloudPoints.length;
@@ -8696,6 +8786,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         !before || !after || before === after || before.imageId !== image || after.imageId !== image ||
         after.scope !== scope || after.diagnostics?.partial) return;
     const delta = this._filteredPointCloudPoints.length - visible;
+    if (scope === 'area') { this.coverageFeedback(visible); return; }
     const sources = new Set(before.reconstructions?.filter(e => e.status === 'loaded').map(e => e.key));
     const added = after.reconstructions?.filter(e => e.status === 'loaded' && !sources.has(e.key)).length ?? 0;
     const signed = (n: number) => (n > 0 ? '+' : '') + this._presentation.number(n);
@@ -8784,6 +8875,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   };
 
   private isolateLoadedCluster = (key: string) => {
+    if (this.state.cloudGpu) return this.changeCloudGpu(false,()=>this.isolateLoadedCluster(key));
     const result = this._pointCloudAcquisition.result;
     const owner = this._pointCloudMapLayer;
     if (!result || result.imageId !== this.state.imageId || !owner?.layer || owner.updating ||
@@ -8822,6 +8914,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * The map-layer owner applies geometry edits; this adapter supplies display-policy inputs.
    */
   private updatePointCloudDisplay = () => {
+    if (this.gpuSession) {
+      this.gpuSession.node?.setAdaptive(!!this.state.pointCloudAdaptive);
+      return;
+    }
     this._pointCloudAdaptiveDisplay ??= new PointCloudAdaptiveDisplay(() => ({
       layer: this._pointCloudMapLayer?.layer ?? null, view: this.state.jimuMapView?.view, ownerView: this._pointCloudMapLayer?.view ?? null,
       count: this._filteredPointCloudPoints.length, adaptive: !!this.state.pointCloudAdaptive,
@@ -9185,6 +9281,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   };
 
   private focusPointCloudScene = (mode: "photo" | "selection", attempt = 0): void => {
+    if (this.state.cloudGpu) return this.changeCloudGpu(false,()=>this.focusPointCloudScene(mode));
     const owner = this._pointCloudMapLayer;
     const view = this.state.jimuMapView?.view;
     if (!attempt) {
@@ -9387,12 +9484,14 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       applyEdits: (layer, edits) => layer.applyEdits(edits as __esri.FeatureLayerApplyEditsEdits),
       readView: () => this.state.jimuMapView?.view,
       diff: diffPointCloudFeatures,
+      onClear: () => this.stopGpu?.(),
       onSummary: (result, count) => { const imageId = result.imageId; this._localizedCloudSummary = () => this._pointCloudAcquisition.result?.imageId === imageId ? summarizePointCloud(this._pointCloudAcquisition.result, count, this._presentation) : ""; this.setState({ pointCloudSummary: this._localizedCloudSummary() }); },
       onLayerReady: () => {
         this.applyCloudAppearance?.(false, false);
         this.updatePointCloudDisplay();
       },
       onSettled: () => {
+        if (this.cloudTiming) this.cloudTiming.queueMs = Math.round(performance.now()-this.cloudTiming.prepared);
         if (this.state.isLassoMode && this.state.lassoPolygon?.length >= 3) this.calculateLassoSelection();
         else if (this.state.lassoSelectedObjectIds?.length) this.highlightLassoInArcGIS();
       },
@@ -9403,15 +9502,18 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   }
 
   /** Forward pure geometry preparation and renderer policy; the map owner applies SDK edits. */
-  private renderPointCloudMapLayer = (silent: boolean = false) => {
+  private renderPointCloudMapLayer = (silent: boolean = false, forceLayer = false) => {
     const view = this.state.jimuMapView?.view;
     if (view?.type !== "3d" || !view.map || view.destroyed || !this._pointCloudAcquisition.result) return;
     const owner = this.ensurePointCloudMapLayerOwner();
     this.clearPointCloudSceneFocus?.();
-    const renderRequest = owner.beginUpdate();
-
+    // Resolve once per build. A fallback must never relaunch the failed renderer.
+    const useGpu = !forceLayer && (this.state.cloudAuto || this.state.cloudGpu) && this.gpuSupported();
+    if (this.state.cloudInspection) this.dismissCloudPoint();
+    const layerRequest = useGpu ? undefined : owner.beginUpdate();
     const result: PointCloudResult = this._pointCloudAcquisition.result;
     const cropLength = this.state.pointCloudLength <= 0 ? 0 : this.state.pointCloudLength;
+    const started = performance.now();
     const { features, colors } = preparePointCloudMapGeometry(result, {
       includeRole: !!this.state.cloudDisplay,
       cameraLon: this._cameraLon, cameraLat: this._cameraLat,
@@ -9419,7 +9521,23 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       baseAltitude: this._baseAlt, nudgeX: this._nudgeX, nudgeY: this._nudgeY, nudgeZ: this._nudgeZ,
     });
 
+    const prepared = performance.now();
+    this.cloudTiming = {points:features.length, geometryMs:Math.round(prepared-started), prepared};
     this.cloudPalette = colors;
+    if (useGpu && features.length) {
+      owner.clear();
+      this.cloudTiming.bypassed=true;
+      if (!this.state.cloudGpu) this.setState({cloudGpu:true});
+      this.startGpu(view,features,0.5);
+      owner.summarize(result,features.length);
+      this.drawConcentricRings(this.state.pointCloudLength <= 0 ? this.state.pointCloudActualLength : this.state.pointCloudLength);
+      return;
+    }
+    if (this.state.cloudGpu) {
+      this.stopGpu();
+      this.setState({cloudGpu:false});
+    }
+    const renderRequest = layerRequest ?? owner.beginUpdate();
     const activeRenderer = this.state.cloudDisplay
       ? styledCloudRenderer(this.state.pointCloudColorMode,colors,this.state.cloudDisplay.size)
       : pointCloudMapRenderer(this.state.pointCloudColorMode,colors);
@@ -9511,13 +9629,17 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const display = this.state.cloudDisplay;
     const layer = this._pointCloudMapLayer?.layer;
     if (layer && !layer.destroyed) {
-      layer.visible = !display.comparing && display.target !== 'photo';
+      layer.visible = this.gpuSession?.preparationMs===undefined && !display.comparing && display.target !== 'photo';
       if (!layer.visible) this._pointCloudMapLayer?.clearHover();
       layer.opacity = display.opacity / 100;
       if (restyle) {
         const renderer = styledCloudRenderer(this.state.pointCloudColorMode,this.cloudPalette,display.size);
         layer.renderer = renderer as unknown as __esri.Renderer;
       }
+    }
+    if (this.gpuSession?.preparationMs!==undefined) {
+      this.gpuSession.node?.setSize(display.size);
+      this.gpuSession.node?.setVisible(!display.comparing && display.target!=='photo');
     }
     if (recolor) this._pointCloudViewerRenderer?.updateColors();
     if (restyle || recolor) this.redrawPhoto();
@@ -9547,7 +9669,290 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     });
   };
 
+  private gpuSession?: {
+    view: __esri.SceneView;
+    node?: ReturnType<typeof startTrial>;
+    unbindPhoto?: ()=>void;
+    preparationMs?: number;
+    timeout?: ReturnType<typeof setTimeout>;
+    terrain?: {remove():void};
+    started: number;
+  };
+
+  private gpuSupported = () => {
+    const s=this.state, view=s.jimuMapView?.view;
+    return view?.type==='3d' && !view.destroyed && view.map?.ground?.layers?.length===0 &&
+      !s.pointCloudSceneFocus && !this._pointCloudFocusExpression &&
+      !s.pointCloudGroundMode && !this._groundMode && !s.cloudDisplay.heightRange &&
+      s.pointCloudColorMode==='rgb' && s.cloudDisplay.opacity===100 &&
+      !s.isMeasureMode && !s.isSightMode && !s.isViewshedMode && !s.isLassoMode;
+  };
+
+  private markGpuPoint = (index:number) => {
+    const node=this.gpuSession?.node;
+    if (!node) return;
+    node.mark(index);
+    const photo=this._pointCloudViewerRenderer;
+    if (photo && photo.selectedIndex!==index) {
+      photo.setHighlight(index);
+      this.redrawPhoto();
+    }
+  };
+
+  private gpuPick = async (x:number,y:number,radius:number,current:()=>boolean,pin:boolean) => {
+    const session=this.gpuSession, node=session?.node, points=this._filteredPointCloudPoints;
+    const valid=()=>current() && !this._startupDisposed && this.gpuSession===session &&
+      session?.view===this.state.jimuMapView?.view && this._filteredPointCloudPoints===points &&
+      this.state.pointCloudVisible && !this.state.pointCloudLoading && !this.state.pointCloudPrevious &&
+      this.state.cloudDisplay.target!=='photo' && !this.state.cloudDisplay.comparing;
+    if (!node || !valid()) return false;
+    const index=await node.pick(x,y,radius,pin);
+    if (!valid()) return false;
+    const point=points[index];
+    if (!pin) this.markGpuPoint(point ? index : -1);
+    else {
+      node.mark(point ? index : -1,true);
+      if (!point) this.dismissCloudPoint?.();
+      if (point) {
+        this._pointCloudViewerRenderer?.setPinnedPoint(point);
+        this.redrawPhoto();
+        this.describeCloudPoint(point);
+      }
+    }
+    return !!point;
+  };
+
+  private bindGpuPhotoHover = () => {
+    const host=this.viewerContainer?.current;
+    if (!host) return;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const leave=()=>{
+      clearTimeout(timer);
+      this.markGpuPoint(-1);
+    };
+    const move=(event:PointerEvent)=>{
+      clearTimeout(timer);
+      if (event.buttons || event.pointerType==='touch' ||
+          (event.target as HTMLElement)?.closest?.('button,input,select,textarea,a,[role="button"]')) return leave();
+      timer=setTimeout(()=>{
+        const display=this.state.cloudDisplay;
+        if (!this.state.pointCloudVisible || this.state.pointCloudLoading || this.state.pointCloudPrevious ||
+            display.target!=='both' || display.comparing || this.gpuSession?.view.stationary===false) return leave();
+        const bounds=host.getBoundingClientRect();
+        const index=this._pointCloudViewerRenderer?.photoHover(event.clientX-bounds.left,
+          event.clientY-bounds.top,bounds.width,bounds.height) ?? -1;
+        this.markGpuPoint(index);
+      },55);
+    };
+    host.addEventListener('pointermove',move,true);
+    host.addEventListener('pointerleave',leave);
+    host.addEventListener('pointerdown',leave,true);
+    return ()=>{
+      clearTimeout(timer);
+      host.removeEventListener('pointermove',move,true);
+      host.removeEventListener('pointerleave',leave);
+      host.removeEventListener('pointerdown',leave,true);
+    };
+  };
+
+  private stopGpu = () => {
+    const session=this.gpuSession;
+    this.gpuSession=undefined;
+    if (!session) return;
+    clearTimeout(session.timeout);
+    session.unbindPhoto?.();
+    if (session.node && this._pointCloudViewerRenderer && this._pointCloudViewerRenderer.selectedIndex>=0) {
+      this._pointCloudViewerRenderer.setHighlight(-1);
+      if (!this._startupDisposed) this.redrawPhoto();
+    }
+    session.terrain?.remove();
+    try { session.node?.destroy(); } catch (error) { console.warn('GPU cleanup',error); }
+  };
+
+  private selectCloudRenderer = (mode:'auto'|'layer'|'gpu') => {
+    const auto=mode==='auto';
+    const enable=mode==='gpu' || (auto && this.gpuSupported());
+    if (enable===!!this.state.cloudGpu) {
+      this.setState({cloudAuto:auto});
+      return;
+    }
+    this.changeCloudGpu(enable,undefined,auto);
+  };
+
+  private changeCloudGpu = (enabled:boolean, after?:()=>void, auto=this.state.cloudAuto) => {
+    const owner=this._pointCloudMapLayer, layer=owner?.layer, view=this.state.jimuMapView?.view;
+    if (enabled) {
+      if (!this.gpuSupported() || view?.type!=='3d' || !owner || owner.view!==view || owner.updating ||
+          this.state.pointCloudLoading || this.state.pointCloudPrevious || !layer?.visible ||
+          layer.elevationInfo?.mode!=='relative-to-ground' || !this.cloudTiming?.points ||
+          (layer.definitionExpression && layer.definitionExpression!=='1=1')) {
+        this.showToast(this._t('cloudGpuUnavailable'),4000);
+        return;
+      }
+      this.startGpu(view,owner.trialPoints(),layer.elevationInfo.offset ?? 0);
+      this.setState({cloudGpu:true,cloudAuto:auto});
+      return;
+    }
+    this.stopGpu();
+    this.setState({cloudGpu:false,cloudAuto:auto},()=>{
+      if (this._startupDisposed || view!==this.state.jimuMapView?.view || this.state.cloudGpu) return;
+      if (owner?.layer && !owner.layer.destroyed) {
+        this.applyCloudAppearance(false,false);
+        this.updatePointCloudDisplay?.();
+      }
+      else if (this.state.pointCloudVisible && this._pointCloudAcquisition.result) this.renderPointCloudMapLayer(true,true);
+      if (after) {
+        const timing=this.cloudTiming;
+        void (owner?.pending ?? Promise.resolve()).then(()=>{
+          if (!this._startupDisposed && timing===this.cloudTiming && !this.state.cloudGpu &&
+              view===this.state.jimuMapView?.view && owner?.layer && !owner.updating) after();
+        });
+      }
+    });
+  };
+
+  private startGpu = (view:__esri.SceneView, points:Iterable<import('../utils/pointCloudUtils').PointCloudFeature>, offset:number) => {
+    this.stopGpu();
+    const session:NonNullable<typeof this.gpuSession>={view,started:performance.now()};
+    this._pointCloudAdaptiveDisplay?.dispose();
+    this.gpuSession=session;
+    const current=()=>this.gpuSession===session && !this._startupDisposed;
+    const fail=()=>{
+      if (!current()) return;
+      this.changeCloudGpu(false,undefined,false);
+      this.showToast(this._t('cloudGpuUnavailable'),4000);
+    };
+    const launch=async()=>{
+      session.terrain=view.map?.ground?.layers?.on('change',()=>{if (!this.gpuSupported()) fail();});
+      const [RenderNode,webgl,SpatialReference]=await loadArcGISJSAPIModules([
+        'esri/views/3d/webgl/RenderNode','esri/views/3d/webgl','esri/geometry/SpatialReference']);
+      if (!current()) return;
+      if (!this.gpuSupported() || view!==this.state.jimuMapView?.view) return fail();
+      const count=this.cloudTiming!.points;
+      const data=trialBuffers(points,count,offset,
+        (src,dest)=>webgl.toRenderCoordinates(view,src,0,SpatialReference.WGS84,dest,0,count));
+      session.node=startTrial(RenderNode,view,data,this.state.cloudDisplay.size,()=>{
+        if (!current()) return;
+        clearTimeout(session.timeout);
+        session.unbindPhoto=this.bindGpuPhotoHover?.();
+        session.preparationMs=Math.round(performance.now()-session.started);
+        const layer=this._pointCloudMapLayer?.layer;
+        if (layer && !layer.destroyed) layer.visible=false;
+        const display=this.state.cloudDisplay;
+        session.node?.setVisible(!display.comparing && display.target!=='photo');
+      },fail);
+      session.node.setAdaptive?.(!!this.state.pointCloudAdaptive);
+    };
+    session.timeout=setTimeout(fail,8000);
+    void launch().catch(error=>{if (current()) { console.warn('GPU renderer unavailable',error); fail(); }});
+  };
+
+  private cloudTiming?: {points:number; geometryMs:number; prepared:number; queueMs?:number; bypassed?:boolean};
+
+  // Measure navigation independently of renderer lifetime.
+  private sampleCloudMotion = (done:(report:string)=>void, hidden=false) => {
+    const session=this.gpuSession, trial=session?.node, gpu=!!session;
+    const initialDraws=trial?.draws() ?? 0;
+    const initialReduced=trial?.reducedDraws?.() ?? 0;
+    let minSubmitted=Infinity;
+    const owner = this._pointCloudMapLayer, view = this.state.jimuMapView?.view;
+    const layer = owner?.layer, timing = this.cloudTiming, state = this.state;
+    const invalid = () => this._startupDisposed || document.hidden || !view || view.destroyed ||
+      view !== this.state.jimuMapView?.view || owner !== this._pointCloudMapLayer || owner?.layer !== layer ||
+      session!==this.gpuSession || (!gpu && (!layer || layer.destroyed)) || owner?.updating || timing !== this.cloudTiming ||
+      this.state.pointCloudPrevious || this.state.pointCloudLoading || state.imageId !== this.state.imageId ||
+      state.pointCloudAdaptive !== this.state.pointCloudAdaptive || state.cloudDisplay !== this.state.cloudDisplay ||
+      state.pointCloudSceneFocus !== this.state.pointCloudSceneFocus || state.pointCloudColorMode !== this.state.pointCloudColorMode ||
+      state.pointCloudGroundMode !== this.state.pointCloudGroundMode;
+    if (!owner || !view || view.type !== '3d' || !timing || invalid() ||
+        (gpu ? (!trial || session?.view!==view || session.preparationMs===undefined) : owner.view!==view || !layer?.visible)) {
+      done(this._owned('Wait for the current point cloud to finish drawing.'));
+      return ()=>{};
+    }
+    let id=0, closed=false, start=0, last=0, stopped=0, recovery=0, sampled=false;
+    if (hidden) {
+      if (trial) trial.setVisible(false);
+      else if (layer) layer.visible=false;
+    }
+    const sceneLayer = gpu ? undefined : view.allLayerViews?.find(candidate => candidate.layer === layer);
+    let expression=layer?.definitionExpression;
+    const scene={motionStarts:0,filterChanges:0,hiddenFrames:0,
+      suspendedFrames:sceneLayer?0:null,updatingFrames:sceneLayer?0:null,
+      layerViewHiddenFrames:sceneLayer?0:null,featureLimitObserved:null as boolean|null};
+    const intervals:number[]=[];
+    const cancel=()=>{
+      closed=true;
+      cancelAnimationFrame(id);
+      if (hidden && trial && session===this.gpuSession) trial.setVisible(!this.state.cloudDisplay.comparing && this.state.cloudDisplay.target!=='photo');
+      if (hidden && !gpu && layer && !layer.destroyed && owner.layer===layer) {
+        const display=this.state.cloudDisplay;
+        layer.visible=!display.comparing && display.target!=='photo';
+      }
+
+      document.removeEventListener('visibilitychange', abort);
+    };
+    const abort=()=>{
+      if (closed) return;
+      cancel();
+      if (!this._startupDisposed) done(this._t('cloudRepeatBench'));
+    };
+    const tick=(now:number)=>{
+      if (closed) return;
+      if (invalid()) return abort();
+      if (!start) start=now;
+      if (expression !== layer?.definitionExpression) {
+        expression=layer?.definitionExpression;
+        scene.filterChanges++;
+      }
+      if (!gpu && !layer?.visible) scene.hiddenFrames++;
+      if (sceneLayer) {
+        if (sceneLayer.suspended) scene.suspendedFrames!++;
+        if (sceneLayer.updating) scene.updatingFrames!++;
+        if (sceneLayer.visible === false) scene.layerViewHiddenFrames!++;
+        const limit=(sceneLayer as {maximumNumberOfFeaturesExceeded?:boolean}).maximumNumberOfFeaturesExceeded;
+        if (typeof limit === 'boolean') scene.featureLimitObserved ||= limit;
+      }
+      const submitted=trial?.submitted?.() ?? timing.points;
+      const sampling=gpu ? !hidden && submitted<timing.points : !!layer?.definitionExpression?.includes('MOD(');
+      if (!hidden && trial && trial.draws()>initialDraws) minSubmitted=Math.min(minSubmitted,submitted);
+      if (!view.stationary) {
+        if (!last) scene.motionStarts++;
+        if (last) intervals.push(now-last);
+        last=now;
+        stopped=0;
+        sampled ||= sampling;
+      } else {
+        if (last) stopped=now;
+        last=0;
+        if (stopped && !view.updating && !sampling) {
+          recovery=Math.max(recovery,now-stopped);
+          stopped=0;
+        }
+      }
+      if (now-start<12000) { id=requestAnimationFrame(tick); return; }
+      if (intervals.length<10) return abort();
+      cancel();
+      intervals.sort((a,b)=>a-b);
+      const percentile=(p:number)=>Math.round(intervals[Math.ceil(intervals.length*p)-1]*10)/10;
+      done(JSON.stringify({points:timing.points,geometryMs:timing.geometryMs,editQueueMs:timing.queueMs ?? null,
+        target:state.cloudDisplay.target,adaptive:!!state.pointCloudAdaptive,samplingObserved:gpu ? !hidden && (trial?.reducedDraws?.() ?? 0)>initialReduced : sampled,
+        gpuMinPoints:Number.isFinite(minSubmitted)?minSubmitted:undefined,
+        gpuFinalPoints:gpu && !hidden ? submitted : undefined,
+        motionFrames:intervals.length,medianMs:percentile(.5),p95Ms:percentile(.95),
+        renderer:hidden?'hidden':gpu?'gpu':'featureLayer',automatic:!!state.cloudAuto,bulkEditsSkipped:!!timing.bypassed,scene:gpu?null:scene,
+        gpuDraws:trial ? trial.draws()-initialDraws : undefined,gpuPreparationMs:session?.preparationMs,
+        longestMotionMs:percentile(1),
+        recoveryPending:last?'moving':!stopped?null:sampling?'sampling':
+          sceneLayer?.updating?'cloudUpdating':'viewUpdating',
+        over50ms:intervals.filter(n=>n>50).length,recoveryMs:last||stopped?null:Math.round(recovery)},null,2));
+    };
+    document.addEventListener('visibilitychange',abort);
+    id=requestAnimationFrame(tick);
+    return cancel;
+  };
+
   private frameCloud = async () => {
+    if (this.state.cloudGpu) return this.changeCloudGpu(false,()=>void this.frameCloud());
     const owner = this._pointCloudMapLayer, view = this.state.jimuMapView?.view;
     const layer = owner?.layer;
     const result = this._pointCloudAcquisition.result;
@@ -10906,6 +11311,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   }
 
   componentDidUpdate(prevProps: AllWidgetProps<any>, prevState: State) {
+    if (this.state.cloudInspection && (!this.state.pointCloudVisible || this.state.pointCloudPrevious ||
+        this.state.pointCloudLoading || this.state.imageId!==this.state.cloudInspection.imageId ||
+        prevState.jimuMapView?.view!==this.state.jimuMapView?.view || prevState.cloudGpu!==this.state.cloudGpu ||
+        prevState.pointCloudSceneFocus!==this.state.pointCloudSceneFocus)) this.dismissCloudPoint();
+    if (this.state.cloudGpu) {
+      if (this.gpuSession && this.gpuSession.view!==this.state.jimuMapView?.view) this.stopGpu();
+      if (!this.gpuSupported()) this.changeCloudGpu(false);
+    }
+    if (this.state.coverageRestore && (prevState.imageId !== this.state.imageId ||
+        (prevState.pointCloudVisible && !this.state.pointCloudVisible))) this.setState({coverageRestore:undefined});
     if (prevState.imageId !== this.state.imageId || this.state.pointCloudPrevious) {
       if (this.state.pointCloudSceneFocus?.mode === 'photo') this.clearPointCloudSceneFocus();
       this.photoPending = false;
@@ -11026,6 +11441,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * This is the final teardown path; minimize/close cleanup is handled separately.
    */
   componentWillUnmount() {
+    this.stopGpu?.();
     if (this.compareTimer !== undefined) clearTimeout(this.compareTimer);
     this._fullscreenTransition = undefined;
     this._turboTileCache.clear();
@@ -11524,6 +11940,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       set sharedNotesPopup(value) { widget._sharedNotesPopupHandle = value; },
       get nerfLayer() { return widget.nerfSiteLayer?.view === view ? widget.nerfSiteLayer.layer : undefined; },
       openNerfSite: (graphic, overlapping) => this.openNerfSite(view, graphic, overlapping),
+      get gpuClick() { return widget.gpuSession?.node ? widget.gpuPick : undefined; },
       get cloudHits() { return widget._pointCloudHits; },
       get tilePlacesOwner() { return widget._placesTilesOwner; },
       get sequenceCache() { return widget.sequenceCoordsCache; },
@@ -11609,6 +12026,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       get coverageLayer() { return widget.turboCoverageLayer; },
       get previewStatus() { return widget._hoverPreviewStatus; },
       get pendingHover() { return widget._pendingCoverageHover; },
+      get gpuHover() { return widget.gpuSession?.node ? widget.gpuPick : undefined; },
+      clearGpuHover: ()=>widget.markGpuPoint?.(-1),
       get cloudMap() { return widget._pointCloudMapLayer; },
       get cloudRenderer() { return widget._pointCloudViewerRenderer; },
       get viewer() { return widget.mapillaryViewer; },
@@ -12710,6 +13129,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const viewerArea = (
       <React.Fragment>
         {viewerSurface}
+        {this.renderCloudPointCard()}
         <style>{widgetLayout.toastRules}</style>
         {this.state.pointCloudLoading ? (
           <PointCloudProgressToast cancelLabel={this._t('uiCancel')} onCancel={this.togglePointCloud}>
@@ -12877,6 +13297,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             pointCloudAutoPaused={!!this.state.pointCloudAutoPaused}
             pointCloudPrevious={!!this.state.pointCloudPrevious}
             onRetryPointCloud={this.retryPointCloud}
+            onMaxCoverage={this.toggleMaxCoverage}
+            canRestoreCoverage={!!this.state.coverageRestore && this.state.coverageRestore.image === this.state.imageId}
             pointCloudScope={this._pointCloudAcquisition.result?.scope}
             pointCloudCatalog={this.state.pointCloudCatalog?.imageId === this.state.imageId ? this.state.pointCloudCatalog : undefined}
             onLoadRemainingPointCloud={() => void this.changeCoverage("area")}
@@ -12915,6 +13337,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             inspectPhotoHost={this.viewerContainer.current}
             inspectPhotoImage={this.state.imageId}
             cloudDisplay={this.state.cloudDisplay}
+            cloudGpu={!!this.state.cloudGpu}
+            cloudAuto={!!this.state.cloudAuto}
+            changeCloudGpu={this.selectCloudRenderer}
+            sampleCloudMotion={this.sampleCloudMotion}
             frameCloud={this.frameCloud}
             changeCloudDisplay={this.changeCloudDisplay}
             pointCloudColorMode={this.state.pointCloudColorMode}

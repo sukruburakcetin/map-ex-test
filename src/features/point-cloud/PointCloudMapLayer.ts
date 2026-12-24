@@ -79,6 +79,7 @@ export interface PointCloudMapDependencies<L, V extends PointCloudMapView<L>, R>
   applyEdits(layer: L, edits: PointCloudMapEdits): PromiseLike<PointCloudEditResults>;
   readView(): V | null | undefined;
   diff(previous: Map<number, PointCloudFeature>, next: PointCloudFeature[]): Required<PointCloudMapEdits>;
+  onClear?(): void;
   onSummary(result: R, count: number): void;
   onLayerReady(): void;
   onSettled(): void;
@@ -153,6 +154,9 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
   /** Creating view for original-map cleanup and adaptive-display ownership checks. */
   get view(): V | null { return this.currentView; }
 
+  /** Read committed positions only after the edit queue settles. */
+  summarize(result:R,count:number) { this.dependencies.onSummary(result,count); }
+  trialPoints() { return this.features.values(); }
   /** True while the newest requested map update is pending or preparing geometry. */
   get updating(): boolean { return this.editing; }
 
@@ -462,6 +466,7 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
    * Adaptive watchers, ring layers and viewer rendering have separate owners.
    */
   clear(): void {
+    this.dependencies.onClear?.();
     this.invalidate();
     if (this.currentLayer) {
       this.detachLayer(this.currentLayer);
