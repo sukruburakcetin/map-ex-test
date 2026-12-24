@@ -15,13 +15,13 @@ if(!pointer||!gate||!replay)throw Error('Production hover interaction boundary m
 const bind=w=>new Function(compile('return class Bindings {'+binding+'};'))().prototype.mapHoverHost.call(w);
 exports.bindHoverHost=bind;
 exports.createPointerHandler=(w,view,globals={})=>{
- const host=bind(w);return w._coverageHoverHandler=new Function('host','view',...Object.keys(globals),compile('let hoverHitTestTimeout=null,suspended=false;const diagnostics=undefined,suspend=()=>{suspended=true;host.hoverAbort?.abort()};return ('+pointer.getText(feature)+');'))(host,view,...Object.values(globals));
+ const host=bind(w);return w._coverageHoverHandler=new Function('host','view',...Object.keys(globals),compile('let hoverHitTestTimeout=null,suspended=false,disposed=false;const diagnostics=undefined,suspend=()=>{suspended=true;host.hoverAbort?.abort()};return ('+pointer.getText(feature)+');'))(host,view,...Object.values(globals));
 };
 exports.createReplayBindings=(w,view,mapContainer,globals={})=>{
  const host=bind(w);const get=source=>new Function('host','view','mapContainer',...Object.keys(globals),compile('return ('+source+');'))(host,view,mapContainer,...Object.values(globals));
  return {gate:get(gate.getText(feature)),replay:get(replay.getText(feature))};
 };
-exports.browserPointerCode=()=>compile('let hoverHitTestTimeout=null,suspended=false;const diagnostics=undefined,suspend=()=>{suspended=true;host.hoverAbort?.abort()};class Bindings {'+binding+'};const host=Bindings.prototype.mapHoverHost.call(this);return ('+pointer.getText(feature)+');');
+exports.browserPointerCode=()=>compile('let hoverHitTestTimeout=null,suspended=false,disposed=false;const diagnostics=undefined,suspend=()=>{suspended=true;host.hoverAbort?.abort()};class Bindings {'+binding+'};const host=Bindings.prototype.mapHoverHost.call(this);return ('+pointer.getText(feature)+');');
 exports.createInteraction=(w,view,globals={},legacy=false)=>{
  const cache=new Map();
  function load(file){file=path.resolve(file);if(cache.has(file))return cache.get(file).exports;const m={exports:{}};cache.set(file,m);

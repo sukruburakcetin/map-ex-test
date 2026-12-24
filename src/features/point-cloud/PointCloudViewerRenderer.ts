@@ -67,7 +67,7 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
   _lastViewMatrix: Float32Array | null;
   _lastProjMatrix: Float32Array | null;
   updateLasso(indices: number[]): void;
-  updateColors(): void;
+  updateColors(modeOnly?: boolean): void;
   updatePoints(points: PointCloudPoint[]): void;
   setHighlight(index: number): void;
   updateHighlightBuffer(): void;
@@ -308,7 +308,7 @@ export class PointCloudViewerRenderer {
   updatePoints(points: PointCloudPoint[]): void { this.renderer?.updatePoints(points); }
 
   /** Re-read current color/ground/calibration inputs and upload the same RGBA policy. */
-  updateColors(): void { this.renderer?.updateColors(); }
+  updateColors(modeOnly = false): void { this.renderer?.updateColors(modeOnly); }
 
   /** Upload lasso flags indexed into the filtered viewer point array, not ObjectIDs. */
   updateLasso(indices: number[]): void { this.renderer?.updateLasso(indices); }
@@ -428,6 +428,24 @@ export class PointCloudViewerRenderer {
     // The selected source establishes the camera altitude. All points are already
     // geodetic and use the same ENU origin, including points without a source ID.
     const photoDelta = (offset: PhotoOffset | undefined) => offset?.shift ?? 0;
+    let byteColors = false;
+    // Only explicit palette switches may reuse the previous upload. All other
+    // refreshes (including in-place point changes) invalidate the alternate.
+    let activeMode: string | undefined;
+    let activeFilter: string | undefined;
+    let alternate: {buffer: WebGLBuffer; bytes: boolean; mode: string} | undefined;
+    const photoPositions = (rows: PointCloudPoint[], reference: PointCloudReference, offset?: PhotoOffset) => {
+      const positions = new Float32Array(rows.length * 3);
+      const shift = photoDelta(offset);
+      let i = 0;
+      for (const p of rows) {
+        const enu = geodeticToEnu(p.rawLon, p.rawLat, p.alt, reference.lng, reference.lat, reference.alt);
+        positions[i++] = enu[0];
+        positions[i++] = enu[1];
+        positions[i++] = enu[2] + shift;
+      }
+      return positions;
+    };
     const renderer: PointCloudRendererState = {
       id: "point-cloud-renderer",
       renderPass: dependencies.readOpaquePass(),
@@ -472,7 +490,7 @@ export class PointCloudViewerRenderer {
       },
 
       /** Read live appearance once per upload; retain the original height bands and alpha cutoff. */
-      updateColors() {
+      updateColors(modeOnly = false) {
         const gl = this._gl;
         if (!gl || !this._colorBuffer) return;
 
@@ -482,6 +500,30 @@ export class PointCloudViewerRenderer {
         const nudgeZ = appearance.nudgeZ;
         const isGroundMode = appearance.groundMode;
         const range = dependencies.readDisplay?.()?.heightRange;
+        const cacheable = !appearance.colorFor && (mode === 'rgb' || mode === 'elevation');
+        const filter = [base,nudgeZ,isGroundMode,range?.[0],range?.[1]].join('|');
+        if (modeOnly && cacheable && activeMode && activeFilter === filter) {
+          if (activeMode === mode) return;
+          const previous = {buffer:this._colorBuffer, bytes:byteColors, mode:activeMode};
+          if (alternate?.mode === mode) {
+            this._colorBuffer = alternate.buffer;
+            byteColors = alternate.bytes;
+            activeMode = mode;
+            alternate = previous;
+            return;
+          }
+          // An allocation failure leaves the original single-buffer path usable.
+          const next = gl.createBuffer();
+          if (next) {
+            alternate = previous;
+            this._colorBuffer = next;
+          }
+        } else if (alternate) {
+          gl.deleteBuffer(alternate.buffer);
+          alternate = undefined;
+        }
+        activeMode = cacheable ? mode : undefined;
+        activeFilter = filter;
         // Match the stored scene attribute exactly, independently of photo camera correction.
         this._heightMask = range ? (alt: number) => {
           const height = Number((alt - base + nudgeZ).toFixed(2));
@@ -491,7 +533,12 @@ export class PointCloudViewerRenderer {
         // Fallback to 1.5m to ensure it never fails
         const limit = dependencies.groundHeightMeters || 1.5;
 
-        const colors: number[] = [];
+        // The shader divides by 255. Keep integer channels unnormalized and
+        // promote once if a custom palette or source needs fractional values.
+        let colors: Uint8Array | Float32Array = new Uint8Array(this._points.length * 4);
+        let packed = true;
+        const isByte = (v: number) => Number.isInteger(v) && v >= 0 && v <= 255;
+        let channel = 0;
         for (const p of this._points) {
           const relH = p.alt - base + nudgeZ;
 
@@ -499,13 +546,13 @@ export class PointCloudViewerRenderer {
           const hidden = this._heightMask?.(p.alt) || this._excluded?.has(p.sourceCluster ?? -1) || (this._focus && !this._focus.has(p)) || this._photoSource !== undefined && p.sourceCluster !== this._photoSource;
           const a = hidden || (isGroundMode && relH >= limit) ? 0 : 255;
 
+          let r: number, g: number, b: number;
           if (appearance.colorFor) {
             const c = appearance.colorFor(p);
-            colors.push(c[0],c[1],c[2],a);
+            r = c[0];
+            g = c[1];
+            b = c[2];
           } else if (mode === "elevation") {
-            let r = 0,
-              g = 0,
-              b = 255;
             if (relH <= -0.5) {
               r = 0;
               g = 0;
@@ -532,15 +579,26 @@ export class PointCloudViewerRenderer {
               b = 0;
             }
 
-            colors.push(r, g, b, a); // Push 4 values (RGBA)
           } else {
-            colors.push(p.r ?? 160, p.g ?? 160, p.b ?? 160, a); // Push 4 values (RGBA)
+            r = p.r ?? 160;
+            g = p.g ?? 160;
+            b = p.b ?? 160;
           }
+          if (packed && (!isByte(r) || !isByte(g) || !isByte(b))) {
+            const floats = new Float32Array(colors.length);
+            floats.set(colors.subarray(0, channel));
+            colors = floats;
+            packed = false;
+          }
+          colors[channel++] = r;
+          colors[channel++] = g;
+          colors[channel++] = b;
+          colors[channel++] = a;
         }
 
         gl.bindBuffer(gl.ARRAY_BUFFER, this._colorBuffer);
-        // DYNAMIC_DRAW allows real-time updates without breaking WebGL
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(colors), gl.DYNAMIC_DRAW);
+        byteColors = packed;
+        gl.bufferData(gl.ARRAY_BUFFER, colors, gl.DYNAMIC_DRAW);
       },
 
       /** Rebuild ENU positions/colors for the filtered array, then clear its lasso index buffer. */
@@ -552,13 +610,9 @@ export class PointCloudViewerRenderer {
         this._vertexCount = filteredPoints.length;
 
         // Rebuild position buffer from filtered subset
-        const positions: number[] = [];
-        for (const p of filteredPoints) {
-          const enu = geodeticToEnu(p.rawLon, p.rawLat, p.alt, this._currentReference.lng, this._currentReference.lat, this._currentReference.alt);
-          positions.push(enu[0], enu[1], enu[2] + photoDelta(this._offset));
-        }
+        const positions = photoPositions(this._points, this._currentReference, this._offset);
         gl.bindBuffer(gl.ARRAY_BUFFER, this._positionBuffer);
-        this._hoverPositions=new Float32Array(positions);
+        this._hoverPositions = positions;
         gl.bufferData(gl.ARRAY_BUFFER, this._hoverPositions, gl.DYNAMIC_DRAW);
 
         // Rebuild color buffer for the new subset
@@ -607,6 +661,8 @@ export class PointCloudViewerRenderer {
       /** SDK attachment callback: compile the existing shaders and allocate buffers in original order. */
       onAdd(viewer: unknown, reference: PointCloudReference, context: PointCloudGL) {
         const gl = context;
+        alternate = undefined;
+        activeMode = undefined;
         this._gl = gl;
         this._currentReference = reference;
 
@@ -636,17 +692,13 @@ export class PointCloudViewerRenderer {
         this._uPixelRatioLoc = gl.getUniformLocation(program, "uPixelRatio");
         this._pixelRatio = dependencies.readPixelRatio();
 
-        const positions: number[] = [];
-        for (const p of this._points) {
-          const enu = geodeticToEnu(p.rawLon, p.rawLat, p.alt, reference.lng, reference.lat, reference.alt);
-          positions.push(enu[0], enu[1], enu[2] + photoDelta(this._offset));
-        }
+        const positions = photoPositions(this._points, reference, this._offset);
         this._vertexCount = positions.length / 3;
 
         // [4.5.0 Update] Setup empty lasso buffer
         this._positionBuffer = gl.createBuffer()!;
         gl.bindBuffer(gl.ARRAY_BUFFER, this._positionBuffer);
-        this._hoverPositions=new Float32Array(positions);
+        this._hoverPositions = positions;
         gl.bufferData(gl.ARRAY_BUFFER, this._hoverPositions, gl.STATIC_DRAW);
 
         this._colorBuffer = gl.createBuffer()!;
@@ -671,13 +723,9 @@ export class PointCloudViewerRenderer {
         const gl = this._gl;
         if (!gl || !this._positionBuffer) return;
 
-        const positions: number[] = [];
-        for (const p of this._points) {
-          const enu = geodeticToEnu(p.rawLon, p.rawLat, p.alt, reference.lng, reference.lat, reference.alt);
-          positions.push(enu[0], enu[1], enu[2] + photoDelta(this._offset));
-        }
+        const positions = photoPositions(this._points, reference, this._offset);
         gl.bindBuffer(gl.ARRAY_BUFFER, this._positionBuffer);
-        this._hoverPositions=new Float32Array(positions);
+        this._hoverPositions = positions;
         gl.bufferData(gl.ARRAY_BUFFER, this._hoverPositions, gl.STATIC_DRAW);
 
         this.updateHighlightBuffer();
@@ -692,6 +740,9 @@ export class PointCloudViewerRenderer {
         if (this._highlightBuffer) gl.deleteBuffer(this._highlightBuffer);
         if (this._pinnedBuffer) gl.deleteBuffer(this._pinnedBuffer);
         this._pinnedBuffer = null;
+        if (alternate) gl.deleteBuffer(alternate.buffer);
+        alternate = undefined;
+        activeMode = undefined;
         if (this._colorBuffer) gl.deleteBuffer(this._colorBuffer);
         this._gl = null;
         this._program = null;
@@ -732,8 +783,7 @@ export class PointCloudViewerRenderer {
           gl.enableVertexAttribArray(this._aColorLoc);
           gl.bindBuffer(gl.ARRAY_BUFFER, this._colorBuffer);
 
-          // Tell WebGL to expect 4 numbers (RGBA) instead of 3!
-          gl.vertexAttribPointer(this._aColorLoc, 4, gl.FLOAT, false, 0, 0);
+          gl.vertexAttribPointer(this._aColorLoc, 4, byteColors ? gl.UNSIGNED_BYTE : gl.FLOAT, false, 0, 0);
         }
 
         // [4.5.0 Update] Tell GPU how to read the Lasso selection flags

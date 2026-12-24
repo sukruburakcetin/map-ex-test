@@ -4,7 +4,7 @@ const compile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.E
 const m={exports:{}};new Function('module','exports',compile(fs.readFileSync(root+'/src/features/point-cloud/PointCloudViewerRenderer.ts','utf8')))(m,m.exports);const {PointCloudViewerRenderer}=m.exports;
 function runtimeMethods(folder,names){const source=ts.createSourceFile('widget.tsx',folder==='baseline'?fixture.source:fs.readFileSync(root+'/src/runtime/widget.tsx','utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),widget=source.statements.find(n=>ts.isClassDeclaration(n)&&n.name.text==='Widget');return names.map(name=>widget.members.find(n=>n.name?.getText(source)===name).getText(source)).join('\n')}
 const adapters={};for(const kind of ['baseline','working'])adapters[kind]=new Function('PointCloudViewerRenderer','RenderPass','POINT_CLOUD_CONFIG','geodeticToEnu','window',compile('class Harness {'+runtimeMethods(kind,['addViewerPointCloudRenderer','removeViewerPointCloudRenderer'])+'}; return Harness;'));
-function glMock(trace){let id=0;const constants=['ARRAY_BUFFER','STATIC_DRAW','DYNAMIC_DRAW','VERTEX_SHADER','FRAGMENT_SHADER','DEPTH_TEST','POINTS','FLOAT'];const gl=Object.fromEntries(constants.map((n,i)=>[n,i+1]));const normalize=x=>ArrayBuffer.isView(x)?Array.from(x):x;
+function glMock(trace){let id=0;const constants=['ARRAY_BUFFER','STATIC_DRAW','DYNAMIC_DRAW','VERTEX_SHADER','FRAGMENT_SHADER','DEPTH_TEST','POINTS','FLOAT','UNSIGNED_BYTE'];const gl=Object.fromEntries(constants.map((n,i)=>[n,i+1]));const normalize=x=>ArrayBuffer.isView(x)?Array.from(x):x;
  for(const name of ['createShader','createProgram','createBuffer','getUniformLocation','getAttribLocation','shaderSource','compileShader','attachShader','linkProgram','bindBuffer','bufferData','deleteProgram','deleteBuffer','useProgram','uniformMatrix4fv','uniform1f','enableVertexAttribArray','vertexAttribPointer','enable','disable','depthMask','drawArrays','disableVertexAttribArray','vertexAttrib4f'])gl[name]=(...args)=>{trace.push([name,...args.map(normalize)]);if(name==='getAttribLocation')return args[1]==='aLasso'?-1:args[1]==='aPosition'?0:1;if(name.startsWith('create')||name==='getUniformLocation')return ++id};return gl}
 const points=[-1,-.5,0,1,2.5,4,7,10,15,20].map((alt,i)=>({rawLon:1+i/1000,rawLat:2-i/1000,lon:99+i,lat:88+i,alt,r:i===0?undefined:25+i,g:50+i,b:100+i}));
 function setup(kind,{add=true,groundHeight=1.5}={}){const trace=[],warnings=[],calls=[],gl=glMock(trace);const toEnu=(...a)=>{calls.push(a);return[(a[0]-a[3])*1000,(a[1]-a[4])*1000,a[2]-a[5]]};const win={devicePixelRatio:1.75};const Harness=adapters[kind](PointCloudViewerRenderer,{Opaque:1},{GROUND_MODE_HEIGHT_M:groundHeight},toEnu,win),w=new Harness();w.state={pointCloudColorMode:'rgb'};w._baseAlt=0;w._nudgeZ=0;w._groundMode=false;w._pointCloudRendererActive=false;w._pointCloudViewerRenderer=null;const viewers=[];function viewer(){const v={renderer:null,adds:0,removes:0,resizeCount:0,throwAdd:false,throwRemove:false,reference:{lng:1,lat:2,alt:3},addCustomRenderer(r){this.adds++;if(this.throwAdd)throw Error('add failed');this.renderer=r;if(add)r.onAdd(this,this.reference,gl)},removeCustomRenderer(id){this.removes++;if(this.throwRemove)throw Error('remove failed');this.renderer?.onRemove(this,gl);this.renderer=null},resize(){this.resizeCount++}};viewers.push(v);return v}w.mapillaryViewer=viewer();const oldWarn=console.warn;return{kind,w,trace,warnings,calls,gl,win,viewers,viewer,run(fn){console.warn=(...a)=>warnings.push(a.map(x=>x instanceof Error?x.message:x));try{return fn()}finally{console.warn=oldWarn}},get callback(){return w.mapillaryViewer.renderer},get owner(){return w._pointCloudViewerRenderer},ready(){return kind==='working'?this.owner?.ready:!!(w._pointCloudRendererActive&&this.owner?._gl&&this.owner?._currentReference)},projection(){return kind==='working'?this.owner?.getProjection():this.owner?._lastViewMatrix&&{viewMatrix:this.owner._lastViewMatrix,projectionMatrix:this.owner._lastProjMatrix,reference:this.owner._currentReference}},selected(){return kind==='working'?this.owner?.selectedIndex:this.owner?._selectedIndex}}}
@@ -13,6 +13,11 @@ const shaderHashes=['c5c9af67e539c0e61d770a15995c0d45c2fcba0aaa1f70190338cb564d0
 function operations(trace,current){
  let index=0;
  return trace.map(event=>{
+   // Integer fixture colors now use unnormalized bytes. Compare all other GL arguments.
+   if(event[0]==='vertexAttribPointer' && event[2]===4){
+     assert.equal(event[3],current?9:8);
+     return [...event.slice(0,3),...event.slice(4)];
+   }
    if(event[0]!=='shaderSource')return event;
    if(current)assert.equal(require('node:crypto').createHash('sha256').update(event[2].replace(/\r\n/g,'\n')).digest('hex'),shaderHashes[index++%2]);
    return event.slice(0,2);
@@ -293,6 +298,22 @@ test('photo snapshot projects the aligned frame and refocus can recover hidden p
  w.clearPointCloudSceneFocus();
  assert.equal(projection.focus,undefined);
  assert.equal(w._pointCloudFocusExpression,undefined);
+ const snapshots=[],result={};
+ w._pointCloudAcquisition={result};
+ w.state.cloudGpu=true;
+ w.gpuSession={view,resident:{result},preparationMs:0,node:{
+   setPhotoIndices:indices=>{snapshots.push(indices);return true},setSource(){}}};
+ w._pointCloudMapLayer={};
+ w.focusPointCloudScene('photo');
+ assert.deepEqual([...projection.focus],[rows[1]]);
+ assert.equal(w.state.pointCloudSceneFocus.pending,false);
+ matrix[13]=0;
+ w.focusPointCloudScene('photo');
+ assert.deepEqual([...projection.focus],[rows[0],rows[2]]);
+ w.clearPointCloudSceneFocus();
+ assert.deepEqual(snapshots,[[1],[0,2],undefined]);
+ assert.equal(projection.focus,undefined);
+ assert.equal(w.state.pointCloudSceneFocus,undefined);
 });
 
 test('coverage feedback reports unchanged street counts, actual area gains and ignores stale results',async()=>{
@@ -381,7 +402,7 @@ test('translucent photo draw restores the host blend settings and leaves the ori
 });
 
 test('frame cloud fits the current extent with padding and ignores a stale result',async()=>{
- const methods=runtimeMethods('working',['frameRequest','frameCloud']);
+ const methods=runtimeMethods('working',['frameRequest','frameCloud','resumeCloudGpu']);
  const W=new Function(compile('return class W{'+methods+'}'));
  const w=new (W())(),moves=[];
  const view={type:'3d',goTo:async arg=>moves.push(arg)};
@@ -487,6 +508,18 @@ test('max coverage and restore reuse area data and roll back failed expansion',a
  w.loadPointCloudLayer=async()=>{};await w.toggleMaxCoverage();assert.deepEqual(limits(),[40,20]);assert.equal(w.state.coverageRestore,undefined);
  w._pointCloudAcquisition.result=cloud('area');await w.toggleMaxCoverage();await w.toggleMaxCoverage();
  assert.deepEqual(limits(),[40,20]);assert.deepEqual(calls,['area','street',0,40]);
+ const original={mode:'radius',radius:65,guides:false};
+ w.state.cloudArea=original;
+ await w.toggleMaxCoverage();
+ assert.equal(w.state.cloudArea.mode,'all');
+ assert.deepEqual(limits(),[40,20]);
+ await w.toggleMaxCoverage();
+ assert.deepEqual(w.state.cloudArea,original);
+ assert.deepEqual(calls,['area','street',0,40,40,40]);
+ w._pointCloudAcquisition.result=cloud('street');
+ await w.toggleMaxCoverage();
+ assert.deepEqual(w.state.cloudArea,original);
+ assert.equal(w.state.coverageRestore,undefined);
 });
 
 test('motion probe reads browser intervals and settles without changing camera, layer or source',()=>{
@@ -539,7 +572,7 @@ test('GPU trial preserves corrected lon/lat, offset and centimetre separation on
 test('persistent GPU survives benchmark completion and hidden cancellation, releases on fallback',async()=>{
  let next,ready,destroyed=0,result,visible=true,draws=4;
  const W=new Function('document','requestAnimationFrame','cancelAnimationFrame','loadArcGISJSAPIModules','trialBuffers','startTrial',
-   compile('return class W{'+runtimeMethods('working',['sampleCloudMotion','startGpu','stopGpu','gpuSupported','changeCloudGpu'])+'}'))(
+   compile('return class W{'+runtimeMethods('working',['sampleCloudMotion','startGpu','stopGpu','gpuExpressionSupported','gpuSupported','changeCloudGpu'])+'}'))(
    {addEventListener(){},removeEventListener(){}},fn=>{next=fn;return 1},()=>next=null,async()=>[{}, {}, {}],()=>({}),
    (_,view,data,size,fn)=>{ready=fn;return {destroy(){destroyed++},draws:()=>draws,setVisible:v=>visible=v}});
  const layer={visible:true,opacity:1,elevationInfo:{mode:'relative-to-ground',offset:.5}},view={type:'3d',map:{ground:{layers:Object.assign([],{on:()=>undefined})}}};
@@ -583,23 +616,29 @@ test('RenderNode trial uploads once, draws each frame and disposes buffers',asyn
  },{get:(obj,k)=>obj[k]??(()=>({}))});
  const ctx={gl,bindRenderTarget:()=>1,resetWebGLState(){},camera:{eye:[0,0,10],center:[0,0,0],viewMatrix:Array(16).fill(0),projectionMatrix:Array(16).fill(0),pixelRatio:1}};
  const trial=gpuTrial.exports.startTrial(node,{stationary:false},{
-   origin:new Float64Array(3),positions:new Float32Array(18000),colors:new Uint8Array(18000)
+   origin:new Float64Array(3),positions:new Float32Array(18000),colors:new Uint8Array(18000),metrics:new Float32Array(18000)
  },1,()=>ready++,()=>assert.fail());
  assert.equal(render.call(ctx),1);render.call(ctx);await Promise.resolve();
- assert.deepEqual([uploads,draws,ready],[2,2,1]);
+ assert.deepEqual([uploads,draws,ready],[3,2,1]);
  assert.equal(submitted,6000);
  trial.setAdaptive(true);render.call(ctx);
  assert.equal(submitted,3000);assert.equal(trial.reducedDraws(),1);
  trial.setAdaptive(false);render.call(ctx);
- assert.equal(submitted,6000);assert.equal(uploads,2);
- trial.destroy();trial.destroy();assert.equal(deleted,2);
+ assert.equal(submitted,6000);assert.equal(uploads,3);
+ for(const color of ['elevation','distance','source','mono','rgb']){
+   trial.setAppearance(color,50);render.call(ctx);
+   trial.setAppearance(color,100);render.call(ctx);
+ }
+ assert.equal(uploads,3);
+ assert.equal(ready,1);
+ trial.destroy();trial.destroy();assert.equal(deleted,3);
 });
 
 test('Auto starts directly on GPU, honours manual layer choice and avoids retries on GPU startup failure',async()=>{
  const features=[{geometry:{longitude:-95,latitude:29,z:.75}}];
  let loads=0,edits=0;
  const W=new Function('preparePointCloudMapGeometry','pointCloudCorridorBasis','styledCloudRenderer','loadArcGISJSAPIModules','console',
-   compile('return class W{'+runtimeMethods('working',['renderPointCloudMapLayer','selectCloudRenderer','changeCloudGpu','startGpu','stopGpu','gpuSupported'])+'}'))(
+   compile('return class W{'+runtimeMethods('working',['renderPointCloudMapLayer','selectCloudRenderer','changeCloudGpu','startGpu','stopGpu','gpuExpressionSupported','gpuSupported'])+'}'))(
    ()=>({features,colors:[]}),()=>({}),()=>({}),async()=>{loads++;throw Error('Unavailable')},{warn(){}});
  const view={type:'3d',map:{ground:{layers:Object.assign([],{on:()=>({remove(){}})})}}};
  const owner={view,beginUpdate:()=>1,update:({features:f})=>{assert.equal(f,features);edits++},clear(){},summarize(){}};
@@ -632,6 +671,8 @@ test('adaptive GPU preserves position/color pairs and nested samples across the 
 test('adaptive GPU follows motion speed and restores the entire Houston cloud in stages',()=>{
  const {gpuDensity}=gpuTrial.exports;
  const density=gpuDensity(257419);
+ const small=gpuDensity(257419,4999);
+ assert.equal(small({},true,10),257419);
  const camera=x=>({eye:[x,0,100],center:[x,0,0],viewMatrix:Array(16).fill(0)});
  assert.equal(density(camera(0),false,10),257419);
  assert.equal(density(camera(0),true,50),128710);
@@ -703,4 +744,163 @@ test('inspection card persists, replaces picks, copies scene coordinates and cle
  w.describeCloudPoint({...point,alt:15});card=w.renderCloudPointCard();assert.equal(card.height,'5.5');
  card.isolate();assert.deepEqual(calls.slice(2),[[-1,true],null,null,'two']);assert.equal(w.renderCloudPointCard(),null);
  w.state.pointCloudLoading=true;w.describeCloudPoint(point);assert.equal(w.state.cloudInspection,undefined);
+});
+
+test('GPU metrics follow point identity and adaptive prefixes even with reordered SDK features',()=>{
+ for(const count of [1,2,7,8,9,35,257419]){
+   const roles=['capture','sequence','component','nearby'];
+   const input=function*(){
+     for(let i=count-1;i>=0;i--) yield {geometry:{longitude:i,latitude:0,z:i-2},
+       attributes:{pointIndex:i,colorCode:'#00ff00',distanceFromCamera:i*2,cloudRole:roles[i%4]}};
+   };
+   const data=gpuTrial.exports.trialBuffers(input(),count,.5,(src,dest)=>{dest.set(src);return dest});
+   for(let i=0;i<count;i++){
+     const slot=data.slots[i], k=slot*3;
+     assert.equal(data.indices[slot],i);
+     assert.equal(data.metrics[slot*4],i-2);
+     assert.equal(data.metrics[slot*4+1],i*2);
+     assert.equal(data.metrics[slot*4+2],i%4);
+     assert.equal(data.positions[k],i-(count-1));
+   }
+ }
+});
+
+test('Auto resumes only on a settled compatible layer and all display styles stay on GPU',()=>{
+ const methods=runtimeMethods('working',['gpuExpressionSupported','gpuSupported','resumeCloudGpu','applyCloudAppearance']);
+ const W=new Function('POINT_CLOUD_CONFIG',compile('return class W{'+methods+'}'))({GROUND_MODE_HEIGHT_M:1.5});
+ const view={type:'3d',map:{ground:{layers:[]}}};
+ const layer={visible:true,elevationInfo:{mode:'relative-to-ground'},definitionExpression:'1=1'};
+ const owner={view,layer,clearHover(){}}, changes=[],styles=[];
+ const state={jimuMapView:{view},cloudAuto:true,pointCloudVisible:true,cloudDisplay:{target:'both',size:1,opacity:100}};
+ const w=Object.assign(new W(),{state,_pointCloudMapLayer:owner,cloudTiming:{points:10},
+   changeCloudGpu:v=>changes.push(v),redrawPhoto(){}});
+ for(const key of ['isLassoMode','isMeasureMode','isSightMode','isViewshedMode','pointCloudSceneFocus']){
+   state[key]=true;assert.equal(w.gpuSupported(),false);w.resumeCloudGpu();state[key]=false;
+ }
+ state.pointCloudGroundMode=w._groundMode=true;
+ assert.equal(w.gpuSupported(),true);
+ layer.definitionExpression='relativeHeight < 1.5';
+ w.resumeCloudGpu();assert.deepEqual(changes.splice(0),[true]);
+ state.cloudDisplay.heightRange=[0,1];
+ assert(w.gpuExpressionSupported('((relativeHeight < 1.5) AND relativeHeight >= 0) AND relativeHeight <= 1'));
+ assert(!w.gpuExpressionSupported('relativeHeight < 3'));
+ state.pointCloudGroundMode=w._groundMode=false;
+ assert.equal(w.gpuSupported(),true);
+ layer.definitionExpression='((1=1) AND relativeHeight >= 0) AND relativeHeight <= 1';
+ w.resumeCloudGpu();assert.deepEqual(changes.splice(0),[true]);
+ layer.definitionExpression='cloudSource = 4';w.resumeCloudGpu();
+ layer.definitionExpression='1=1';delete state.cloudDisplay.heightRange;
+ state.cloudAuto=false;w.resumeCloudGpu();state.cloudAuto=true;
+ owner.updating=true;w.resumeCloudGpu();owner.updating=false;
+ assert.deepEqual(changes,[]);
+ w.resumeCloudGpu();assert.deepEqual(changes,[true]);
+ w.gpuSession={preparationMs:0,node:{setSize(){},setVisible(){},setAppearance:(...args)=>styles.push(args)}};
+ for(const mode of ['rgb','elevation','distance','source','mono','rgb']){
+   state.pointCloudColorMode=mode;state.cloudDisplay.opacity=35;
+   assert(w.gpuSupported());w.applyCloudAppearance(true,true);
+   assert.deepEqual(styles.at(-1),[mode,35]);
+   assert.equal(layer.visible,false);assert.equal(layer.renderer,undefined);
+ }
+});
+
+test('area commits reuse the resident upload and reject stale view, calibration and street axes',()=>{
+ const methods=runtimeMethods('working',['renderPointCloudMapLayer','commitGpuArea','gpuExpressionSupported','gpuSupported']);
+ const basis=b=>({sinB:b,cosB:1});
+ const W=new Function('pointCloudCorridorBasis',compile('return class W{'+methods+'}'))(basis);
+ const result={points:Array(257419)},view={type:'3d',map:{ground:{layers:[]}}};
+ let builds=0,clears=0,commits=0;
+ const owner={clear(){clears++},beginUpdate(){assert.fail('Unexpected FeatureLayer edit')}};
+ const w=Object.assign(new W(),{_pointCloudAcquisition:{result},_cameraLon:1,_cameraLat:2,_baseAlt:3,
+   _nudgeX:4,_nudgeY:5,_nudgeZ:6,getStreetBearing:()=>0,drawConcentricRings(){},
+   state:{jimuMapView:{view},cloudAuto:true,cloudGpu:true,cloudDisplay:{},pointCloudLength:40,
+     pointCloudWidth:20,cloudArea:{mode:'radius',radius:50,guides:true}},
+   ensurePointCloudMapLayerOwner:()=>owner,startGpu(v,features){
+     assert.equal(features.length,0);builds++;
+     this.gpuSession={view:v,resident:{result,lon:1,lat:2,base:3,east:4,north:5,up:6,basis:basis(0)},
+       node:{mark(){},setArea(){commits++}}};
+   }});
+ w.renderPointCloudMapLayer();
+ for(const mode of ['radius','street','all','radius']){
+   w.state.cloudArea.mode=mode;
+   assert(w.commitGpuArea());
+ }
+ assert.deepEqual([builds,clears,commits],[1,1,4]);
+ assert(w.gpuSession.cropChanged);
+ w.state.cloudArea.mode='street';w.getStreetBearing=()=>90;assert(!w.commitGpuArea());
+ w.getStreetBearing=()=>0;w._nudgeX=9;assert(!w.commitGpuArea());
+ w._nudgeX=4;w.state.jimuMapView.view={...view};assert(!w.commitGpuArea());
+ w.state.jimuMapView.view=view;w._pointCloudAcquisition.result={...result};assert(!w.commitGpuArea());
+});
+
+test('height limits use photo centimetres before float conversion and preserve elevation colors',()=>{
+ const heights=[1.005,-1.005,2.504,2.506,-0.004,0,4.999,1.335,-2.675];
+ const features=heights.map((z,pointIndex)=>({geometry:{longitude:0,latitude:0,z},
+   attributes:{pointIndex,colorCode:'#123456'}}));
+ const data=gpuTrial.exports.trialBuffers(features,features.length,1.5,(src,dest)=>{dest.set(src);return dest});
+ heights.forEach((z,i)=>{
+   const m=data.slots[i]*4;
+   assert.equal(data.metrics[m],Math.fround(z));
+   assert.equal(data.metrics[m+3],Math.fround(Number(z.toFixed(2))));
+ });
+});
+
+test('GPU source isolation uses reconstruction numbers, preserves focus for alignment and rejects stale previews',()=>{
+ const methods=runtimeMethods('working',['isolateLoadedCluster','clearPointCloudSceneFocus','gpuSupported','previewSourceHeight']);
+ const W=new Function(compile('return class W{'+methods+'}'))();
+ const view={type:'3d',map:{ground:{layers:[]}}};
+ const state={cloudGpu:true,imageId:'capture',jimuMapView:{view},cloudDisplay:{}};
+ const result={imageId:'capture',reconstructions:[{key:'a'},{key:'b'},{key:'empty'}]};
+ const points=Array.from({length:60},(_,i)=>({sourceCluster:i%2,alt:i}));
+ const calls=[],preview=[];
+ const node={setSource:id=>calls.push(id)};
+ const w=Object.assign(new W(),{state,_pointCloudAcquisition:{result},_filteredPointCloudPoints:points,
+   gpuSession:{view,node,resident:{result}},_baseAlt:0,_nudgeZ:0,restoreSourceHeight(){},
+   setState:patch=>Object.assign(state,patch),cancelFocusWait(){},updatePointCloudDisplay(){},
+   _owned:s=>s,showToast(){},changeCloudGpu:(enabled,after)=>{assert.equal(enabled,false);preview.push(after)}});
+ w.isolateLoadedCluster('b');
+ assert.equal(state.pointCloudSceneFocus.count,30);
+ assert.equal(state.pointCloudSceneFocus.lowHeight,3);
+ assert.equal(w._pointCloudFocusExpression,'cloudSource = 2');
+ assert(w.gpuSupported());
+ w.previewSourceHeight();
+ w.isolateLoadedCluster('empty');
+ w.isolateLoadedCluster('a');
+ preview.shift()();
+ assert.equal(preview.length,0);
+ w.previewSourceHeight();
+ w.gpuSession=undefined;
+ state.cloudGpu=false;
+ const focus=state.pointCloudSceneFocus;
+ w.previewSourceHeight=(...args)=>calls.push(args);
+ preview.shift()();
+ assert.equal(state.pointCloudSceneFocus,focus);
+ assert.deepEqual(calls,[2,1,[false,false,false]]);
+ w.gpuSession={view,node,sourceNumber:1};
+ w.clearPointCloudSceneFocus();
+ assert.equal(calls.at(-1),undefined);
+ assert.equal(state.pointCloudSceneFocus,undefined);
+ assert.equal(w._pointCloudFocusExpression,undefined);
+});
+
+test('resident framing keeps the session, pads extents, handles one point, empty and superseded requests',async()=>{
+ const methods=runtimeMethods('working',['frameRequest','frameCloud']);
+ const moves=[],messages=[];
+ class Extent {
+   constructor(b){assert.equal(b.spatialReference.wkid,4326);this.width=b.xmax-b.xmin;this.height=b.ymax-b.ymin;this.center=[b.xmin,b.ymin]}
+   expand(n){return n}
+ }
+ const W=new Function('loadArcGISJSAPIModules',compile('return class W{'+methods+'}'))(async()=>[Extent]);
+ const view={goTo:async arg=>moves.push(arg)}, result={},resident={result};
+ let bounds={xmin:1,ymin:2,xmax:3,ymax:2};
+ const session={resident,view,preparationMs:0,node:{frameBounds:r=>{assert.equal(r,resident);return bounds}}};
+ const w=Object.assign(new W(),{gpuSession:session,_pointCloudAcquisition:{result},
+   state:{cloudGpu:true,pointCloudVisible:true,cloudDisplay:{target:'both'},jimuMapView:{view}},
+   _owned:v=>v,showToast:v=>messages.push(v)});
+ await Promise.all([w.frameCloud(),w.frameCloud()]);
+ bounds.xmax=1;await w.frameCloud();
+ bounds=undefined;await w.frameCloud();
+ const stale=w.frameCloud();w._pointCloudAcquisition.result={};await stale;
+ assert.deepEqual(moves,[1.25,{target:[1,2],zoom:19}]);
+ assert.deepEqual(messages,['Unavailable']);
+ assert.equal(w.gpuSession,session);
 });

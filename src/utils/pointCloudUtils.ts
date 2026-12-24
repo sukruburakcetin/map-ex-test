@@ -1096,13 +1096,17 @@ export function pointCloudDisplayExpression(count: number, adaptive: boolean, mo
     return stride > 1 ? `(${ground}) AND MOD(originalIndex, ${stride}) = 0` : ground;
 }
 
-export function pointCloudCorridorCount(result: PointCloudResult, lon: number, lat: number, bearing: number, length: number, width: number, stopAfter = Infinity): number {
+export function pointCloudCorridorCount(result: PointCloudResult, lon: number, lat: number, bearing: number, length: number, width: number, stopAfter = Infinity, area?: import('../features/point-cloud/pointCloudGeometry').CloudArea): number {
     const rad = bearing * Math.PI / 180, sin = Math.sin(rad), cos = Math.cos(rad), metresLon = 111320 * Math.cos(lat * Math.PI / 180);
     let count = 0;
     for (const p of result.points) {
         const dx = (p.lon - lon) * metresLon, dy = (p.lat - lat) * 111320;
-        if (width > 0 && Math.abs(dx * cos - dy * sin) > width) continue;
-        if (length > 0 && Math.abs(dx * sin + dy * cos) > length) continue;
+        if (area?.mode === 'radius') {
+            if (dx * dx + dy * dy > (area.radius + 1e-7) ** 2) continue;
+        } else if (area?.mode !== 'all') {
+            if (width > 0 && Math.abs(dx * cos - dy * sin) > width) continue;
+            if (length > 0 && Math.abs(dx * sin + dy * cos) > length) continue;
+        }
         if (++count > stopAfter) break;
     }
     return count;

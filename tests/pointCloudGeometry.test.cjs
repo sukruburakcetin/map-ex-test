@@ -303,3 +303,65 @@ test('151203340295245: retained poses and component agreement recover missing pl
  report.source=[9,0];inspector.alignPhoto();assert.equal(renderer.photoOffset,undefined);
  delete report.source;sample.sources=[source,...peers.slice(0,2)];inspector.alignPhoto();assert.equal(renderer.photoOffset,undefined);
 });
+
+test('visible area preserves photo, pick, count and scene identity at the circle and through mode changes', () => {
+  const lon = -95.36, lat = 29.76;
+  const points = Object.freeze([[0,0],[40,40],[-30,-40],[50,0],[0,-50.001],[0,50],[-19,39]]
+    .map(([x,y]) => Object.freeze(at(x,y,12,{},lon,lat))));
+  const data = result(points,lon,lat);
+  function check(mode, length, width, expected, bearing=0) {
+    const area = {mode,radius:50,guides:true};
+    const basis = geometry.pointCloudCorridorBasis(bearing);
+    const photo = geometry.filterPointCloudCorridor(points,lon,lat,basis,length,width,area);
+    const {features} = geometry.preparePointCloudMapGeometry(data,{
+      cameraLon:lon,cameraLat:lat,basis,length,halfWidth:width,area,baseAltitude:10,nudgeX:1,nudgeY:-2,nudgeZ:3
+    });
+    assert.deepEqual(features.map(f=>f.attributes.originalIndex),expected);
+    assert.equal(cloud.pointCloudCorridorCount(data,lon,lat,bearing,length,width,Infinity,area),expected.length);
+    assert.equal(photo.length,expected.length);
+    features.forEach(({attributes:a},i)=>{
+      assert.equal(a.ObjectID,expected[i]+1);
+      assert.equal(a.pointIndex,i);
+      assert.equal(photo[i],points[expected[i]]);
+    });
+  }
+  check('radius',40,20,[0,2,3,5,6],137);
+  check('street',40,20,[0,6]);
+  check('street',0,20,[0,4,5,6]);
+  check('street',10,0,[0,3]);
+  check('all',40,20,[0,1,2,3,4,5,6]);
+  check('radius',40,20,[0,2,3,5,6]);
+});
+
+test('resident cloud matches calibrated scene positions, RGB, roles, distances and photo order',()=>{
+  const gpu={exports:{}};
+  new Function('module','exports',compile(fs.readFileSync(root+'/src/features/point-cloud/CloudGpuTrial.ts','utf8')))(gpu,gpu.exports);
+  const lon=-95.36,lat=29.76;
+  const points=[[0,0],[30,40],[-30,-40],[50,0],[50.00001,0],[0,-51],[40,40],[-9,4],[200,150],[0,0.0001]]
+    .map(([x,y],i)=>at(x,y,12+i,{r:i === 1 ? 0.5 : 218,g:0,b:1,sourceCluster:i%4},lon,lat));
+  const data=result(points,lon,lat);
+  data.reconstructions=['capture','sequence','component','nearby'].map(relation=>({relation}));
+  for (const bearing of [0,31,90,179,270]) {
+    const basis=geometry.pointCloudCorridorBasis(bearing);
+    const scene=geometry.preparePointCloudMapGeometry(data,{cameraLon:lon,cameraLat:lat,basis,
+      length:0,halfWidth:0,baseAltitude:11,nudgeX:1,nudgeY:-2,nudgeZ:0.25,includeRole:true});
+    const project=(src,dest)=>{dest.set(src);return dest;};
+    const baseline=gpu.exports.trialBuffers(scene.features,points.length,.5,project);
+    const staged=gpu.exports.trialBuffers([],points.length,.5,project,{
+      result:data,lon,lat,basis,base:11,east:1,north:-2,up:.25,distance:metric.distanceMeters
+    });
+    for(const name of ['origin','positions','metrics','colors','indices','slots']) assert.deepEqual(staged[name],baseline[name]);
+    const map=gpu.exports.clipMapping(staged);
+    for(const [mode,radius,length,width] of [['radius',50,0,0],['radius',10,0,0],['street',0,40,20],
+        ['street',0,0,20],['street',0,40,0],['street',0,0,0],['all',0,40,20]]) {
+      const photo=geometry.filterPointCloudCorridor(points,lon,lat,basis,length,width,{mode,radius});
+      assert.equal(map.update(radius||65535,mode==='street'&&length||65535,mode==='street'&&width||65535),photo.length);
+      points.forEach((p,i)=>{
+        const index=photo.indexOf(p);
+        assert.equal(map.photoIndex(staged.slots[i]),index);
+        if(index>=0)assert.equal(map.gpuSlot(index),staged.slots[i]);
+      });
+      assert.equal(map.gpuSlot(photo.length),-1);
+    }
+  }
+});

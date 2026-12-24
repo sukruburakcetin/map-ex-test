@@ -71,3 +71,33 @@ test('partial attachment failure removes/destroys new layer; subsequent draw ret
 test('failed removal does not skip destruction or break reusable clear',async()=>{const h=setup('working');await h.draw(100);h.views[0].map.remove=()=>{throw Error('view disposed')};h.owner().clear();h.owner().clear();assert(h.layers[0].destroyed);assert.equal(h.warnings.length,1)});
 test('externally destroyed layer and temporarily failing graphic factory recover on subsequent draw',async()=>{const h=setup('working');await h.draw(100);h.layers[0].destroyed=true;await h.draw(80);assert.equal(h.layers.length,2);h.setGraphicFailure(true);await h.draw(60);assert.equal(h.warnings.length,1);h.setGraphicFailure(false);await h.draw(40);assert(h.layers[1].graphics.length>0)});
 test('constructor failure retries and constructor-triggered replacement destroys detached layer',async()=>{for(const mode of ['throw','switch']){const h=setup('working',{hold:true}),p=h.draw(100);class Layer extends h.Layer{constructor(properties){if(mode==='throw')throw Error('constructor failed');super(properties);h.w.state.jimuMapView={view:h.view()}}}h.loads[0].resolve([Layer]);await p;if(mode==='switch'){assert(h.layers[0].destroyed);assert(!h.trace.some(x=>x[0]==='add'))}else assert.equal(h.warnings.length,1);const next=h.draw(100);h.loads[1].resolve([h.Layer]);await next;assert(h.layers.at(-1).graphics.length>0)}});
+
+test('distance guides follow the area and never close an unlimited street axis', async () => {
+  const area = {mode:'radius',radius:50,guides:true};
+  const h = setup('working',{state:{cloudArea:area,pointCloudLength:40}});
+  const lines = () => h.layers[0].graphics.filter(g=>g.geometry.type==='polyline');
+  await h.draw(40);
+  assert.equal(lines().length,3);
+  const circle = lines()[0].geometry.paths[0];
+  await h.owner().draw(40,{axis:'length',metres:100});
+  assert.equal(lines().length,1);
+  assert.equal(lines()[0].symbol.width,2.5);
+  assert.equal(area.radius,50);
+  h.w.state.jimuMapView.view.toScreen=()=>({x:40,y:40});
+  await h.draw(40);
+  assert.equal(h.layers[0].graphics.filter(g=>g.symbol.type==='text').length,1);
+  assert.deepEqual(circle[0],circle.at(-1));
+  area.mode='street';
+  for (const [length,width,count] of [[40,20,4],[0,20,2],[40,0,2],[0,0,0]]) {
+    Object.assign(h.w.state,{pointCloudLength:length,pointCloudWidth:width});
+    await h.draw(length);
+    assert.equal(lines()[0]?.geometry.paths.length ?? 0,count);
+  }
+  area.mode='all';
+  await h.draw(40);
+  assert.equal(h.layers[0].graphics.length,0);
+  area.mode='radius'; area.guides=false;
+  await h.draw(40);
+  assert.equal(h.layers[0].graphics.length,0);
+  assert.deepEqual(h.warnings,[]);
+});

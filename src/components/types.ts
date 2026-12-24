@@ -235,6 +235,7 @@ export interface InfoBoxProps {
   frameCloud?: () => void;
   pointCloudColorMode?: import('../features/point-cloud/pointCloudMapPolicy').CloudColor;
   pointCloudCorridorPointCount?: number;
+  cloudArea?: import('../features/point-cloud/pointCloudGeometry').CloudArea;
   pointCloudLength: number;
   pointCloudMaxLength: number;
   pointCloudActualLength: number;
@@ -242,6 +243,8 @@ export interface InfoBoxProps {
   pointCloudMaxWidth?: number;
   pointCloudActualWidth: number;
   onWidthChange?: (width: number) => void;
+  onGuidePreview?: (axis: 'length' | 'width', metres: number | null) => void;
+  onCloudAreaChange?: (area: NonNullable<InfoBoxProps['cloudArea']>) => void;
   onLengthChange: (length: number) => void;
   pointCloudExportLoading?: boolean;
   onDownloadPointCloud?: (format?: "csv" | "ply" | "las") => void;

@@ -8,7 +8,7 @@ import { cloudCorridorButtonStyle, cloudCorridorDividerStyle, cloudCorridorPanel
   cloudCorridorTitleStyle, cloudCorridorHintStyle, cloudCorridorSliderStyle,
   cloudCorridorScaleStyle } from '../../styles/pointCloudControls';
 
-export type PointCloudCorridorControlsProps = Pick<InfoBoxProps, 'pointCloudLength' | 'pointCloudMaxLength' | 'pointCloudActualLength' | 'onLengthChange' | 'pointCloudWidth' | 'pointCloudMaxWidth' | 'pointCloudActualWidth' | 'onWidthChange' | 'pointCloudCorridorPointCount'> & {
+export type PointCloudCorridorControlsProps = Pick<InfoBoxProps, 'cloudArea' | 'onCloudAreaChange' | 'pointCloudLength' | 'pointCloudMaxLength' | 'pointCloudActualLength' | 'onLengthChange' | 'pointCloudWidth' | 'pointCloudMaxWidth' | 'pointCloudActualWidth' | 'onWidthChange' | 'pointCloudCorridorPointCount'> & {
  sliderDragValue: number | null;
  sliderDragWidthValue: number | null;
  onLengthDragChange: (value: number | null) => void;
@@ -21,6 +21,12 @@ const rangeKeys = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "H
 function useCorridorRange(preview: (value: number | null) => void, apply?: (value: number) => void) {
   const gesture = React.useRef<"pointer" | "key" | null>(null);
   const draft = React.useRef<number | null>(null);
+  // A drilldown can close before pointerup. Release the transient GPU clip.
+  const latestPreview = React.useRef(preview);
+  latestPreview.current = preview;
+  React.useEffect(() => () => {
+    if (draft.current != null) latestPreview.current(null);
+  }, []);
   const commit = (value: number) => apply?.(value);
   function finish(cancel = false) {
     const value = draft.current;
@@ -53,8 +59,8 @@ function useCorridorRange(preview: (value: number | null) => void, apply?: (valu
   };
 }
 
-function CorridorAxis({label, min, max, value, draft, preview, apply, decrease, increase}: {
-  label: string; min: number; max: number; value: number; draft: number | null;
+function CorridorAxis({bounded, label, min, max, value, draft, preview, apply, decrease, increase}: {
+  bounded?: boolean; label: string; min: number; max: number; value: number; draft: number | null;
   preview: (n:number | null)=>void; apply: (n:number)=>void; decrease: string; increase: string;
 }) {
   const {t,presentation} = useWidgetLocale();
@@ -68,12 +74,12 @@ function CorridorAxis({label, min, max, value, draft, preview, apply, decrease, 
   return <div role="group" aria-label={label} style={{fontSize:10,minWidth:0}}>
     <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:3,marginBottom:3,flexWrap:'wrap'}}>
       <strong style={{flex:'1 1 42px',lineHeight:1.2}}>{label}</strong>
-      <button type="button" aria-pressed={full} aria-label={label+' · '+t('uiFull')}
+      {!bounded && <button className="mly-text-action" type="button" aria-pressed={full} aria-label={label+' · '+t('uiFull')}
         style={{...cloudCorridorButtonStyle,width:'auto',height:'auto',minHeight:24,maxWidth:'100%',padding:'2px 5px',
           fontSize:10,background:full?'var(--mly-action-active)':'transparent',
           color:full?'var(--mly-theme-accent, #53dc9b)':'inherit',
           borderColor:full?'currentColor':'var(--mly-theme-border, #638974)'}}
-        onClick={()=>{if(!full)last.current=value;apply(full?Math.min(max,last.current):0);}}>{t('uiFull')}</button>
+        onClick={()=>{if(!full)last.current=value;apply(full?Math.min(max,last.current):0);}}>{t('uiFull')}</button>}
     </div>
     <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:2}}>
       <button type="button" aria-label={decrease} disabled={!full && current<=min} onClick={()=>step(-1)}
@@ -94,6 +100,10 @@ function CorridorAxis({label, min, max, value, draft, preview, apply, decrease, 
 export const PointCloudCorridorControls: React.FC<PointCloudCorridorControlsProps> = props => {
   const {t, owned, presentation} = useWidgetLocale();
   const titleId = React.useId();
+  const area = props.cloudArea ?? {mode: 'street', radius: 50, guides: true};
+  const change = props.onCloudAreaChange;
+  const modes = ['radius', 'street', 'all'] as const;
+  const labels = {radius: t('cloudRadius'), street: t('cloudStreetMode'), all: t('uiAll')};
   return (<div
                   style={cloudCorridorPanelStyle} role="group" aria-labelledby={titleId}
                 >
@@ -111,10 +121,23 @@ export const PointCloudCorridorControls: React.FC<PointCloudCorridorControlsProp
                         <CloudInfoIcon />
                       </summary>
                       <div style={{ ...cloudCorridorHelpPanelStyle, ...cloudCorridorHintStyle }}>
-                        {owned('Map guides follow these limits. Each value applies on both sides of the image. Full removes that axis limit.')}
+                        {area.mode === 'street' ? owned('Map guides follow these limits. Each value applies on both sides of the image. Full removes that axis limit.') : t('cloudLoadedOnly')}
                       </div>
                     </details>
                   </div>
+    {change && <div style={{display:'flex',flexWrap:'wrap',gap:3,marginBlock:4}}>
+      {modes.map(mode => <button key={mode} type="button" className="mly-text-action"
+        aria-pressed={mode === area.mode}
+        style={{...cloudCorridorButtonStyle,flex:'1 1 48px',width:'auto',minHeight:26,height:'auto',
+          padding:'4px',background:mode === area.mode ? 'var(--mly-action-active, #21664c)' : 'transparent'}}
+        onClick={() => change({...area,mode})}>{labels[mode]}</button>)}
+    </div>}
+    {area.mode === 'all' && <div style={cloudCorridorHintStyle}>{t('cloudLoadedOnly')}</div>}
+    {area.mode === 'radius' && <CorridorAxis bounded key="radius" label={labels.radius} min={10} max={200}
+      value={area.radius} draft={props.sliderDragValue} preview={props.onLengthDragChange}
+      apply={radius => change?.({...area,radius})}
+      decrease={labels.radius+' −5 '+t('uiM')} increase={labels.radius+' +5 '+t('uiM')} />}
+    {area.mode === 'street' && <React.Fragment>
     <div style={{...cloudCorridorHintStyle,marginBlock:3}}>{t('cloudEachSide')}</div>
     <CorridorAxis label={t('cloudAlong')} min={10} max={props.pointCloudMaxLength}
       value={props.pointCloudLength} draft={props.sliderDragValue} preview={props.onLengthDragChange}
@@ -125,5 +148,10 @@ export const PointCloudCorridorControls: React.FC<PointCloudCorridorControlsProp
         value={props.pointCloudWidth} draft={props.sliderDragWidthValue} preview={props.onWidthDragChange}
         apply={props.onWidthChange} decrease={t('uiDecreaseWidthBy5m')} increase={t('uiIncreaseWidthBy5m')} />
     </React.Fragment>}
+    </React.Fragment>}
+    {change && area.mode !== 'all' && <label style={{display:'flex',alignItems:'center',gap:4,fontSize:11,minHeight:28}}>
+      <input type="checkbox" checked={area.guides} onChange={event => change({...area,guides:event.currentTarget.checked})}/>
+      {t('cloudGuides')}
+    </label>}
   </div>);
 };

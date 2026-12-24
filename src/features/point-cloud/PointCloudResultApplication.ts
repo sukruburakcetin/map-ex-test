@@ -5,6 +5,7 @@ import type { PointCloudLoadSession } from './PointCloudAcquisition';
 
 export interface PointCloudResultState {
   pointCloudFollowImages?: boolean;
+  cloudArea?: import('./pointCloudGeometry').CloudArea;
   pointCloudLength: number;
   pointCloudWidth: number;
   pointCloudActualLength: number;
@@ -58,7 +59,7 @@ export class PointCloudResultApplication {
     if (!result) { d.recordIssue('Cloud unavailable for this image. Try the next image or retry.', isAutoLoading); return; }
     const targetImage = sequenceImages.find(img => String(img.id) === String(imageId));
     const targetLocation = targetImage || result.mapImageLocation || result.computedImageLocation;
-    if (isAutoLoading && d.readState().pointCloudFollowImages && pointCloudCorridorCount(result, targetLocation.lon, targetLocation.lat, d.readBearing(), d.readState().pointCloudLength, d.readState().pointCloudWidth, 100000) > 100000) {
+    if (isAutoLoading && d.readState().pointCloudFollowImages && pointCloudCorridorCount(result, targetLocation.lon, targetLocation.lat, d.readBearing(), d.readState().pointCloudLength, d.readState().pointCloudWidth, 100000, d.readState().cloudArea) > 100000) {
       d.recordIssue('This scene corridor exceeds 100,000 points. Reduce length/width or load manually. The next image can still be followed.', true);
       return;
     }
@@ -89,7 +90,7 @@ export class PointCloudResultApplication {
     const currentLength = d.readState().pointCloudLength;
     const halfWidth = d.readState().pointCloudWidth;
     camera = d.readCamera();
-    const initialPoints = filterPointCloudCorridor(result.points, camera.lon, camera.lat, basis, currentLength, halfWidth);
+    const initialPoints = filterPointCloudCorridor(result.points, camera.lon, camera.lat, basis, currentLength, halfWidth, d.readState().cloudArea);
     d.setFilteredPoints(initialPoints);
     if (d.readViewerRenderer()?.ready) {
       d.prepareReplacement?.();

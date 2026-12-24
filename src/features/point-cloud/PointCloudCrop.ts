@@ -3,6 +3,7 @@ import type { PointCloudPoint, PointCloudResult } from '../../utils/pointCloudUt
 
 /** Crop controls use symmetric half-length/half-width in meters. Nonpositive disables that axis. */
 export interface PointCloudCropState {
+  cloudArea?: import('./pointCloudGeometry').CloudArea;
   pointCloudLength: number;
   pointCloudWidth: number;
   pointCloudMaxLength: number;
@@ -16,10 +17,12 @@ export interface PointCloudCropDependencies {
   /** Shifted map coordinates in WGS84 degrees, read at the existing filter boundary. */
   readCamera(): { lon: number; lat: number };
   readBearing(): number;
-  readViewerRenderer(): { updatePoints(points: PointCloudPoint[]): void } | null;
+  readViewerRenderer(): { setHighlight?(index: number): void; updatePoints(points: PointCloudPoint[]): void } | null;
   setState(patch: { pointCloudLength?: number; pointCloudWidth?: number }, callback: () => void): void;
   /** Store this same ordered array before upload; lasso/viewer indices address this subset. */
   setFilteredPoints(points: PointCloudPoint[]): void;
+  /** Reuse the committed GPU-to-photo mapping when the scene is resident. */
+  residentPoints?(): PointCloudPoint[] | undefined;
   renderMap(): void;
   drawRings(radius: number): void;
   resizeViewer(): void;
@@ -45,12 +48,15 @@ export class PointCloudCrop {
       if (!d.readState().pointCloudVisible || !d.readResult()) return;
       d.renderMap();
       d.drawRings(clamped <= 0 ? d.readState().pointCloudActualLength : clamped);
-      if (d.readViewerRenderer()) {
+      if (d.readViewerRenderer() || d.readState().cloudArea) {
         const allPoints = d.readResult()!.points;
         const camera = d.readCamera();
-        const points = filterPointCloudCorridor(allPoints, camera.lon, camera.lat, basis, clamped, halfWidth);
+        const points = d.residentPoints?.() ?? filterPointCloudCorridor(allPoints, camera.lon, camera.lat, basis, clamped, halfWidth, d.readState().cloudArea);
         d.setFilteredPoints(points);
-        d.readViewerRenderer()!.updatePoints(points);
+        const viewer = d.readViewerRenderer();
+        if (!viewer) return;
+        if (d.readState().cloudArea) viewer.setHighlight?.(-1);
+        viewer.updatePoints(points);
         d.resizeViewer();
       }
     });
@@ -67,14 +73,17 @@ export class PointCloudCrop {
       if (!d.readState().pointCloudVisible || !d.readResult()) return;
       d.renderMap();
       d.drawRings(d.readState().pointCloudLength <= 0 ? d.readState().pointCloudActualLength : d.readState().pointCloudLength);
-      if (d.readViewerRenderer()) {
+      if (d.readViewerRenderer() || d.readState().cloudArea) {
         const allPoints = d.readResult()!.points;
         const basis = pointCloudCorridorBasis(d.readBearing());
         const currentLength = d.readState().pointCloudLength;
         const camera = d.readCamera();
-        const points = filterPointCloudCorridor(allPoints, camera.lon, camera.lat, basis, currentLength, clamped);
+        const points = d.residentPoints?.() ?? filterPointCloudCorridor(allPoints, camera.lon, camera.lat, basis, currentLength, clamped, d.readState().cloudArea);
         d.setFilteredPoints(points);
-        d.readViewerRenderer()!.updatePoints(points);
+        const viewer = d.readViewerRenderer();
+        if (!viewer) return;
+        if (d.readState().cloudArea) viewer.setHighlight?.(-1);
+        viewer.updatePoints(points);
         d.resizeViewer();
       }
     });

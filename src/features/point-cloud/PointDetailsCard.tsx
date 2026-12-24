@@ -82,8 +82,8 @@ export function PointDetailsCard(props:Props) {
           {icon('M9 9h11v12H9z M5 15H3V3h11v2')}
         </button>
         <div className="pc-pair">
-          {props.locate && <button type="button" onClick={props.locate}>{t('uiShowOnMap')}</button>}
-          {props.isolate && <button type="button" onClick={props.isolate}>{t('cloudIsolateSource')}</button>}
+          {props.locate && <button className="mly-text-action" type="button" onClick={props.locate}>{t('uiShowOnMap')}</button>}
+          {props.isolate && <button className="mly-text-action" type="button" onClick={props.isolate}>{t('cloudIsolateSource')}</button>}
         </div>
       </div>
     </section>

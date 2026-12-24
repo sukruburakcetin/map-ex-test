@@ -1,9 +1,12 @@
+type GuidePreview = {axis: 'length' | 'width'; metres: number};
 export interface RingGeometryInput {
   /** Shifted WGS84 degrees, before east/north calibration. */
   cameraLon: number; cameraLat: number;
   /** Calibration offsets in meters; ring z remains zero on its relative-to-ground layer. */
   nudgeX: number; nudgeY: number;
   /** Meter half-width; nonpositive selects the actual-width fallback. */
+  area?: import('./pointCloudGeometry').CloudArea;
+  length?: number;
   halfWidth: number;
   actualLength: number | null | undefined;
   actualWidth: number | null | undefined;
@@ -95,7 +98,7 @@ export class PointCloudRings<G, L extends RingLayer<G>, V extends RingView<L>, R
    * Radius is the caller's captured meter half-length; nonpositive uses actual length.
    * The original intervals, ellipses and calibration offsets are retained.
    */
-  async draw(currentRadius: number): Promise<void> {
+  async draw(currentRadius: number, preview?: GuidePreview): Promise<void> {
     const { view, result, graphicsReady } = this.dependencies.readContext();
     if (!view || !graphicsReady) return;
     this.onViewChange(view);
@@ -106,7 +109,7 @@ export class PointCloudRings<G, L extends RingLayer<G>, V extends RingView<L>, R
     const layer = await this.ensureLayer(view, map, result);
     const live = this.dependencies.readContext();
     if (!layer || !live.graphicsReady || drawRevision !== this.drawRevision || live.view !== view || live.result !== result || view.destroyed || view.map !== map) return;
-    try { layer.removeAll(); this.drawGeometry(layer, currentRadius); }
+    try { layer.removeAll(); this.drawGeometry(layer, currentRadius, preview); }
     catch (error) { this.dependencies.warn('Could not draw point-cloud rings:', error); }
   }
 
@@ -114,7 +117,7 @@ export class PointCloudRings<G, L extends RingLayer<G>, V extends RingView<L>, R
    * Meter-to-degree conversion remains 111320 with latitude cosine. Bearing is clockwise
    * from north; z=0 and layer offset 0.5 m retain the existing map-relative height policy.
    */
-  private drawGeometry(layer: L, currentRadius: number): void {
+  private drawGeometry(layer: L, currentRadius: number, preview?: GuidePreview): void {
     const geometry = this.dependencies.readGeometry();
 
     const nudgeLat = geometry.nudgeY / 111320;
@@ -124,6 +127,71 @@ export class PointCloudRings<G, L extends RingLayer<G>, V extends RingView<L>, R
     const mPerDegLat = 111320;
     const mPerDegLon = 111320 * Math.cos((centerLat * Math.PI) / 180);
 
+    const area = geometry.area;
+    if (area) {
+      if (!area.guides || area.mode === 'all') return;
+      const angle = this.dependencies.readBearing() * Math.PI / 180;
+      const sin = Math.sin(angle), cos = Math.cos(angle);
+      const scale = 111320 * Math.cos(geometry.cameraLat * Math.PI / 180);
+      const point = (forward: number, right: number) => [
+        centerLon + (right * cos + forward * sin) / scale,
+        centerLat + (forward * cos - right * sin) / mPerDegLat, 0
+      ];
+      const spatialReference = { wkid: 4326 };
+      const line = (paths: number[][][], outer = false) => layer.add(this.dependencies.createGraphic({
+        geometry: { type: 'polyline', paths, hasZ: true, spatialReference },
+        symbol: { type: 'simple-line', style: 'solid', width: outer ? (preview ? 2.5 : 1.5) : 0.75,
+          color: outer ? [39, 192, 139, 0.88] : [117, 138, 148, 0.55] }
+      }));
+      // Reserve space for the boundary label first. No watchers or frame callbacks.
+      const labels: {x: number; y: number}[] = [];
+      const label = (at: number[], metres: number) => {
+        const geometry = { type: 'point', longitude: at[0], latitude: at[1], spatialReference };
+        const view = this.view as V & { toScreen?(p: object): {x: number; y: number} | null };
+        const graphic = this.dependencies.createGraphic({ geometry, symbol: {
+          type: 'text', text: metres + ' m', color: [30, 66, 56, 1],
+          haloColor: [255,255,255,0.9], haloSize: 1, font: { size: 8 }
+        }});
+        const screen = view?.toScreen?.((graphic as {geometry: object}).geometry);
+        if (screen) {
+          if (labels.some(p => Math.abs(p.x-screen.x)<44 && Math.abs(p.y-screen.y)<18)) return;
+          labels.push(screen);
+        }
+        layer.add(graphic);
+      };
+      if (area.mode === 'radius') {
+        const radius = preview?.metres ?? area.radius;
+        const step = [10, 20, 25, 50].find(n => n * 4 >= radius) ?? 50;
+        for (let r = radius; r > 0; r = Math.floor((r-1)/step)*step) {
+          const path = Array.from({length: 120}, (_, i) =>
+            point(r * Math.cos(i*Math.PI/60), r * Math.sin(i*Math.PI/60)));
+          line([[...path, path[0]]], r === radius);
+          label(path[0], r);
+          if (preview) break;
+        }
+      } else {
+        const length = preview?.axis === 'length' ? preview.metres : geometry.length ?? currentRadius;
+        const width = preview?.axis === 'width' ? preview.metres : geometry.halfWidth;
+        const a = length > 0 ? length : Math.max(10, geometry.actualLength ?? 0);
+        const b = width > 0 ? width : Math.max(10, geometry.actualWidth ?? 0);
+        const edges: number[][][] = [], ticks: number[][][] = [];
+        for (const sign of [-1, 1]) {
+          if (length > 0) edges.push([point(sign*a,-b), point(sign*a,b)]);
+          if (width > 0) edges.push([point(-a,sign*b), point(a,sign*b)]);
+          for (let i = 0; i < a && width > 0; i += 20) {
+            ticks.push([point(i,sign*b), point(i,sign*(b-1))]);
+            if (i) ticks.push([point(-i,sign*b), point(-i,sign*(b-1))]);
+          }
+        }
+        if (edges.length) line(edges, true);
+        if (ticks.length) line(ticks);
+        if (length > 0) label(point(a,0), a);
+        if (width > 0) label(point(0,b), b);
+      }
+      return;
+    }
+
+    // Legacy callers without a visible-area setting.
     const halfWidth = geometry.halfWidth;
 
     const effectiveLength = currentRadius > 0 ? currentRadius : (geometry.actualLength ?? 100);

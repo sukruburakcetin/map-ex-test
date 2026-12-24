@@ -6,7 +6,14 @@ import type { PointCloudResult } from '../../utils/pointCloudUtils';
 type Toast = (content: React.ReactNode, duration?: number, owner?: 'point-cloud-progress') => void;
 
 /** Detailed acquisition diagnostics stay in the cloud summary. */
-export function showPointCloudLoadedFeedback(showToast: Toast, result: PointCloudResult, initialPoints: readonly unknown[], length: number, width: number): void {
+export function showPointCloudLoadedFeedback(showToast: Toast, result: PointCloudResult, initialPoints: readonly unknown[], length: number, width: number, areaLabel?: string): void {
+    if (areaLabel) {
+      showToast(<span className="mly-cloud-counts">
+        <Icons.Check size={14} color="#37d582" /> {areaLabel}
+        <span className="mly-cloud-total"> · <OwnedNumber value={result.points.length}/> <OwnedMessage source={"pts total"}/></span>
+      </span>, 3000);
+      return;
+    }
     showToast(
       <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
         <Icons.Check size={14} color="#37d582" />

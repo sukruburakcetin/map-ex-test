@@ -4,7 +4,7 @@
 const fs=require('fs'),path=require('path'),test=require('node:test'),assert=require('node:assert/strict'),ts=require(process.env.MAPILLARY_TYPESCRIPT||'typescript'),root=path.resolve(__dirname,'..');
 const compile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText;
 const geometrySource=ts.createSourceFile('geometry.ts',fs.readFileSync(root+'/src/features/point-cloud/pointCloudGeometry.ts','utf8'),ts.ScriptTarget.Latest,true);
-const geometry=new Function(compile(['pointCloudCorridorBasis','filterPointCloudCorridor'].map(name=>geometrySource.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name.text===name).getText(geometrySource).replace(/^export /,'')).join('\n')+';return {pointCloudCorridorBasis,filterPointCloudCorridor};'))();
+const geometry=new Function(compile(['insideArea','pointCloudCorridorBasis','filterPointCloudCorridor'].map(name=>geometrySource.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name.text===name).getText(geometrySource).replace(/^export /,'')).join('\n')+';return {pointCloudCorridorBasis,filterPointCloudCorridor};'))();
 const m={exports:{}};new Function('require','module','exports',compile(fs.readFileSync(root+'/src/features/point-cloud/PointCloudCrop.ts','utf8')))(()=>geometry,m,m.exports);
 const fixture=JSON.parse(fs.readFileSync(__dirname+'/fixtures/pointCloudCrop.baseline.json','utf8'));
 const sf=ts.createSourceFile('widget.tsx',fs.readFileSync(root+'/src/runtime/widget.tsx','utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),cl=sf.statements.find(n=>ts.isClassDeclaration(n)&&n.name.text==='Widget');

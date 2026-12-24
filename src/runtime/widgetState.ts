@@ -225,9 +225,11 @@ export interface WidgetState {
   cloudDisplay: import('../features/point-cloud/pointCloudMapPolicy').CloudDisplay;
   pointCloudColorMode: import('../features/point-cloud/pointCloudMapPolicy').CloudColor;
   coverageRestore?: {
+    area?: import('../features/point-cloud/pointCloudGeometry').CloudArea;
     image: string; scope: 'capture' | 'street' | 'area' | 'nearby'; length: number; width: number;
     source?: import('../utils/pointCloudUtils').PointCloudCatalogEntry;
   };
+  cloudArea?: import('../features/point-cloud/pointCloudGeometry').CloudArea;
   pointCloudLength: number;
   pointCloudMaxLength: number;
   pointCloudActualLength: number;

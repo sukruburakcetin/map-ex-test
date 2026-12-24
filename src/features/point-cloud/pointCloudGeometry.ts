@@ -2,9 +2,22 @@ import { distanceMeters } from '../../utils/geoUtils';
 import { pointCloudCandidates } from '../../utils/pointCloudUtils';
 import type { PointCloudPoint, PointCloudResult } from '../../utils/pointCloudUtils';
 
-/** Bearing is clockwise from north; positions are shifted WGS84 degrees.
- * Capture this basis at the caller's existing point in the state-update lifecycle.
- */
+/** Omitted on legacy state, which keeps independent Street limits. */
+export interface CloudArea {
+  mode: 'radius' | 'street' | 'all';
+  radius: number;
+  guides: boolean;
+}
+
+/** Horizontal metres before calibration. Allow sub-micrometre coordinate roundoff. */
+function insideArea(dx: number, dy: number, sin: number, cos: number, length: number, width: number, area?: CloudArea) {
+  if (area?.mode === 'all') return true;
+  if (area?.mode === 'radius') return dx * dx + dy * dy <= (area.radius + 1e-7) ** 2;
+  return (!(width > 0) || Math.abs(dx * cos - dy * sin) <= width) &&
+    (!(length > 0) || Math.abs(dx * sin + dy * cos) <= length);
+}
+
+/** Bearing clockwise from north, in shifted WGS84 coordinates. */
 export interface PointCloudCorridorBasis { sinB: number; cosB: number; }
 /** Precompute street axes once per operation; no per-point basis objects are created. */
 export function pointCloudCorridorBasis(bearingDegrees: number): PointCloudCorridorBasis {
@@ -54,18 +67,12 @@ export function estimatePointCloudFloor(points: readonly PointCloudPoint[], came
  * disable that axis. Boundaries are inclusive. Calibration is applied after cropping
  * by each renderer, so nudging cannot move points across this crop.
  */
-export function filterPointCloudCorridor<P extends { lon: number; lat: number }>(points: readonly P[], cameraLon: number, cameraLat: number, basis: PointCloudCorridorBasis, length: number, halfWidth: number): P[] {
+export function filterPointCloudCorridor<P extends { lon: number; lat: number }>(points: readonly P[], cameraLon: number, cameraLat: number, basis: PointCloudCorridorBasis, length: number, halfWidth: number, area?: CloudArea): P[] {
   const { sinB, cosB } = basis;
   return points.filter(p => {
     const dy = (p.lat - cameraLat) * 111320;
     const dx = (p.lon - cameraLon) * 111320 * Math.cos((cameraLat * Math.PI) / 180);
-    const forward = dx * sinB + dy * cosB;
-    const right = dx * cosB - dy * sinB;
-    if (halfWidth > 0 && Math.abs(right) > halfWidth) return false;
-    if (length > 0) {
-      if (forward < -length || forward > length) return false;
-    }
-    return true;
+    return insideArea(dx, dy, sinB, cosB, length, halfWidth, area);
   });
 }
 
@@ -77,6 +84,7 @@ export interface PointCloudMapGeometryInput {
   /** Meter limits on either side; zero disables the corresponding axis. */
   length: number;
   halfWidth: number;
+  area?: CloudArea;
   /** Source-altitude floor in meters; map z is relative to this value. */
   baseAltitude: number;
   /** East/north/up calibration in meters; crop membership uses pre-nudge positions. */
@@ -111,17 +119,14 @@ export function preparePointCloudMapGeometry(result: PointCloudResult, input: Po
   const toHex = (c: number) => c.toString(16).padStart(2, '0');
   const features: PreparedPointCloudFeature[] = [];
   let filteredIndex = 0;
-  pointCloudCandidates(result, cameraLon, cameraLat, cropLength, halfWidth).forEach(origIndex => {
+  const area = input.area;
+  const envelope = area?.mode === 'radius' ? area.radius : area?.mode === 'all' ? 0 : undefined;
+  pointCloudCandidates(result, cameraLon, cameraLat, envelope ?? cropLength, envelope ?? halfWidth).forEach(origIndex => {
     const p = result.points[origIndex];
     const distFromCamera = distanceMeters(result.computedImageLocation.lat, result.computedImageLocation.lon, p.rawLat, p.rawLon);
     const dy = (p.lat - cameraLat) * 111320;
     const dx = (p.lon - cameraLon) * 111320 * Math.cos((cameraLat * Math.PI) / 180);
-    const forward = dx * sinB + dy * cosB;
-    const right = dx * cosB - dy * sinB;
-    if (halfWidth > 0 && Math.abs(right) > halfWidth) return;
-    if (cropLength > 0) {
-      if (forward < -cropLength || forward > cropLength) return;
-    }
+    if (!insideArea(dx, dy, sinB, cosB, cropLength, halfWidth, area)) return;
     const relativeZ = p.alt - baseAltitude;
     const finalZ = relativeZ + nudgeZ;
     let pr = p.r ?? 160, pg = p.g ?? 160, pb = p.b ?? 160;

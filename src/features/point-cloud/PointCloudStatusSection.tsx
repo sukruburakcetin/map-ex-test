@@ -83,7 +83,7 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
   const angles = (values: number[]) => values.map(v => number(v) + '°').join(' / ');
   const item = { ...control, display: 'block', width: '100%', marginTop: 3 };
   const toggle = (name: 'list' | 'info' | 'angles' | 'photo', text: string) =>
-    <button type="button" style={item} aria-expanded={pane === name} onClick={() => {
+    <button className="mly-text-action" type="button" style={item} aria-expanded={pane === name} onClick={() => {
       if ((name === 'angles' || name === 'photo') && pane !== name && focus?.clusterKey) setReport(inspect?.(focus.clusterKey,name === 'photo'));
       setPane(pane === name ? null : name);
     }}>{pane === name ? '− ' : '+ '}{text}</button>;
@@ -114,7 +114,7 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
   };
   return <div style={{ marginTop: 0, overflowWrap: 'anywhere' }}>
     <div style={{display:'flex', gap:2}}>
-      <button type="button" style={{ ...control, flex: 1 }} aria-pressed={!focus}
+      <button className="mly-text-action" type="button" style={{ ...control, flex: 1 }} aria-pressed={!focus}
         disabled={busy || !clear} onClick={() => { setPane(null); clear?.(); }}>{!focus ? '◉ ' : ''}{owned('All sources')}</button>
       <button type="button" className="mly-cloud-guide" style={{...control,flex:'0 0 24px',minHeight:24}} aria-label={t('uiToolsDetails')} aria-expanded={pane === 'info'}
         onClick={() => setPane(pane === 'info' ? null : 'info')}><CloudInfoIcon /></button>
@@ -142,7 +142,7 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
               {report.photoPreview.cameraPath && <span>{t('cloudPathEstimate')} · </span>}
               {owned(photoActive && report.photoPreview.active && !restorePhoto.current ? 'All sources' : 'Selected capture only')}
             </small>
-            <button type="button" style={item} disabled={busy} aria-pressed={photoActive} onClick={() => {
+            <button className="mly-text-action" type="button" style={item} disabled={busy} aria-pressed={photoActive} onClick={() => {
               if (photoActive) {
                 if (restorePhoto.current) restorePhoto.current();
                 else report.photoPreview?.restore?.();
@@ -164,7 +164,7 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
           {report?.photoVisibility && <>
             {report.photoVisibility.difference != null && Math.abs(report.photoVisibility.difference) >= 3 &&
               <small>{t('cloudCheckHeight')} <bdi>{number(report.photoVisibility.difference)} m</bdi></small>}
-            <button type="button" style={item} disabled={busy || !!restorePhoto.current} onClick={() => {
+            <button className="mly-text-action" type="button" style={item} disabled={busy || !!restorePhoto.current} onClick={() => {
               const hidden = report.photoVisibility?.toggle();
               if (hidden !== undefined && report.photoVisibility)
                 setReport({...report, photoVisibility:{...report.photoVisibility, hidden}});
@@ -177,7 +177,7 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
         }}>
         <summary style={{cursor:'pointer',paddingBlock:5}}>{owned('Scene alignment')}</summary>
         {focus.preview && preview && <React.Fragment>
-          <button type="button" style={item} disabled={busy}
+          <button className="mly-text-action" type="button" style={item} disabled={busy}
             onClick={() => preview(false,false,true)}>
             {owned(focus.showingOriginal ? 'Show preview' : 'Show original')}
           </button>
@@ -191,10 +191,10 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
           <small style={{display:'block'}}>{owned('Geographic accuracy unverified.')}</small>
         </React.Fragment>}
         {!focus.showingOriginal && focus.lowHeight !== undefined && Math.abs(focus.lowHeight) >= 1 && preview &&
-          <button type="button" aria-pressed={!!focus.heightPreview} style={item} onClick={() => preview()}>
+          <button className="mly-text-action" type="button" aria-pressed={!!focus.heightPreview} style={item} onClick={() => preview()}>
             {owned(focus.heightPreview ? 'Restore height' : 'Preview at ground')}
           </button>}
-        {!focus.showingOriginal && focus.pitchPreview && <button type="button" style={item} aria-pressed={true}
+        {!focus.showingOriginal && focus.pitchPreview && <button className="mly-text-action" type="button" style={item} aria-pressed={true}
           onClick={() => preview?.(false,true)}>{owned('Restore pitch')}</button>}
         {focus.preview && !focus.showingOriginal && <small>{owned('Approximate only. Do not measure in preview.')}</small>}
         {inspect && toggle('angles',owned('Check tilt'))}
@@ -210,7 +210,7 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
             </React.Fragment> :
             <div>{owned('Camera path')}: <bdi>{report.camera?.pitch === undefined ? owned('Unavailable') : number(report.camera.pitch) + '°'} ({report.camera?.matched ?? 0})</bdi></div>}
             {report.eligiblePitch !== undefined && !focus?.showingOriginal && !focus?.pitchPreview && preview &&
-              <button type="button" style={item} onClick={() => preview(false,true)}>{owned('Preview pitch')} <bdi>{report.eligiblePitch < 0 ? '+' : ''}{number(-report.eligiblePitch)}°</bdi></button>}
+              <button className="mly-text-action" type="button" style={item} onClick={() => preview(false,true)}>{owned('Preview pitch')} <bdi>{report.eligiblePitch < 0 ? '+' : ''}{number(-report.eligiblePitch)}°</bdi></button>}
             {report.eligiblePitch === undefined && <small>{owned('Pitch not verified')}</small>}
             <small style={{display:'block'}}>{owned('Estimated surface, not verified road grade.')}</small>
           </React.Fragment> : owned('No reliable plane')}
@@ -304,7 +304,7 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
         const ready = entry.status === 'loaded' || available;
         return <div key={entry.key}>
           <div style={{ display: 'flex', gap: 2, marginBottom: 2 }}>
-            <button type="button" title={available ? owned('Load this source only') : title} aria-label={available ? title + ' · ' + owned('Load this source only') : title} aria-pressed={selected}
+            <button className="mly-text-action" type="button" title={available ? owned('Load this source only') : title} aria-label={available ? title + ' · ' + owned('Load this source only') : title} aria-pressed={selected}
               disabled={busy || !ready || !isolate} style={{ ...control, flex: 1, textAlign: 'start', opacity: ready ? 1 : .7 }}
               onClick={() => { if (!available) setPane(null); if (!selected) isolate?.(entry.key); }}>
               <span aria-hidden="true">{available ? '↓' : ready ? selected ? '◉' : '○' : entry.status === 'failed' ? '!' : '–'}</span> <bdi>#{number}</bdi>
@@ -372,7 +372,7 @@ export const PointCloudStatus: React.FC<PointCloudStatusProps> = props => {
   const current = choices.find(c=>c.id===currentScope);
   if (props.coverage && currentScope) return <div style={card}>
     <strong>{t('cloudExpand')}</strong>
-    {choices.map(c=><button key={c.id} type="button" style={{...control,width:'100%',marginBlock:2}}
+    {choices.map(c=><button className="mly-text-action" key={c.id} type="button" style={{...control,width:'100%',marginBlock:2}}
       aria-pressed={c===current} disabled={pointCloudLoading || !c.run || (c===current && !(c.id==='area' && (failed || remaining || catalog?.partial)))}
       onClick={c.run}>{c.label}</button>)}
             {catalog && <div style={{overflowWrap:'anywhere',marginTop:4}}>
@@ -382,7 +382,7 @@ export const PointCloudStatus: React.FC<PointCloudStatusProps> = props => {
               {active >= 0 && <div>
                 <strong><OwnedMessage source="Source {value0} isolated" values={{value0:active+1}}/></strong>
                 {focus?.preview && <div><OwnedMessage source="Approximate only. Do not measure in preview."/></div>}
-                <button type="button" style={{...control,width:'100%'}} onClick={props.onClearPointCloudSceneFocus}><OwnedMessage source="All sources"/></button>
+                <button className="mly-text-action" type="button" style={{...control,width:'100%'}} onClick={props.onClearPointCloudSceneFocus}><OwnedMessage source="All sources"/></button>
               </div>}
             </div>}
     <details><summary style={cloudStatusSummaryStyle}>{t('imageInfoTechnical')}</summary>
@@ -398,7 +398,7 @@ export const PointCloudStatus: React.FC<PointCloudStatusProps> = props => {
           <div role="status">{pointCloudLoading ? owned('Loading point cloud…') :
             t('cloudVisibleCount',{count:(props.pointCloudCorridorPointCount ?? 0).toLocaleString(formatLocale)})}</div>
           <div className="mly-cloud-brief-actions">
-            <button type="button" onClick={props.openCoverage}>{t('cloudExpand')} <span aria-hidden="true">›</span></button>
+            <button className="mly-text-action" type="button" onClick={props.openCoverage}>{t('cloudExpand')} <span aria-hidden="true">›</span></button>
             <button type="button" className="mly-cloud-guide" aria-label={t('cloudCoverageGuide')}
               title={t('cloudCoverageGuide')} onClick={props.openHelp}>
               <CloudInfoIcon />
@@ -408,7 +408,7 @@ export const PointCloudStatus: React.FC<PointCloudStatusProps> = props => {
         {pointCloudIncomplete && <small>{t('uiPartial')}</small>}
       </> : <>
         <OwnedMessage source={String(pointCloudSummary ?? '')}/>
-        {pointCloudIncomplete && onFindNearbyPointCloud && <button type="button" disabled={pointCloudLoading} style={control} onClick={onFindNearbyPointCloud}>{owned('Find Nearby 3D')}</button>}
+        {pointCloudIncomplete && onFindNearbyPointCloud && <button className="mly-text-action" type="button" disabled={pointCloudLoading} style={control} onClick={onFindNearbyPointCloud}>{owned('Find Nearby 3D')}</button>}
       </>}
             {pointCloudIncomplete && (pointCloudAutoPaused || !catalog || (!remaining && !failed && !entries.some(e=>e.status==='deferred'))) && <button className="mly-text-action" type="button" title={t('uiRetryMissingDiscoveryDownloadsTheDataBudgetsStill')} disabled={pointCloudLoading} onClick={onRetryPointCloud} style={getCloudStatusRetryStyle(pointCloudLoading)}>{pointCloudLoading ? t('uiRetrying') : pointCloudAutoPaused ? t('uiResume') : t('uiRetry')}</button>}
           </div>
