@@ -228,6 +228,9 @@ test('guarded camera pivot reuses originals, keeps ground and retains baseline d
  for(let k=0;k<2;k++){
   assert.ok(await owner.previewHeight(ids,'groundAfterPitch',rotate(42),{input,cameraRotate:rotate(60)}));
   const stats=owner.previewComparison(input);
+  const gpu=owner.planAlignment(originals,.5,'groundAfterPitch',rotate(42),{input,cameraRotate:rotate(60)});
+  assert.deepEqual(gpu.comparison,stats);
+  originals.forEach((p,i)=>assert.deepEqual(gpu.transform(p),owner.features.get(i+1).geometry));
   assert.equal(stats.choice.applied,'camera');
   assert.equal(stats.pivots.camera.anchorHorizontal,0);
   assert.equal(stats.horizontal95,stats.pivots.camera.horizontal95);
@@ -252,4 +255,49 @@ test('camera gate rejects disagreement, marginal benefit and a worse worst case'
  assert.equal(decide(Array(30).fill(-.3),.3),'smallGain');
  assert.equal(decide([...Array(39).fill(-8),8],8),'largerMaximum');
  assert.equal(decide(Array(30).fill(-8.1),8.18),'passed');
+});
+
+test('resident alignment controls preserve original geometry, compare and reset without a layer',()=>{
+ const body=methods('working',['restoreSourceHeight','previewSourceHeight']);
+ const w=englishFunction('pitchTransform',compile('class W {'+body+'}\nreturn new W();'))(geometry.exports.pitchTransform);
+ const points=Array.from({length:30},(_,i)=>({lon:0,lat:i/111320,alt:10,sourceCluster:0}));
+ const result={imageId:'scene',points,reconstructions:[{key:'one'}]},view={};
+ const resident={result,lat:0,east:0,north:0,base:8,up:0};
+ const calls=[];
+ const node={setAlignment:(cloud,fn)=>{calls.push(fn?.({longitude:0,latitude:0,z:2}) ?? 'reset');return true},
+   compareAlignment:original=>{calls.push(original);return true}};
+ Object.assign(w,{state:{imageId:'scene',jimuMapView:{view},pointCloudSceneFocus:{
+   mode:'cluster',clusterKey:'one',count:30,lowHeight:2}},
+   _pointCloudMapLayer:new PointCloudMapLayer({}),_pointCloudAcquisition:{result},
+   _filteredPointCloudPoints:points,gpuSession:{resident,node,view,sourceNumber:1,offset:.5},
+   _cameraLat:0,_cameraLon:0,_nudgeX:0,_nudgeY:0,_nudgeZ:0,_baseAlt:8,
+   getStreetBearing:()=>0,inspectSource:()=>({eligiblePitch:15}),
+   setState:patch=>Object.assign(w.state,patch)});
+ w.previewSourceHeight();
+ assert.equal(calls[0].z,0);
+ assert.equal(w.state.pointCloudSceneFocus.comparison.floorAfter,.5);
+ w.previewSourceHeight(false,true);
+ assert.equal(w.state.pointCloudSceneFocus.pitchPreview,true);
+ assert.ok(Math.abs(w.state.pointCloudSceneFocus.comparison.floorAfter)<1e-9);
+ w.previewSourceHeight(false,false,true);
+ w.previewSourceHeight(false,false,true);
+ w.previewSourceHeight(true);
+ assert.deepEqual(calls.slice(2),[true,false,'reset']);
+ assert.equal(w.state.pointCloudSceneFocus.preview,false);
+ assert.ok(points.every(p=>p.alt===10));
+});
+
+test('GPU retirement requires the settled layer and its creating view',async()=>{
+ const h=setup('working',{manual:true});
+ h.render(true);await until(()=>h.calls.length===1);
+ const owner=h.w._pointCloudMapLayer, layer=h.layer(), view=owner.view;
+ assert.equal(owner.releaseForGpu(view,layer),false);
+ h.calls[0].finish();await h.pending();
+ assert.equal(owner.releaseForGpu({},layer),false);
+ assert.equal(owner.releaseForGpu(view,{}),false);
+ assert.equal(owner.releaseForGpu(view,layer),true);
+ assert.equal(layer.destroyed,true);
+ assert.equal(owner.layer,null);
+ assert.equal(owner.releaseForGpu(view,layer),false);
+ assert.deepEqual([...owner.trialPoints()],[]);
 });

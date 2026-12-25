@@ -66,3 +66,68 @@ test('scene popup reads either field casing and keeps coordinate copy',()=>{
  }
  assert.equal(w.pointCloudPopupContent({graphic:{attributes:{cloudrole:'nearby',cloudsource:null}}}).children.length,0);
 });
+
+test('scene edits preserve direction, support cancel, undo clear and reset with tool state',()=>{
+ const h=setup('working'), state=h.w.state, hits=h.w._pointCloudHits;
+ state.isMeasureMode=true;
+ const pick=i=>h.click([hit({pointIndex:i,originalIndex:i},geom())]);
+ const action=a=>hits.measurementAction(a);
+ const ids=()=>state.measurePoints.map(p=>p.rawLon);
+ pick(0);pick(1);
+ action(0);pick(2);
+ assert.deepEqual(ids(),[11,6]);
+ action(1);pick(0);
+ assert.deepEqual(ids(),[11,1]);
+ action('undo');action('undo');
+ assert.deepEqual(ids(),[1,6]);
+ action(1);action(1);
+ assert.equal(hits.measurementEdit.endpoint,undefined);
+ pick(2);
+ assert.deepEqual(ids(),[11]);
+ action('undo');action('clear');
+ assert.deepEqual(ids(),[]);
+ action('undo');
+ assert.deepEqual(ids(),[1,6]);
+ for(let i=0;i<25;i++)pick(i%3);
+ for(let i=0;i<20;i++){assert.ok(hits.measurementEdit.canUndo);action('undo')}
+ assert.equal(hits.measurementEdit.canUndo,false);
+ pick(1);action(0);
+ state.measurePoints=[];
+ action('undo');
+ assert.deepEqual(ids(),[]);
+ assert.equal(hits.measurementEdit.endpoint,undefined);
+});
+
+test('Keep, swap, edit, remove and undo preserve the other pairs and respect session limits',()=>{
+ const h=setup('working'), state=h.w.state, hits=h.w._pointCloudHits;
+ state.isMeasureMode=true;
+ const pick=i=>h.click([hit({pointIndex:i,originalIndex:i},geom())]);
+ const act=a=>hits.measurementAction(a);
+ pick(0); pick(1);
+ const a=state.measurePoints;
+ act('keep');
+ assert.deepEqual(state.measurePoints,[]);
+ pick(2); act({open:0});
+ assert.equal(state.measurePoints.length,1);
+ pick(1);
+ const b=state.measurePoints;
+ act({open:0});
+ assert.deepEqual(state.measurePoints,a);
+ assert.deepEqual(hits.retainedMeasurements,[b]);
+ act(1);pick(2);
+ const edited=state.measurePoints;
+ act('keep');
+ act({remove:0});
+ assert.deepEqual(hits.retainedMeasurements,[edited]);
+ act('undo');
+ assert.deepEqual(hits.retainedMeasurements,[b,edited]);
+ act({open:1});
+ assert.deepEqual(state.measurePoints,edited);
+ act('clear');
+ assert.deepEqual(hits.retainedMeasurements,[b]);
+ for(let i=0;i<20;i++){pick(0);pick(2);act('keep')}
+ assert.equal(hits.retainedMeasurements.length,20);
+ assert.equal(state.measurePoints.length,2);
+ state.measurePoints=[];
+ assert.deepEqual(hits.retainedMeasurements,[]);
+});

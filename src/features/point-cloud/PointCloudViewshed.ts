@@ -32,6 +32,9 @@ export class PointCloudViewshed<A extends ViewshedResource, V extends ViewshedVi
   private analysis: A | null = null;
   private context: { view: V; map: unknown; collection: ViewshedCollection<A> } | null = null;
   private revision = 0;
+  /** Reject GPU readbacks started before clear or replacement. */
+  get pickRevision(): number { return this.revision; }
+
   /** Bind lazy state/SDK adapters without loading modules or starting analysis. */
   constructor(private readonly dependencies: PointCloudViewshedDependencies<A, V>) {}
 

@@ -184,8 +184,13 @@ export interface InfoBoxProps {
   onFocusPointCloudScene?: (mode: 'photo' | 'selection') => void;
   onClearPointCloudSceneFocus?: () => void;
   isMeasureMode?: boolean;
+  measurementUnit?: 'm' | 'ft';
+  onMeasurementUnit?: (unit: 'm' | 'ft') => void;
+  measurementRows?: [string, string][];
   measurePoints?: Array<any>;
   onToggleMeasureMode?: () => void;
+  measurementEdit?: { endpoint?: 0 | 1; canUndo: boolean; revision: number; distances?: string[] };
+  onMeasurementAction?: (action: 0 | 1 | 'undo' | 'keep' | {open: number} | {remove: number}) => void;
   onClearMeasurement?: () => void;
   // [4.5.0 Update] Lasso Selection Tool
   /** Indicates if the user is currently drawing a selection polygon */
@@ -224,6 +229,7 @@ export interface InfoBoxProps {
   onToggleCloudGround?: () => void;
   onToggleCloudColor?: () => void;
   cloudDisplay?: import('../features/point-cloud/pointCloudMapPolicy').CloudDisplay;
+  measurePhotoPoint?: InfoBoxProps['inspectPhotoPoint'];
   inspectPhotoPoint?: (x:number, y:number, width:number, height:number, radius:number) => void;
   inspectPhotoHost?: HTMLElement | null;
   inspectPhotoImage?: string | null;

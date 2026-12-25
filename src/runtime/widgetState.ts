@@ -202,6 +202,7 @@ export interface WidgetState {
   imageryRepresentative?: boolean;
   toastMessage?: React.ReactNode;
   isMeasureMode: boolean;
+  measurementUnit: 'm' | 'ft';
   measurePoints: MeasurementPoint[];
   showCalibrationPanel: boolean;
   nudgeStep: number;

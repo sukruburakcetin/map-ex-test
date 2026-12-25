@@ -29,7 +29,7 @@ test('one/two picked samples preserve scene properties, distance/slope text and 
 test('raw source coordinates/altitude determine metric label; shifted/nudged points determine scene placement',async()=>{await compare(async h=>{h.w.state.measurePoints=[{...samples[0],mapLon:100,mapZ:1000},{...samples[1],mapLon:100.5,mapZ:2000}];await h.update();assert.equal(h.layers[0].graphics[0].geometry.longitude,100);assert(h.w.measureLabelRef.current.innerText.startsWith('16.00m'))})});
 test('reference changes keep ENU arguments, dynamic uploads, line/point draws and state restoration',async()=>{await compare(async h=>{h.w.state.measurePoints=[...samples];await h.update();h.callback().onReference(h.w.mapillaryViewer,{lng:1.1,lat:1.9,alt:8});h.callback().render(h.gl,identity(),identity());assert(h.gltrace.some(x=>x[0]==='lineWidth'&&x[1]===3))})});
 test('clear after drawing preserves layer reuse, GL deletion list, redraw and label hiding',async()=>{await compare(async h=>{h.w.state.measurePoints=[...samples];await h.update();h.w.state.measurePoints=[];await h.update();await h.update();assert.equal(h.layers.length,1);assert.equal(h.viewers[0].removes,1);assert.equal(h.w.measureLabelRef.current.style.display,'none');h.w.state.measurePoints=samples.slice(0,1);await h.update();assert.equal(h.viewers[0].adds,2)})});
-test('label projection preserves visible, offscreen and behind-camera rules and CSS pixel coordinates',async()=>{for(const mode of ['center','outside','behind','canvas-missing'])await compare(async h=>{h.w.state.measurePoints=[samples[0],{...samples[0],alt:3}];await h.update();const projection=identity();if(mode==='outside')projection[12]=5;if(mode==='behind')projection[15]=-1;if(mode==='canvas-missing')h.w.viewerContainer.current=null;h.callback().render(h.gl,identity(),projection);if(mode==='center'){assert.equal(h.w.measureLabelRef.current.style.left,'320px');assert.equal(h.w.measureLabelRef.current.style.top,'240px')}if(['outside','behind'].includes(mode))assert.equal(h.w.measureLabelRef.current.style.display,'none')})});
+test('label projection preserves visible, offscreen and behind-camera rules and CSS pixel coordinates',async()=>{for(const mode of ['center','outside','behind','canvas-missing'])await compare(async h=>{h.w.state.measurePoints=[{...samples[0],rawLon:0.9999},{...samples[0],rawLon:1.0001}];await h.update();const projection=identity();if(mode==='outside')projection[12]=5;if(mode==='behind')projection[15]=-1;if(mode==='canvas-missing')h.w.viewerContainer.current=null;h.callback().render(h.gl,identity(),projection);if(mode==='center'){assert.equal(h.w.measureLabelRef.current.style.left,'320px');assert.equal(h.w.measureLabelRef.current.style.top,'240px')}if(['outside','behind'].includes(mode))assert.equal(h.w.measureLabelRef.current.style.display,'none')})});
 test('pre-onAdd updates remain no-ops until SDK reference/context becomes available',async()=>{await compare(async h=>{await h.update();h.w.state.measurePoints=[...samples];h.sync();assert.equal(h.gltrace.length,0);h.callback().onAdd(h.w.mapillaryViewer,h.w.mapillaryViewer.reference,h.gl);assert.equal(h.callback()._vertexCount,2)},{add:false})});
 test('registration failure can retry; removal failure is best effort with original state reset',async()=>{await compare(async h=>{h.w.mapillaryViewer.throwAdd=true;h.sync();h.w.mapillaryViewer.throwAdd=false;h.sync();h.w.mapillaryViewer.throwRemove=true;h.w.state.measurePoints=[];h.sync();h.sync();assert.equal(h.warnings.length,1);assert.equal(h.viewers[0].removes,1)})});
 test('new viewer removes old registration and receives active measurement even after reference replacement',()=>{const h=setup('working');h.sync();const old=h.w.mapillaryViewer;h.w.mapillaryViewer=h.viewer();h.sync();assert.equal(old.removes,1);assert.equal(h.viewers[1].adds,1);h.w.mapillaryViewer=null;h.sync();assert.equal(h.viewers[1].removes,1);assert.equal(h.w.measureLabelRef.current.style.display,'none')});
@@ -39,7 +39,127 @@ test('late detached layer after disposal or view/map replacement is destroyed wi
 test('empty post-clear callbacks cannot recreate invisible scene layers; owner can serve new picks later',async()=>{const h=setup('working');await h.update();h.owner().dispose();h.w.state.measurePoints=[];await h.update();h.owner().dispose();assert.equal(h.loads.length,1);assert.equal(h.trace.filter(x=>x[0]==='destroy').length,1);h.w.state.measurePoints=[...samples];await h.update();assert.equal(h.loads.length,2);assert.equal(h.layers[1].graphics.length,4)});
 test('module rejection is contained and retry works; stale failures do not warn',async()=>{for(const stale of [false,true]){const h=setup('working',{hold:true}),p=h.update();if(stale)h.owner().dispose();h.loads[0].reject(Error('SDK unavailable'));await p;assert.equal(h.warnings.length,stale?0:1);const next=h.update();h.loads[1].resolve([h.Layer]);await next;assert.equal(h.layers.length,1)}});
 test('missing/destroyed views do not start module loading or viewer registration',async()=>{for(const state of [null,{view:{destroyed:true,map:{}}},{view:{map:null}}]){const h=setup('working');h.w.state.jimuMapView=state;await h.update();assert.equal(h.loads.length,0);assert.equal(h.viewers[0].adds,0)}});
-test('vertical/coincident measurements retain zero horizontal slope guard and label rounding',async()=>{for(const delta of [0,3])await compare(async h=>{h.w.state.measurePoints=[samples[0],{...samples[0],alt:samples[0].alt+delta}];await h.update();assert.equal(h.w.measureLabelRef.current.innerText,delta.toFixed(2)+'m\nSlope: 0.0%')})});
+test('vertical and coincident measurements omit undefined slope in both views',async()=>{
+ for(const delta of [0,3,-3]){
+  const h=setup('working');
+  h.w.state.measurePoints=[samples[0],{...samples[0],alt:samples[0].alt+delta}];
+  h.w.state.measurementUnit='ft';
+  await h.update();
+  const label=(Math.abs(delta)/0.3048).toFixed(2)+'ft\nSlope: —';
+  assert.equal(h.w.measureLabelRef.current.innerText,label);
+  assert.equal(h.layers[0].graphics[3].symbol.text,label);
+ }
+});
 test('older pending load cannot clear or attach over a newer view/map acquisition',async()=>{for(const replacement of ['view','map']){const h=setup('working',{hold:true}),old=h.update();const view=replacement==='view'?h.view():h.w.state.jimuMapView.view;if(replacement==='map')view.map=h.view().map;h.owner().onViewChange(view);h.w.state.jimuMapView={view};const next=h.update();assert.equal(h.loads.length,2);h.loads[0].resolve([h.Layer]);await old;assert(h.layers[0].destroyed);h.loads[1].resolve([h.Layer]);await next;assert.equal(h.layers.length,2);assert(!h.layers[1].destroyed);assert.equal(h.layers[1].graphics.length,1);assert.equal(h.trace.filter(x=>x[0]==='addLayer').length,1)}});
 test('externally destroyed scene layer is replaced and current update still draws',async()=>{const h=setup('working');await h.update();h.layers[0].destroyed=true;h.w.state.measurePoints=[...samples];await h.update();assert.equal(h.layers.length,2);assert.equal(h.layers[1].graphics.length,4)});
 test('SDK attachment failure destroys detached layer and allows subsequent retry',async()=>{const h=setup('working'),map=h.w.state.jimuMapView.view.map,add=map.add;map.add=()=>{throw Error('map unavailable')};await h.update();assert(h.layers[0].destroyed);assert.equal(h.viewers[0].adds,0);assert.equal(h.warnings.length,1);map.add=add;await h.update();assert.equal(h.layers[1].graphics.length,1)});
+
+test('photo shift follows existing measurement anchors, line and HTML midpoint without changing map or metrics',async()=>{
+ const h=setup('working');
+ h.w.state.measurePoints=samples.map(p=>({...p}));
+ const raw=JSON.stringify(h.w.state.measurePoints);
+ await h.update();
+ const label=h.w.measureLabelRef.current, text=label.innerText;
+ const graphics=JSON.stringify(h.layers[0].graphics);
+ const view=identity();
+ // Project local up onto screen Y at 1/16 clip unit per metre.
+ view[5]=0;view[9]=1/16;
+ const render=(shift,alt)=>{
+   h.callback().render(h.gl,view,identity());
+   const model=h.gltrace.filter(t=>t[0]==='uniformMatrix4fv').at(-1)[3];
+   assert.equal(model[14],shift);
+   const positions=h.gltrace.filter(t=>t[0]==='bufferData').at(-2)[2];
+   assert.deepEqual([positions[2]+model[14],positions[5]+model[14]],[3-alt+shift,6-alt+shift]);
+   assert.equal(label.style.top,((1-(4.5-alt+shift)/16)*240)+'px');
+   assert.equal(label.style.display,'block');
+   assert.equal(label.innerText,text);
+ };
+ render(0,3);
+ h.w._pointCloudViewerRenderer={photoVerticalShift:-12};
+ render(-12,3);
+ h.callback().onReference(null,{lng:1,lat:2,alt:4});
+ render(-12,4);
+ h.w._pointCloudViewerRenderer.photoVerticalShift=0;
+ render(0,4);
+ assert.equal(JSON.stringify(h.layers[0].graphics),graphics);
+ assert.equal(JSON.stringify(h.w.state.measurePoints),raw);
+});
+
+test('adaptive callouts clear endpoint circles near screen edges and resist zoom jitter',()=>{
+ const {measurementTier,measurementLayout}=moduleAt('MeasurementViewerRenderer');
+ assert.deepEqual([0,29,30,79,80,160,161].map(v=>measurementTier(v)),[0,0,1,1,2,3,3]);
+ for(const [tier,limit] of [[0,30],[1,80],[2,160]]){
+   assert.equal(measurementTier(limit+2,tier),tier);
+   assert.equal(measurementTier(limit-2,tier+1),tier+1);
+ }
+ for(const [ax,ay,bx,by] of [[6,6,16,14],[390,6,395,5],[8,294,80,294],[380,282,394,292],
+   [200,150,200,150],[200,40,200,260],[140,70,230,220],[180,150,220,150],[40,150,360,150]]){
+   const a={x:ax,y:ay},b={x:bx,y:by},tier=measurementTier(Math.hypot(ax-bx,ay-by));
+   const pos=measurementLayout(a,b,400,300,90,40,tier);
+   assert.ok(pos && pos.x>=51 && pos.x<=349 && pos.y>=26 && pos.y<=274);
+   for(const pt of [a,b]) assert.ok(Math.abs(pos.x-pt.x)>=56 || Math.abs(pos.y-pt.y)>=31);
+   assert.equal(pos.leader>0,tier<2);
+ }
+});
+
+test('3D measurement uses a native screen offset and leader at the calibrated midpoint',async()=>{
+ const h=setup('working');
+ h.w.state.jimuMapView.view.type='3d';
+ h.w.state.measurePoints=[...samples];
+ await h.update();
+ const g=h.layers[0].graphics[3];
+ assert.equal(g.geometry.z,6.5);
+ assert.equal(g.symbol.type,'point-3d');
+ assert.equal(g.symbol.symbolLayers[0].text,h.w.measureLabelRef.current.innerText);
+ assert.equal(g.symbol.verticalOffset.screenLength,32);
+ assert.equal(g.symbol.callout.type,'line');
+});
+
+test('signed measurement details use raw coordinates, true bearing and display-only units',()=>{
+ const {measurementDetails}=moduleAt('PointCloudMeasurement');
+ const a={...samples[0],rawLat:0,rawLon:0}, b={...a,rawLon:4/6371000*180/Math.PI,alt:6};
+ const rows=(end,unit)=>Object.fromEntries(measurementDetails([a,end],unit).rows);
+ assert.deepEqual(rows(b),{'3D distance':'5.00m',Horizontal:'4.00m',Vertical:'+3.00m',Grade:'+75.00%',Inclination:'+36.87°',Bearing:'90.00°'});
+ assert.equal(rows(b,'ft')['3D distance'],'16.40ft');
+ const reverse=measurementDetails([b,a]);
+ assert.equal(reverse.label,'5.00m\nSlope: -75.0%');
+ assert.equal(Object.fromEntries(reverse.rows).Bearing,'270.00°');
+ assert.equal(rows(a).Inclination,'—');
+ assert.equal(rows({...a,alt:0}).Inclination,'-90.00°');
+ assert.equal(rows({...b,rawLon:1e-10}).Grade,'—');
+ assert.equal(rows({...b,rawLon:1e-10}).Bearing,'—');
+ assert.equal(measurementDetails([a]),undefined);
+});
+
+test('unit switches refresh the same scene and photo anchors',async()=>{
+ const h=setup('working');
+ h.w.state.measurePoints=[...samples];
+ await h.update();
+ const before=h.layers[0].graphics.map(g=>g.geometry);
+ assert.match(h.w.measureLabelRef.current.innerText,/16.00m/);
+ h.w.state.measurementUnit='ft';
+ await h.update();
+ const graphics=h.layers[0].graphics;
+ assert.deepEqual(graphics.map(g=>g.geometry),before);
+ assert.match(graphics[3].symbol.text,/ft/);
+ assert.equal(h.w.measureLabelRef.current.innerText,graphics[3].symbol.text);
+});
+
+test('retained pairs batch as independent photo lines and scene paths without an active label',async()=>{
+ const h=setup('working');
+ h.w._pointCloudHits={retainedMeasurements:[samples,[samples[1],samples[0]]]};
+ h.w.state.measurePoints=[];
+ await h.update();
+ const graphics=h.layers[0].graphics;
+ assert.equal(graphics.length,1);
+ assert.deepEqual(graphics[0].geometry.paths[0],samples.map(p=>[p.mapLon,p.mapLat,p.mapZ]));
+ assert.equal(graphics[0].geometry.paths.length,2);
+ h.callback().render(h.gl,identity(),identity());
+ assert.ok(h.gltrace.some(t=>t[0]==='drawArrays' && t[1]===h.gl.LINES && t[2]===0 && t[3]===4));
+ assert.equal(h.w.measureLabelRef.current.style.display,'none');
+ h.w.state.measurePoints=[...samples];
+ await h.update();
+ h.callback().render(h.gl,identity(),identity());
+ assert.ok(h.gltrace.some(t=>t[0]==='drawArrays' && t[1]===h.gl.LINES && t[2]===2 && t[3]===4));
+ assert.equal(h.layers[0].graphics.length,5);
+});

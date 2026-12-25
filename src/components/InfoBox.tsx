@@ -122,8 +122,8 @@ function LassoHeights({stats}: {stats: NonNullable<InfoBoxProps['lassoHeights']>
   </details>;
 }
 
-function PhotoPointTool({host, pick}: {host: HTMLElement; pick: NonNullable<InfoBoxProps['inspectPhotoPoint']>}) {
-  const {t} = React.useContext(WidgetLocaleContext);
+function PhotoPointTool({host, pick, measuring}: {measuring?: boolean; host: HTMLElement; pick: NonNullable<InfoBoxProps['inspectPhotoPoint']>}) {
+  const {t,owned} = React.useContext(WidgetLocaleContext);
   const [armed,setArmed] = React.useState(false);
   React.useEffect(() => {
     if (!armed) return;
@@ -158,6 +158,10 @@ function PhotoPointTool({host, pick}: {host: HTMLElement; pick: NonNullable<Info
     host.ownerDocument.addEventListener('keydown',escape,true);
     return () => { target.remove(); host.ownerDocument.removeEventListener('keydown',escape,true); };
   },[armed,host,pick]);
+  if (measuring) return <button type="button" className="mly-text-action mly-coverage-action"
+    aria-pressed={armed} onClick={()=>setArmed(!armed)} style={{whiteSpace:'normal',width:'100%'}}>
+    {armed ? owned('Cancel photo pick') : owned('Pick in photo')}
+  </button>;
   return <div className="mly-cloud-tool-card" style={cloudMeasurePanelStyle(armed)}>
     <button type="button" className="mly-text-action" data-cloud-tool-toggle="" style={cloudToolToggleStyle}
       aria-pressed={armed} title={armed ? t('cloudTapPoint') : t('cloudInspectPoint')} onClick={()=>setArmed(!armed)}>
@@ -826,7 +830,14 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                     </button>}
                   {lassoDepth && this.renderLassoDepth(lassoDepth)}
                 </div>}
-              <PointCloudMeasureTools isMeasureMode={isMeasureMode} measurePoints={measurePoints} onToggleMeasureMode={onToggleMeasureMode} onClearMeasurement={onClearMeasurement} />
+              <PointCloudMeasureTools measurementEdit={this.props.measurementEdit} onMeasurementAction={this.props.onMeasurementAction}
+                measurementRows={this.props.measurementRows} measurementUnit={this.props.measurementUnit}
+                onMeasurementUnit={this.props.onMeasurementUnit} isMeasureMode={isMeasureMode} measurePoints={measurePoints} onToggleMeasureMode={onToggleMeasureMode} onClearMeasurement={onClearMeasurement} />
+              {isMeasureMode && !isLassoMode && !this.props.pointCloudLoading && !this.props.pointCloudPrevious &&
+                display.target !== 'scene' && !display.comparing && display.opacity !== 0 &&
+                this.props.inspectPhotoHost && this.props.measurePhotoPoint &&
+                <PhotoPointTool measuring key={JSON.stringify([this.props.inspectPhotoImage,measurePoints?.length,this.props.measurementEdit?.revision])}
+                  host={this.props.inspectPhotoHost} pick={this.props.measurePhotoPoint}/>}
               {isMeasureMode && <div style={{ fontSize: 10 }}>{this.context.owned("Approximate measurements from reconstructed points.")}</div>}
               <PointCloudSightTools isSightMode={isSightMode} sightObserver={sightObserver} sightTargets={sightTargets} onToggleSightMode={onToggleSightMode} onClearSight={onClearSight} />
               <PointCloudViewshedTools isViewshedMode={isViewshedMode} onToggleViewshedMode={onToggleViewshedMode} onClearViewshed={onClearViewshed} />

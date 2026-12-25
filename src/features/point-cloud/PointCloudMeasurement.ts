@@ -2,10 +2,45 @@ import { distanceMeters } from '../../utils/geoUtils';
 import { MeasurementViewerRenderer } from './MeasurementViewerRenderer';
 import type { MeasurementPoint, MeasurementViewer, MeasurementViewerDependencies } from './MeasurementViewerRenderer';
 
+/** Direction is first pick to second. Compute in metres before converting for display. */
+export function measurementDetails(points: readonly MeasurementPoint[], unit: 'm' | 'ft' = 'm') {
+  if (points.length !== 2) return;
+  const [a, b] = points;
+  const horizontal = distanceMeters(a.rawLat, a.rawLon, b.rawLat, b.rawLon);
+  const rise = b.alt - a.alt;
+  const distance = Math.hypot(horizontal, rise);
+  if (!Number.isFinite(distance)) return;
+
+  // Suppress unstable directions and grades below the centimetre display resolution.
+  const hasRun = horizontal >= 0.01;
+  const rad = Math.PI / 180;
+  const lat1 = a.rawLat * rad, lat2 = b.rawLat * rad, delta = (b.rawLon - a.rawLon) * rad;
+  const bearing = Math.atan2(Math.sin(delta) * Math.cos(lat2),
+    Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(delta)) / rad;
+  const format = (value: number, signed = false, digits = 2) => {
+    const fixed = value.toFixed(digits);
+    if (Number(fixed) === 0) return (0).toFixed(digits);
+    return signed && value > 0 ? '+' + fixed : fixed;
+  };
+  const length = (m: number, signed = false) => format(unit === 'ft' ? m / 0.3048 : m, signed) + unit;
+  const grade = hasRun ? rise / horizontal * 100 : null;
+  const rows: [string, string][] = [
+    ['3D distance', length(distance)],
+    ['Horizontal', length(horizontal)],
+    ['Vertical', length(rise, true)],
+    ['Grade', grade === null ? '—' : format(grade, true) + '%'],
+    ['Inclination', distance < 0.01 ? '—' : format(Math.atan2(rise, horizontal) / rad, true) + '°'],
+    ['Bearing', hasRun ? ((Math.round(bearing * 100) + 36000) % 36000 / 100).toFixed(2) + '°' : '—']
+  ];
+  const slope = grade === null ? '—' : format(grade, false, 1) + '%';
+  return { rows, label: length(distance) + '\nSlope: ' + slope };
+}
+
 export interface MeasurementLayer<G> { destroyed?: boolean; add(graphic: G): unknown; removeAll(): void; destroy(): void; }
 export interface MeasurementMap<L> { add(layer: L): unknown; remove(layer: L): unknown; }
-export interface MeasurementView<L> { destroyed?: boolean; map?: MeasurementMap<L> | null; }
+export interface MeasurementView<L> { type?: string; destroyed?: boolean; map?: MeasurementMap<L> | null; }
 export interface PointCloudMeasurementDependencies<L, G, V> extends MeasurementViewerDependencies {
+  readUnit?(): 'm' | 'ft';
   readView(): V | null | undefined;
   readViewer(): MeasurementViewer | null;
   createLayer(properties: Record<string, unknown>): Promise<L>;
@@ -81,10 +116,20 @@ export class PointCloudMeasurement<G, L extends MeasurementLayer<G>, V extends M
     if (this.layer?.destroyed) this.clearMap();
     const request = ++this.request, generation = this.generation, map = view.map;
     try {
-      if (!this.layer && !this.dependencies.readPoints().length) { this.syncViewer(); const label = this.dependencies.readLabel(); if (label) label.style.display = 'none'; return; }
+      if (!this.layer && !this.dependencies.readPoints().length && !this.dependencies.readKept?.().length) { this.syncViewer(); const label = this.dependencies.readLabel(); if (label) label.style.display = 'none'; return; }
       const layer = this.layer || await this.ensureLayer(view, map);
       if (!layer || request !== this.request || generation !== this.generation || this.dependencies.readView() !== view || view.destroyed || view.map !== map) return;
       layer.removeAll();
+      const kept = this.dependencies.readKept?.();
+      if (kept?.length) {
+        layer.add(this.dependencies.createGraphic({
+          geometry: { type: 'polyline', hasZ: true, spatialReference: { wkid: 4326 },
+            paths: kept.map(pair => pair.map(p => [p.mapLon, p.mapLat, p.mapZ])) },
+          symbol: { type: 'line-3d', symbolLayers: [
+            { type: 'line', material: { color: [255, 221, 84, 1] }, size: 2 }
+          ] }
+        }));
+      }
       const pts = this.dependencies.readPoints();
       this.syncViewer();
       if (!pts.length) { const label = this.dependencies.readLabel(); if (label) label.style.display = 'none'; return; }
@@ -150,13 +195,7 @@ export class PointCloudMeasurement<G, L extends MeasurementLayer<G>, V extends M
       });
       layer.add(line);
 
-      // THE MATH: Calculate True 3D Distance using raw, unshifted coordinates
-      const hDist = distanceMeters(p1.rawLat, p1.rawLon, p2.rawLat, p2.rawLon);
-      const vDist = Math.abs(p2.alt - p1.alt);
-      const tDist = Math.sqrt(hDist * hDist + vDist * vDist); // Pythagorean theorem
-      const slopePct = hDist > 0 ? (vDist / hDist) * 100 : 0; // Slope Percentage!
-
-      const labelText = `${tDist.toFixed(2)}m\nSlope: ${slopePct.toFixed(1)}%`;
+      const labelText = measurementDetails(pts, this.dependencies.readUnit?.())?.label ?? '—';
 
       // Update our floating HTML label text
       if (label) {
@@ -168,10 +207,17 @@ export class PointCloudMeasurement<G, L extends MeasurementLayer<G>, V extends M
       const midLat = (p1.mapLat + p2.mapLat) / 2;
       const midZ = (p1.mapZ + p2.mapZ) / 2;
 
-      // Add floating 3D Text to ArcGIS
+      // SceneView manages its own camera and symbol placement in screen units.
+      const scene=this.view?.type==='3d';
       const text = this.dependencies.createGraphic({
-        geometry: { type: "point", longitude: midLon, latitude: midLat, z: midZ + 0.5, hasZ: true, spatialReference: { wkid: 4326 } },
-        symbol: {
+        geometry: { type: "point", longitude: midLon, latitude: midLat, z: scene ? midZ : midZ + 0.5, hasZ: true, spatialReference: { wkid: 4326 } },
+        symbol: scene ? {
+          type: "point-3d",
+          symbolLayers: [{type:"text",text:labelText,size:10,material:{color:"white"},
+            halo:{color:[0,0,0,0.85],size:1.5},font:{weight:"bold"}}],
+          verticalOffset:{screenLength:32},
+          callout:{type:"line",color:[255,235,80,1],size:1,border:{color:[0,0,0,0.6]}},
+        } : {
           type: "text",
           text: labelText,
           color: [255, 255, 255, 1],

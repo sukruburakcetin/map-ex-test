@@ -21,6 +21,8 @@ New to reconstructed points? [Start with the illustrated Point Cloud guide](poin
 
 1. **Load a reconstruction.** In an app with a 3D scene, open a capture that has a **Point Cloud** option. Choose a photo with a recognizable object such as a sign.
 2. **Draw around the object.** Open **Point Cloud → Tools**, turn on **Lasso**, and draw around the sign in the photo. The widget applies a depth range automatically when it finds a distinct group.
+   With a resident GPU cloud, the 3D scene highlights selected points in cyan. Adaptive sampling pauses while Lasso is active. Changing the crop clears the selection. **Isolate Selection** switches to FeatureLayer.
+
 3. **Refine and inspect.** If the selection includes background points, use **Pick Depth** and click near the sign. Open **Refine Range** to adjust **Near** and **Far** manually. Choose **Isolate Selection** to review the selected points in 3D.
 
 ### Refine the depth range

@@ -13,7 +13,13 @@ export interface ResidentCloud {
 // precision before converting to floats so street details survive globe scale.
 export function trialBuffers(features: Iterable<PointCloudFeature>, count: number, offset: number,
   convert: (src: Float64Array, dest: Float64Array) => unknown, resident?: ResidentCloud) {
-  const src = new Float64Array(count * 3), dest = new Float64Array(count * 3);
+  return projectStage(stagePoints(features,count,offset,resident),offset,convert);
+}
+
+// Self-contained for Blob workers. Both execution paths use identical math.
+function stagePoints(features:Iterable<PointCloudFeature>,count:number,offset:number,
+    resident?:ResidentCloud,packed?:Float64Array) {
+  const src = new Float64Array(count * 3);
   // Compute the adaptive prefix layout once, then write directly into GPU order.
   const colors = new Uint8Array(count * 3);
   const metrics = new Float32Array(count * 4);
@@ -34,9 +40,50 @@ export function trialBuffers(features: Iterable<PointCloudFeature>, count: numbe
     const camera = result.computedImageLocation;
     const scale = Math.cos(lat * Math.PI / 180);
     const shiftLon = east / (111320 * scale), shiftLat = north / 111320;
+    // Stable counting sort by adaptive tier, then Morton cell. Reuse slots as
+    // scratch keys. Four 64x64 grids require 64 KiB regardless of cloud size.
+    const spatial=count>=32768;
+    if (spatial) {
+      let west=Infinity,south=Infinity,eastEdge=-Infinity,northEdge=-Infinity;
+      for (let row=0;row<count;row++) {
+        const x=packed ? packed[row*9] : result.points[row].lon;
+        const y=packed ? packed[row*9+1] : result.points[row].lat;
+        west=Math.min(west,x); eastEdge=Math.max(eastEdge,x);
+        south=Math.min(south,y); northEdge=Math.max(northEdge,y);
+      }
+      const sx=64/(eastEdge-west || 1), sy=64/(northEdge-south || 1);
+      const spread=(n:number)=>{
+        n=(n|(n<<4))&0x0f0f;
+        n=(n|(n<<2))&0x3333;
+        return (n|(n<<1))&0x5555;
+      };
+      const bins=new Uint32Array(4*4096);
+      for (let row=0;row<count;row++) {
+        const x=packed ? packed[row*9] : result.points[row].lon;
+        const y=packed ? packed[row*9+1] : result.points[row].lat;
+        const tier=row&1 ? 3 : row&2 ? 2 : row&4 ? 1 : 0;
+        const key=(tier<<12) | spread(Math.min(63,(x-west)*sx)|0) |
+          (spread(Math.min(63,(y-south)*sy)|0)<<1);
+        slots[row]=key;
+        bins[key]++;
+      }
+      let cursor=0;
+      for (let cell=0;cell<bins.length;cell++) {
+        const size=bins[cell];
+        bins[cell]=cursor;
+        cursor+=size;
+      }
+      // Retain the previous ordering for coincident points within each cell.
+      for (const residue of residues) {
+        for (let row=residue;row<count;row+=8) slots[row]=bins[slots[row]]++;
+      }
+    }
     const channel = (v:number) => Math.min(255,Math.round(v/16)*16);
-    for (const p of result.points) {
-      const index = i / 3, slot = starts[index % 8]++, k = slot * 3;
+    for (let row=0; row<count; row++) {
+      const j=row*9;
+      const p=packed ? {lon:packed[j],lat:packed[j+1],rawLon:packed[j+2],rawLat:packed[j+3],
+        alt:packed[j+4],r:packed[j+5],g:packed[j+6],b:packed[j+7],sourceCluster:packed[j+8]} : result.points[row];
+      const index = i / 3, slot = spatial ? slots[index] : starts[index % 8]++, k = slot * 3;
       indices[slot] = index;
       slots[index] = slot;
       const z = p.alt - base + up;
@@ -94,22 +141,101 @@ export function trialBuffers(features: Iterable<PointCloudFeature>, count: numbe
       i += 3;
     }
   }
-  if (!count || i !== src.length || !convert(src,dest)) throw Error('Cloud projection unavailable');
+  if (!count || i!==src.length) throw Error('Incomplete cloud');
+  return {src,colors,metrics,indices,slots,clip};
+}
+
+type Stage=ReturnType<typeof stagePoints>;
+function projectStage(stage:Stage,offset:number,convert:(src:Float64Array,dest:Float64Array)=>unknown) {
+  const {src,colors,metrics,indices,slots,clip}=stage;
+  const i=src.length, dest=new Float64Array(i);
+  const residues=[0,4,2,6,1,5,3,7];
+  if (!convert(src,dest)) throw Error('Cloud projection unavailable');
   const origin = dest.slice(0,3);
   const positions = new Float32Array(i);
-  // Interleave every eighth point first, then every fourth, then every second.
-  // Only GPU staging order changes. Each prefix spans the whole source array.
+  // Resident indices map GPU slots to projection rows. SDK feature IDs may
+  // differ from their input rows, so keep the original SDK traversal.
   let out=0;
-  for (const start of residues) {
-    for (let j=start*3; j<i; j+=24) {
-      for (let axis=0;axis<3;axis++) {
-        positions[out]=dest[j+axis]-origin[axis];
-        if (!Number.isFinite(positions[out])) throw Error('Invalid render coordinates');
-        out++;
-      }
+  const write=(j:number)=>{
+    for (let axis=0;axis<3;axis++) {
+      positions[out]=dest[j+axis]-origin[axis];
+      if (!Number.isFinite(positions[out])) throw Error('Invalid render coordinates');
+      out++;
+    }
+  };
+  if (clip) {
+    for (let slot=0;slot<indices.length;slot++) write(indices[slot]*3);
+  } else {
+    for (const start of residues) {
+      for (let j=start*3;j<i;j+=24) write(j);
     }
   }
-  return {positions,colors,metrics,origin,indices,slots,clip};
+  return {positions,colors,metrics,origin,indices,slots,clip,convert,offset};
+}
+
+// Transfer only a disposable snapshot. The viewer and acquisition owners retain
+// their original point objects, including when a worker is cancelled or blocked.
+async function workerStage(cloud:ResidentCloud,offset:number,signal:AbortSignal):Promise<Stage | undefined> {
+  if (signal.aborted || typeof Worker==='undefined') return;
+  const {result,distance,basis,lon,lat,east,north,up,base}=cloud;
+  const count=result.points.length;
+  const script=`
+    const stage=${stagePoints.toString()};
+    const distance=${distance.toString()};
+    onmessage=({data})=>{
+      const output=stage([],data.packed.length/9,data.offset,{...data.cloud,distance},data.packed);
+      postMessage(output,Object.values(output).map(array=>array.buffer));
+    };`;
+  let url:string | undefined, worker:Worker | undefined;
+  try {
+    url=URL.createObjectURL(new Blob([script],{type:'text/javascript'}));
+    const packed=new Float64Array(count*9);
+    for (let start=0;start<count;start+=16384) {
+      if (start) await new Promise<void>(resolve=>setTimeout(resolve,0));
+      if (signal.aborted) return;
+      const end=Math.min(start+16384,count);
+      for (let i=start;i<end;i++) {
+        const p=result.points[i], j=i*9;
+        packed[j]=p.lon; packed[j+1]=p.lat; packed[j+2]=p.rawLon; packed[j+3]=p.rawLat;
+        packed[j+4]=p.alt; packed[j+5]=p.r ?? 160; packed[j+6]=p.g ?? 160;
+        packed[j+7]=p.b ?? 160; packed[j+8]=p.sourceCluster ?? -1;
+      }
+    }
+    const cloudData={lon,lat,east,north,up,base,basis:{sinB:basis.sinB,cosB:basis.cosB},
+      result:{computedImageLocation:{lat:result.computedImageLocation.lat,lon:result.computedImageLocation.lon},
+        reconstructions:result.reconstructions?.map(r=>({relation:r.relation}))}};
+    const active=worker=new Worker(url);
+    return await new Promise<Stage | undefined>(resolve=>{
+      const finish=(data?:Stage)=>{
+        clearTimeout(timer);
+        signal.removeEventListener('abort',cancel);
+        resolve(data);
+      };
+      const cancel=()=>finish();
+      const timer=setTimeout(cancel,3500);
+      signal.addEventListener('abort',cancel,{once:true});
+      active.onerror=event=>{event.preventDefault();cancel();};
+      active.onmessageerror=cancel;
+      active.onmessage=({data})=>finish(data?.src?.length===count*3 && data.clip?.length===count*3 &&
+        data.colors?.length===count*3 && data.metrics?.length===count*4 &&
+        data.indices?.length===count && data.slots?.length===count ? data : undefined);
+      try { active.postMessage({cloud:cloudData,offset,packed},[packed.buffer]); }
+      catch { cancel(); }
+    });
+  } catch { return; }
+  finally {
+    worker?.terminate();
+    if (url) URL.revokeObjectURL(url);
+  }
+}
+
+export async function prepareResident(cloud:ResidentCloud,offset:number,
+    convert:(src:Float64Array,dest:Float64Array)=>unknown,signal:AbortSignal) {
+  const staged=await workerStage(cloud,offset,signal);
+  if (signal.aborted) return;
+  const data=staged ? projectStage(staged,offset,convert)
+    : trialBuffers([],cloud.result.points.length,offset,convert,cloud);
+  return {data,worker:!!staged};
 }
 
 // Stable GPU slots map to dense photo indices only when the gesture commits.
@@ -139,8 +265,8 @@ export function clipMapping(data: ReturnType<typeof trialBuffers>) {
   };
 }
 
-export function localView(matrix: readonly number[], origin: Float64Array) {
-  const result = new Float32Array(matrix);
+export function localView(matrix: readonly number[], origin: Float64Array, result=new Float32Array(16)) {
+  result.set(matrix);
   for (let i=0; i<4; i++) {
     result[12+i] = matrix[12+i] + matrix[i]*origin[0] + matrix[i+4]*origin[1] + matrix[i+8]*origin[2];
   }
@@ -151,7 +277,9 @@ export function localView(matrix: readonly number[], origin: Float64Array) {
 // The three nested prefixes keep points stable when crossing a speed threshold.
 // Choose the density tier from the committed area, but draw a prefix of
 // the entire buffer. A tiny crop must retain detail even in a large cloud.
-export function gpuDensity(count:number, areaCount=count) {
+export function gpuDensity(count:number, areaCount=count, onReduction?:()=>void) {
+  const limit=areaCount>40000 ? 8 : areaCount>15000 ? 4 : 2;
+  let pressure=2, slow=0, quick=0, continuous=false, motionStride=1;
   let previous=0, speed=0, stride=1, lastMotion=0;
   const prior=new Float64Array(12);
   return (camera:__esri.RenderCamera, moving:boolean, now:number) => {
@@ -168,11 +296,32 @@ export function gpuDensity(count:number, areaCount=count) {
       }
       previous=lastMotion=now;
       const rate=Math.sqrt(delta)*1000/Math.max(dt,1);
-      speed=dt>350 || stride===1 ? 0 : Math.max(rate,speed*Math.exp(-dt/180));
-      const fast=speed>(stride===8 ? 0.9 : 1.2);
-      const normal=speed>(stride>=4 ? 0.18 : 0.28);
-      stride=fast && areaCount>40000 ? 8 : normal && areaCount>15000 ? 4 : 2;
+      // Use scene draw intervals. Ignore pauses, duplicate timestamps and idle recovery.
+      if (!continuous || dt>350 || dt<=0) {
+        pressure=2;
+        slow=quick=speed=0;
+        motionStride=1;
+      } else {
+        speed=Math.max(rate,speed*Math.exp(-dt/180));
+        slow=dt>38 ? slow+1 : 0;
+        quick=dt<27 ? quick+1 : 0;
+        if (slow>=3) {
+          pressure=Math.min(limit,pressure*2);
+          slow=0;
+        } else if (quick>=10) {
+          pressure=Math.max(2,pressure/2);
+          quick=0;
+        }
+      }
+      continuous=true;
+      // Keep speed hysteresis independent of the frame-time adjustment.
+      const fast=speed>(motionStride===8 ? 0.9 : 1.2);
+      const normal=speed>(motionStride>=4 ? 0.18 : 0.28);
+      motionStride=Math.min(limit,fast ? 8 : normal ? 4 : 2);
+      stride=Math.max(motionStride,pressure);
+      if (stride>motionStride) onReduction?.();
     } else if (stride>1) {
+      continuous=false;
       const elapsed=now-lastMotion;
       if (elapsed>=240) stride=1;
       else if (elapsed>=160) stride=2;
@@ -182,7 +331,7 @@ export function gpuDensity(count:number, areaCount=count) {
   };
 }
 
-type PickRequest = { pin:boolean; x:number; y:number; radius:number; finish:(index:number)=>void };
+type PickRequest = { current?:()=>boolean; cancel?:()=>void; pin:boolean; x:number; y:number; radius:number; finish:(index:number)=>void };
 
 export function nearestSlot(pixels:Uint8Array,width:number,x:number,y:number,radius:number,count:number) {
   let best=-1, distance=radius*radius;
@@ -198,16 +347,21 @@ export function nearestSlot(pixels:Uint8Array,width:number,x:number,y:number,rad
 
 // Share the opaque pass's depth attachment read-only. A point must match
 // the depth it just wrote. No camera movement, scene readback or depth clear.
-function idTarget(gl:WebGL2RenderingContext) {
+function idTarget(gl:WebGL2RenderingContext,readDepth:()=>number) {
   const ids=gl.createFramebuffer(), color=gl.createRenderbuffer();
   const resolve=gl.createFramebuffer(), single=gl.createRenderbuffer();
   let key='';
+  let transfer:WebGLBuffer|null=null, asyncEnabled=true;
+  // Radius is capped at 48 device pixels plus a fractional center.
+  const scratch=new Uint8Array(97*97*4);
+  const clearColor=new Float32Array(4);
   return {
     destroy() {
+      if (transfer) gl.deleteBuffer(transfer);
       gl.deleteFramebuffer(ids); gl.deleteFramebuffer(resolve);
       gl.deleteRenderbuffer(color); gl.deleteRenderbuffer(single);
     },
-    read(request:PickRequest,view:__esri.SceneView,count:number,draw:()=>void) {
+    read(request:PickRequest,view:__esri.SceneView,count:number,draw:()=>void,complete:(slot:number)=>void) {
       const scene=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
       if (!scene || !ids || !color || !resolve || !single || !view.width || !view.height) return -1;
       const read=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
@@ -224,9 +378,13 @@ function idTarget(gl:WebGL2RenderingContext) {
       const left=Math.max(vx,Math.floor(x)-radius),bottom=Math.max(vy,Math.floor(y)-radius);
       const width=Math.min(vx+w,Math.ceil(x)+radius)-left,height=Math.min(vy+h,Math.ceil(y)+radius)-bottom;
       if (width<=0 || height<=0) return -1;
-      const func=gl.getParameter(gl.DEPTH_FUNC), dither=gl.isEnabled(gl.DITHER);
+      const func=readDepth(), dither=gl.isEnabled(gl.DITHER);
       const scissor=gl.isEnabled(gl.SCISSOR_TEST), box=gl.getParameter(gl.SCISSOR_BOX);
       const pack=gl.getParameter(gl.PACK_ALIGNMENT);
+      const rowLength=gl.getParameter(gl.PACK_ROW_LENGTH);
+      const skipRows=gl.getParameter(gl.PACK_SKIP_ROWS);
+      const skipPixels=gl.getParameter(gl.PACK_SKIP_PIXELS);
+      const previousPack=gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING);
       const storage=(target:WebGLFramebuffer,buffer:WebGLRenderbuffer,n:number)=>{
         gl.bindFramebuffer(gl.FRAMEBUFFER,target);
         gl.bindRenderbuffer(gl.RENDERBUFFER,buffer);
@@ -247,15 +405,57 @@ function idTarget(gl:WebGL2RenderingContext) {
         gl.enable(gl.SCISSOR_TEST); gl.scissor(left,bottom,width,height);
         gl.disable(gl.DITHER);
         gl.depthMask(false); gl.depthFunc(gl.EQUAL);
-        gl.clearBufferfv(gl.COLOR,0,new Float32Array(4));
+        gl.clearBufferfv(gl.COLOR,0,clearColor);
         draw();
         if (samples) {
           gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolve);
           gl.blitFramebuffer(left,bottom,left+width,bottom+height,left,bottom,left+width,bottom+height,gl.COLOR_BUFFER_BIT,gl.NEAREST);
           gl.bindFramebuffer(gl.READ_FRAMEBUFFER,resolve);
         }
-        const pixels=new Uint8Array(width*height*4);
+        const pixels=scratch.subarray(0,width*height*4);
         gl.pixelStorei(gl.PACK_ALIGNMENT,1);
+        if (rowLength) gl.pixelStorei(gl.PACK_ROW_LENGTH,0);
+        if (skipRows) gl.pixelStorei(gl.PACK_SKIP_ROWS,0);
+        if (skipPixels) gl.pixelStorei(gl.PACK_SKIP_PIXELS,0);
+        if (!request.pin && asyncEnabled && gl.fenceSync && gl.getBufferSubData) {
+          const allocate=!transfer;
+          transfer ??= gl.createBuffer();
+          if (transfer) {
+            gl.bindBuffer(gl.PIXEL_PACK_BUFFER,transfer);
+            if (allocate) {
+              gl.bufferData(gl.PIXEL_PACK_BUFFER,scratch.byteLength,gl.STREAM_READ);
+              asyncEnabled=gl.getBufferParameter(gl.PIXEL_PACK_BUFFER,gl.BUFFER_SIZE)===scratch.byteLength;
+            }
+            if (asyncEnabled) {
+              gl.readPixels(left,bottom,width,height,gl.RGBA,gl.UNSIGNED_BYTE,0);
+              const fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+              if (fence) {
+                gl.flush();
+                let timer:ReturnType<typeof setTimeout>;
+                request.cancel=()=>{ clearTimeout(timer); gl.deleteSync(fence); };
+                const poll=()=>{
+                  if (gl.isContextLost() || view.stationary===false || request.current?.()===false) return complete(-1);
+                  try {
+                    const status=gl.clientWaitSync(fence,0,0);
+                    if (status===gl.TIMEOUT_EXPIRED) { timer=setTimeout(poll,4); return; }
+                    if (status===gl.WAIT_FAILED) { asyncEnabled=false; return complete(-1); }
+                    // ArcGIS may have changed bindings since the render pass.
+                    const prior=gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING);
+                    try {
+                      gl.bindBuffer(gl.PIXEL_PACK_BUFFER,transfer);
+                      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,pixels);
+                    } finally { gl.bindBuffer(gl.PIXEL_PACK_BUFFER,prior); }
+                    complete(nearestSlot(pixels,width,x-left,y-bottom,radius,count));
+                  } catch { asyncEnabled=false; complete(-1); }
+                };
+                timer=setTimeout(poll,0);
+                return undefined;
+              }
+              asyncEnabled=false;
+            }
+          }
+        }
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
         gl.readPixels(left,bottom,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
         return nearestSlot(pixels,width,x-left,y-bottom,radius,count);
       } finally {
@@ -263,7 +463,11 @@ function idTarget(gl:WebGL2RenderingContext) {
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,null);
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,scene); gl.bindFramebuffer(gl.READ_FRAMEBUFFER,read);
         gl.bindRenderbuffer(gl.RENDERBUFFER,rb);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER,previousPack);
         gl.pixelStorei(gl.PACK_ALIGNMENT,pack);
+        if (rowLength) gl.pixelStorei(gl.PACK_ROW_LENGTH,rowLength);
+        if (skipRows) gl.pixelStorei(gl.PACK_SKIP_ROWS,skipRows);
+        if (skipPixels) gl.pixelStorei(gl.PACK_SKIP_PIXELS,skipPixels);
         gl.depthMask(true); gl.depthFunc(func);
         if (dither) gl.enable(gl.DITHER);
         gl.scissor(box[0],box[1],box[2],box[3]);
@@ -273,13 +477,231 @@ function idTarget(gl:WebGL2RenderingContext) {
   };
 }
 
+// Bound contiguous GPU slots so adaptive prefixes, depth ties and gl_VertexID stay intact.
+const blockSize=2048;
+export function cloudBlockBounds(positions:Float32Array) {
+  const bounds=new Float64Array(Math.ceil(positions.length/(3*blockSize))*6);
+  for (let start=0,b=0;start<positions.length;start+=3*blockSize,b+=6) {
+    const end=Math.min(positions.length,start+3*blockSize);
+    let x=Infinity,y=Infinity,z=Infinity,X=-Infinity,Y=-Infinity,Z=-Infinity;
+    for (let i=start;i<end;i+=3) {
+      x=Math.min(x,positions[i]); X=Math.max(X,positions[i]);
+      y=Math.min(y,positions[i+1]); Y=Math.max(Y,positions[i+1]);
+      z=Math.min(z,positions[i+2]); Z=Math.max(Z,positions[i+2]);
+    }
+    bounds[b]=x; bounds[b+1]=y; bounds[b+2]=z;
+    bounds[b+3]=X; bounds[b+4]=Y; bounds[b+5]=Z;
+  }
+  return bounds;
+}
+
+export function cloudRanges(bounds:Float64Array) {
+  const ranges=new Uint32Array(16);
+  const planes=new Float64Array(48);
+  // Each parent spans up to eight consecutive children. The original leaf
+  // order is also draw order, so traversal needs no sorting or GPU buffers.
+  const levels=[bounds];
+  while (levels[levels.length-1].length>6) {
+    const child=levels[levels.length-1];
+    const parent=new Float64Array(Math.ceil(child.length/48)*6);
+    for (let i=0,b=0;i<child.length;i+=48,b+=6) {
+      parent.set(child.subarray(i,i+6),b);
+      for (let j=i+6;j<Math.min(i+48,child.length);j+=6) {
+        for (let axis=0;axis<3;axis++) {
+          parent[b+axis]=Math.min(parent[b+axis],child[j+axis]);
+          parent[b+3+axis]=Math.max(parent[b+3+axis],child[j+3+axis]);
+        }
+      }
+    }
+    levels.push(parent);
+  }
+  let n=0, skipped=0, tests=0;
+  function visit(level:number,index:number,start:number,end:number,span:number,mask:number):boolean {
+    const box=levels[level], b=index*6;
+    const x=box[b],y=box[b+1],z=box[b+2];
+    const X=box[b+3],Y=box[b+4],Z=box[b+5];
+    tests++;
+    for (let i=0,bit=1;i<48;i+=8,bit<<=1) {
+      if (!(mask&bit)) continue;
+      const a=planes[i],d=planes[i+1],e=planes[i+2];
+      const max=a*(a>0?X:x)+d*(d>0?Y:y)+e*(e>0?Z:z)+planes[i+3];
+      if (max<0) {
+        const scale=planes[i+4]*Math.max(-x,X)+planes[i+5]*Math.max(-y,Y)+
+          planes[i+6]*Math.max(-z,Z)+planes[i+7];
+        if (max < -1e-5*(1+scale)) {
+          skipped+=end-start;
+          return true;
+        }
+      } else if (level && a*(a>0?x:X)+d*(d>0?y:Y)+e*(e>0?z:Z)+planes[i+3]>=0) {
+        // No descendant can be rejected by this plane.
+        mask &= ~bit;
+      }
+    }
+    if (level && mask) {
+      const step=span/8;
+      for (let pos=start,j=index*8;pos<end;pos+=step,j++) {
+        if (!visit(level-1,j,pos,Math.min(end,pos+step),step,mask)) return false;
+      }
+    } else if (n && ranges[n-1]===start) ranges[n-1]=end;
+    else {
+      if (n===ranges.length) return false;
+      ranges[n++]=start; ranges[n++]=end;
+    }
+    return true;
+  }
+  // The renderer rewrites both uniform arrays in place. Snapshot their exact
+  // Float32 values. The ranges belong to this immutable set of block bounds.
+  const previousProjection=new Float32Array(16), previousView=new Float32Array(16);
+  let previousCount=-1;
+  function matches(p:Float32Array,v:Float32Array) {
+    for (let i=0;i<16;i++) {
+      if (v[i]!==previousView[i] || p[i]!==previousProjection[i]) return false;
+    }
+    return true;
+  }
+  return {ranges, length:0, skipped:0, tests:0, reused:false,
+    update(p:Float32Array,v:Float32Array,count:number) {
+      this.tests=0;
+      this.reused=count===previousCount && matches(p,v);
+      if (this.reused) return;
+      this.length=this.skipped=0;
+      previousCount=-1;
+      if (count<32768) return;
+      previousProjection.set(p);
+      previousView.set(v);
+      previousCount=count;
+      // Clip inequalities w +/- axis >= 0 in local coordinates. Carry absolute
+      // products separately for a conservative float32 cancellation allowance.
+      for (let plane=0;plane<6;plane++) {
+        const axis=plane>>1, sign=plane%2 ? -1 : 1;
+        for (let c=0;c<4;c++) {
+          let sum=0, scale=0;
+          for (let k=0;k<4;k++) {
+            const w=p[4*k+3]*v[4*c+k], a=p[4*k+axis]*v[4*c+k];
+            sum+=w+sign*a;
+            scale+=Math.abs(w)+Math.abs(a);
+          }
+          planes[8*plane+c]=sum;
+          planes[8*plane+4+c]=scale;
+        }
+      }
+      n=skipped=tests=0;
+      // Start at the smallest parent covering the current adaptive prefix.
+      let level=0, span=blockSize;
+      while (span<count) { span*=8; level++; }
+      const fits=visit(level,0,0,count,span,63);
+      this.tests=tests;
+      if (!fits) return;
+      // Avoid fragmenting one cheap draw for marginal savings.
+      if (skipped*5<count) return;
+      this.length=n;
+      this.skipped=skipped;
+    }
+  };
+}
+
+// Benchmark only. Keep at most one elapsed-time query outstanding and never
+// wait for results or nest a query inside another renderer's timer.
+export function cloudDrawProfile(gl:WebGL2RenderingContext) {
+  const cpu:number[]=[], gpu:number[]=[];
+  let ext:{TIME_ELAPSED_EXT:number; GPU_DISJOINT_EXT:number}|null=null;
+  let query:WebGLQuery|null=null, active=false, stopped=false, start=0;
+  let disjoint=0, busy=0, status='unsupported';
+  try {
+    ext=gl.getExtension('EXT_disjoint_timer_query_webgl2');
+    if (ext) status='available';
+  } catch { ext=null; }
+  function release() {
+    if (query) {
+      try { gl.deleteQuery(query); } catch { /* context gone */ }
+      query=null;
+    }
+  }
+  function disable() {
+    release();
+    ext=null;
+    status='unavailable';
+  }
+  function poll() {
+    if (!query || !ext) return;
+    if (gl.getParameter(ext.GPU_DISJOINT_EXT)) {
+      disjoint++;
+      release();
+    } else if (gl.getQueryParameter(query,gl.QUERY_RESULT_AVAILABLE)) {
+      const ns=gl.getQueryParameter(query,gl.QUERY_RESULT);
+      if (Number.isFinite(ns) && ns>=0) gpu.push(ns/1e6);
+      release();
+    }
+  }
+  function summary(values:number[]) {
+    values.sort((a,b)=>a-b);
+    const at=(fraction:number)=>values.length ?
+      Math.round(values[Math.ceil(values.length*fraction)-1]*1000)/1000 : null;
+    return {samples:values.length,p50:at(.5),p95:at(.95)};
+  }
+  return {
+    begin(moving:boolean) {
+      if (stopped) return;
+      try {
+        poll();
+        if (moving && ext && !query) {
+          if (gl.getQuery(ext.TIME_ELAPSED_EXT,gl.CURRENT_QUERY)) busy++;
+          else {
+            query=gl.createQuery();
+            if (!query) disable();
+            else {
+              gl.beginQuery(ext.TIME_ELAPSED_EXT,query);
+              active=true;
+            }
+          }
+        }
+      } catch { disable(); }
+      if (moving) start=performance.now();
+    },
+    end(moving:boolean) {
+      if (stopped) return;
+      if (moving) cpu.push(performance.now()-start);
+      if (active && ext) {
+        active=false;
+        try { gl.endQuery(ext.TIME_ELAPSED_EXT); } catch { disable(); }
+      }
+    },
+    stop(lost=false) {
+      if (stopped) return;
+      stopped=true;
+      if (lost) status='contextLost';
+      else try { poll(); } catch { disable(); }
+      release();
+    },
+    report:()=>({cpuSubmitMs:summary(cpu),gpuElapsedMs:summary(gpu),timer:status,disjoint,busy})
+  };
+}
+
 export function startTrial(RenderNode: any, view: __esri.SceneView, data: ReturnType<typeof trialBuffers>,
-  size: number, ready: () => void, fail: () => void) {
+  size: number, ready: () => void, fail: () => void,
+  rebuild?:()=>Promise<ReturnType<typeof trialBuffers> | undefined>) {
   let release = () => {};
   let draw: ((camera: __esri.RenderCamera) => void) | undefined;
+  // Own the staging references so releasing them leaves the caller's buffers intact.
+  data={...data};
+  let stagingBytesReleased=0;
   const total=data.colors.length/3;
-  let density=gpuDensity(total), adaptive=false, submitted=total, reducedDraws=0;
+  let frameLimitedDraws=0;
+  const makeDensity=(area:number)=>gpuDensity(total,area,()=>{frameLimitedDraws++;});
+  let density=makeDensity(total), adaptive=false, submitted=total, reducedDraws=0;
   let restore:ReturnType<typeof setTimeout>|undefined;
+  let renderRequests=0, mergedRequests=0, emptyFrames=0, pointPasses=0;
+  let requestedAt=-Infinity;
+  function requestFrame(visibilityChange=false) {
+    if (disposed || failed || lost || rebuilding || (!visible && !visibilityChange)) return;
+    const now=performance.now();
+    // A suspended host may drop a request. Allow a later update to retry.
+    if (now-requestedAt<100) { mergedRequests++; return; }
+    requestedAt=now;
+    renderRequests++;
+    node.requestRender();
+  }
+  let asyncHoverReads=0;
   let pending:PickRequest|undefined, targetBuffer:ReturnType<typeof idTarget>|undefined;
   const styles: Record<CloudColor,number> = {rgb:0,elevation:1,distance:2,source:3,mono:4};
   let style = 0, opacity = 1;
@@ -288,18 +710,77 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
   let limits = [65535,65535,65535], committed = limits;
   let previewing = false, visibleCount = total;
   let uploads = 0, clipChanges = 0, previews = 0;
-  let indexUploads=0, submittedPoints=0;
+  let profile:ReturnType<typeof cloudDrawProfile> | undefined;
+  let uniformWrites=0, uniformSkips=0;
+  let visibilityCacheHits=0, visibilityCacheMisses=0;
+  let indexUploads=0, submittedPoints=0, culledPoints=0, culledFrames=0, boundsTests=0;
   let sourceNumber=0, indexRevision=0;
-  let photoMask:Uint8Array | undefined;
-  let photoCount=0;
+  let focusMask:Uint8Array | undefined;
+  let focusCount=0;
+  let selection:Uint32Array | undefined;
+  let selectionUploads=0, alignmentUploads=0;
+  type Location={longitude:number;latitude:number;z:number};
+  let alignment:{positions:Float32Array; transform:(p:Location)=>Location} | undefined;
+  let originalShown=false;
   let minHeight=-3e38, maxHeight=3e38, groundLimit=3e38;
   let hover=-1, pin=-1;
   let visible = true;
   let disposed = false, failed = false, draws = 0;
+  let context:WebGL2RenderingContext | undefined;
+  let recoveryTimer:ReturnType<typeof setTimeout> | undefined;
+  let lost=false, rebuilding=false, awaitingDraw=false, contextLosses=0, contextRecoveries=0;
+  function fallback() {
+    if (failed || disposed) return;
+    failed=true;
+    clearTimeout(recoveryTimer);
+    pending?.finish(-1);
+    queueMicrotask(()=>{ if (!disposed) fail(); });
+  }
+  function onLost() {
+    // ArcGIS owns the shared canvas and decides whether to restore it.
+    if (disposed || failed || lost) return;
+    requestedAt=-Infinity;
+    lost=true;
+    contextLosses++;
+    profile?.stop(true);
+    profile=undefined;
+    clearTimeout(restore);
+    pending?.finish(-1);
+    draw=undefined;
+    release=()=>{};
+    targetBuffer=undefined;
+    if (!rebuild || rebuilding || awaitingDraw) return fallback();
+    recoveryTimer=setTimeout(fallback,8000);
+  }
+  async function onRestored() {
+    if (!lost || disposed || failed || !rebuild) return;
+    lost=false;
+    rebuilding=true;
+    try {
+      const fresh=await rebuild();
+      if (disposed || failed) return;
+      // The surviving crop, alignment and selection refer to this exact layout.
+      if (!fresh || fresh.positions.length!==total*3 || fresh.colors.length!==total*3 ||
+          fresh.origin.some((n,i)=>n!==data.origin[i]) ||
+          fresh.indices.some((n,i)=>n!==data.indices[i])) return fallback();
+      data.positions=fresh.positions;
+      data.colors=fresh.colors;
+      rebuilding=false;
+      awaitingDraw=true;
+      density=makeDensity(visibleCount);
+      clearTimeout(recoveryTimer);
+      if (visible) recoveryTimer=setTimeout(fallback,8000);
+      requestFrame();
+    } catch { fallback(); }
+  }
   function setup(gl: WebGL2RenderingContext) {
     const program = gl.createProgram(), vao = gl.createVertexArray();
     const buffers: WebGLBuffer[] = [];
+    let previewBuffer:WebGLBuffer | null=null;
+    let uploaded:typeof alignment;
+    let usingPreview=false;
     release = () => {
+      if (previewBuffer) gl.deleteBuffer(previewBuffer);
       targetBuffer?.destroy();
       buffers.forEach(b => gl.deleteBuffer(b));
       gl.deleteVertexArray(vao);
@@ -368,7 +849,7 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
       uniform float opacity;
       flat in vec3 rgb;
       out vec4 pixel;
-      void main(){ if(distance(gl_PointCoord,vec2(0.5))>0.5) discard; if(mode>1.5){
+      void main(){ if(distance(gl_PointCoord,vec2(0.5))>0.5) discard; if(mode==4.0) { pixel=vec4(0.0,1.0,1.0,1.0); return; } if(mode>1.5){
           float r=distance(gl_PointCoord,vec2(0.5));
           if(r<0.29) discard;
           pixel=vec4(r>0.44 ? vec3(0.12) : (mode==2.0 ? vec3(1.0,0.74,0.12) : vec3(0.15,0.9,1.0)),1.0);
@@ -388,41 +869,113 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
       gl.enableVertexAttribArray(index);
       gl.vertexAttribPointer(index,index===2 ? 4 : 3,index===1 ? gl.UNSIGNED_BYTE : index===3 ? gl.UNSIGNED_SHORT : gl.FLOAT,index===1,0,0);
     });
+    // Picking and alignment still need metrics, clipping and the slot mapping.
+    const blocks=total>=32768 ? cloudRanges(cloudBlockBounds(data.positions)) : undefined;
+    stagingBytesReleased=data.positions.byteLength+data.colors.byteLength;
+    data.positions=new Float32Array(0);
+    data.colors=new Uint8Array(0);
+    let selectionBuffer:WebGLBuffer | null=null;
+    let uploadedSelection:Uint32Array | undefined;
     let elements: WebGLBuffer | null = null;
     let slots = new Uint32Array(0), indexedRevision = -1;
-    const sourceLocation = gl.getUniformLocation(program,'sourceNumber');
-    const ground = gl.getUniformLocation(program,'groundLimit');
-    const lower = gl.getUniformLocation(program,'minHeight');
-    const upper = gl.getUniformLocation(program,'maxHeight');
-    const clipLocation = gl.getUniformLocation(program,'limits');
-    const projection = gl.getUniformLocation(program,'projection');
-    const modelView = gl.getUniformLocation(program,'modelView');
-    const styleLocation = gl.getUniformLocation(program,'style');
-    const opacityLocation = gl.getUniformLocation(program,'opacity');
-    const mode=gl.getUniformLocation(program,'mode');
-    const diameter = gl.getUniformLocation(program,'diameter');
+    // Uniform values belong to this linked program and survive host program
+    // switches. Recreating the program also recreates every cached value.
+    function scalar(name:string,integer=false) {
+      const location=gl.getUniformLocation(program!,name);
+      let last=NaN;
+      return (value:number)=>{
+        if (value===last) { uniformSkips++; return; }
+        if (integer) gl.uniform1i(location,value);
+        else gl.uniform1f(location,value);
+        last=value;
+        uniformWrites++;
+      };
+    }
+    function matrix(name:string) {
+      const location=gl.getUniformLocation(program!,name);
+      const last=new Float32Array(16).fill(NaN);
+      return (value:Float32Array)=>{
+        for (let i=0;i<16;i++) {
+          if (last[i]===value[i]) continue;
+          gl.uniformMatrix4fv(location,false,value);
+          last.set(value);
+          uniformWrites++;
+          return;
+        }
+        uniformSkips++;
+      };
+    }
+    const setProjection=matrix('projection'), setView=matrix('modelView');
+    const setSourceNumber=scalar('sourceNumber'), setGround=scalar('groundLimit');
+    const setLower=scalar('minHeight'), setUpper=scalar('maxHeight');
+    const setStyle=scalar('style',true), setOpacity=scalar('opacity');
+    const setMode=scalar('mode'), setDiameter=scalar('diameter');
+    const clipLocation=gl.getUniformLocation(program,'limits');
+    let radius=NaN, lengthLimit=NaN, widthLimit=NaN;
+    // All passes restore the incoming depth function. Read it lazily once
+    // per render, since the shared context can change between host frames.
+    let depthFunc:number | undefined;
+    const readDepth=():number=>depthFunc ??= gl.getParameter(gl.DEPTH_FUNC);
+    const projectionValues=new Float32Array(16), viewValues=new Float32Array(16);
     return (camera: __esri.RenderCamera) => {
+      culledPoints=boundsTests=0;
+      if (!visibleCount && !previewing) {
+        // A preview may expand outside the committed crop.
+        clearTimeout(restore);
+        submitted=total;
+        submittedPoints=0;
+        emptyFrames++;
+        pending?.finish(-1);
+        return;
+      }
+      depthFunc=undefined;
       gl.useProgram(program);
       gl.bindVertexArray(vao);
+      const preview=!!alignment && !originalShown;
+      if (alignment && uploaded!==alignment) {
+        previewBuffer ??= gl.createBuffer();
+        if (!previewBuffer) throw Error('Preview buffer unavailable');
+        gl.bindBuffer(gl.ARRAY_BUFFER,previewBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER,alignment.positions,gl.DYNAMIC_DRAW);
+        if (gl.getBufferParameter(gl.ARRAY_BUFFER,gl.BUFFER_SIZE)!==alignment.positions.byteLength)
+          throw Error('Incomplete preview upload');
+        uploaded=alignment;
+        alignmentUploads++;
+      }
+      if (usingPreview!==preview) {
+        gl.bindBuffer(gl.ARRAY_BUFFER,preview ? previewBuffer : buffers[0]);
+        gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+        usingPreview=preview;
+      }
+      if (!alignment && previewBuffer) {
+        gl.deleteBuffer(previewBuffer);
+        previewBuffer=null;
+        uploaded=undefined;
+      }
       gl.enable(gl.DEPTH_TEST);
       gl.depthMask(true);
       gl.disable(gl.BLEND);
-      gl.uniformMatrix4fv(projection,false,new Float32Array(camera.projectionMatrix));
-      gl.uniformMatrix4fv(modelView,false,localView(camera.viewMatrix,data.origin));
-      gl.uniform1f(sourceLocation,sourceNumber);
-      gl.uniform1f(ground,groundLimit);
-      gl.uniform1f(lower,minHeight);
-      gl.uniform1f(upper,maxHeight);
-      gl.uniform3f(clipLocation,limits[0],limits[1],limits[2]);
-      gl.uniform1i(styleLocation,style);
-      gl.uniform1f(opacityLocation,opacity);
-      gl.uniform1f(mode,0);
-      gl.uniform1f(diameter,size * 8/3 * camera.pixelRatio);
-      const count=adaptive && !sourceNumber && !photoMask ? density(camera,view.stationary===false,performance.now()) : total;
+      projectionValues.set(camera.projectionMatrix);
+      setProjection(projectionValues);
+      setView(localView(camera.viewMatrix,data.origin,viewValues));
+      setSourceNumber(sourceNumber);
+      setGround(groundLimit);
+      setLower(minHeight);
+      setUpper(maxHeight);
+      if (radius!==limits[0] || lengthLimit!==limits[1] || widthLimit!==limits[2]) {
+        [radius,lengthLimit,widthLimit]=limits;
+        gl.uniform3f(clipLocation,radius,lengthLimit,widthLimit);
+        uniformWrites++;
+      } else uniformSkips++;
+      setStyle(style);
+      setOpacity(opacity);
+      setMode(0);
+      setDiameter(size * 8/3 * camera.pixelRatio);
+      const count=adaptive && !sourceNumber && !focusMask ? density(camera,view.stationary===false,performance.now()) : total;
       // Retain the original slot order for depth ties and adaptive prefixes.
       // Preview must be able to expand beyond the last committed crop.
-      const indexed = mapping && (photoMask || (!previewing && visibleCount <= total / 2));
-      const indexCount = photoMask ? photoCount : visibleCount;
+      const indexed = mapping && (focusMask || (!previewing && visibleCount <= total / 2));
+      const indexCount = focusMask ? focusCount : visibleCount;
       submittedPoints = count;
       if (indexed) {
         if (indexedRevision !== indexRevision) {
@@ -436,7 +989,7 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
             if (slots.length < indexCount) slots = new Uint32Array(indexCount);
             let n=0;
             for (let slot=0; slot<total; slot++) {
-              if (photoMask ? photoMask[slot] : mapping.photoIndex(slot)>=0) slots[n++]=slot;
+              if (focusMask ? focusMask[slot] : mapping.photoIndex(slot)>=0) slots[n++]=slot;
             }
             gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,slots.subarray(0,n),gl.DYNAMIC_DRAW);
             if (gl.getBufferParameter(gl.ELEMENT_ARRAY_BUFFER,gl.BUFFER_SIZE)!==n*4)
@@ -453,8 +1006,26 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
         }
         submittedPoints=low;
       }
+      if (blocks && !indexed && !preview) {
+        blocks.update(projectionValues,viewValues,count);
+        boundsTests=blocks.tests;
+        if (blocks.reused) visibilityCacheHits++;
+        else if (boundsTests) visibilityCacheMisses++;
+        culledPoints=blocks.skipped;
+        submittedPoints-=culledPoints;
+        if (culledPoints) culledFrames++;
+      }
       const drawPoints = () => {
         if (!submittedPoints) return;
+        if (culledPoints && blocks) {
+          for (let i=0;i<blocks.length;i+=2) {
+            pointPasses++;
+            const first=blocks.ranges[i];
+            gl.drawArrays(gl.POINTS,first,blocks.ranges[i+1]-first);
+          }
+          return;
+        }
+        pointPasses++;
         if (indexed) gl.drawElements(gl.POINTS,submittedPoints,gl.UNSIGNED_INT,0);
         else gl.drawArrays(gl.POINTS,0,count);
       };
@@ -463,7 +1034,7 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
       } else {
         // Resolve nearest depth before blending so opacity is independent of
         // adaptive buffer order. Leave depth intact for the ID pass.
-        const func = gl.getParameter(gl.DEPTH_FUNC);
+        const func = readDepth();
         gl.colorMask(false,false,false,false);
         drawPoints();
         gl.colorMask(true,true,true,true);
@@ -478,29 +1049,59 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
         gl.depthFunc(func);
       }
       submitted=count;
-      if (pending) {
+      if (pending && !pending.cancel) {
         const request=pending;
-        let index=-1;
+        const complete=(slot:number)=>request.finish(slot<0 ? -1 :
+          mapping ? mapping.photoIndex(slot) : data.indices[slot]);
         try {
-          if (view.stationary!==false && total<=0xffffff) {
-            targetBuffer ??= idTarget(gl);
-            gl.uniform1f(mode,1);
-            const slot=targetBuffer.read(request,view,count,drawPoints);
-            if (slot>=0) index=mapping ? mapping.photoIndex(slot) : data.indices[slot];
+          if (!submittedPoints || view.stationary===false || total>0xffffff || request.current?.()===false) complete(-1);
+          else {
+            targetBuffer ??= idTarget(gl,readDepth);
+            setMode(1);
+            const slot=targetBuffer.read(request,view,count,drawPoints,complete);
+            if (slot===undefined) asyncHoverReads++;
+            else complete(slot);
           }
-        } catch (error) { console.warn('GPU point pick unavailable',error); }
-        request.finish(index);
+        } catch (error) { complete(-1); console.warn('GPU point pick unavailable',error); }
       }
+      // Highlight only visible fragments. Keep the color, depth and picking
+      // passes unchanged and restore the crop element binding on our VAO.
+      if (selection?.length && !previewing) {
+        if (!selectionBuffer) {
+          selectionBuffer=gl.createBuffer();
+          if (!selectionBuffer) throw Error('Selection buffer unavailable');
+          buffers.push(selectionBuffer);
+        }
+        const func=readDepth();
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,selectionBuffer);
+        try {
+          if (uploadedSelection!==selection) {
+            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,selection,gl.DYNAMIC_DRAW);
+            if (gl.getBufferParameter(gl.ELEMENT_ARRAY_BUFFER,gl.BUFFER_SIZE)!==selection.byteLength)
+              throw Error('Incomplete selection upload');
+            uploadedSelection=selection;
+            selectionUploads++;
+          }
+          gl.depthMask(false);
+          gl.depthFunc(gl.EQUAL);
+          setMode(4);
+          gl.drawElements(gl.POINTS,selection.length,gl.UNSIGNED_INT,0);
+        } finally {
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,elements);
+          gl.depthFunc(func);
+          gl.depthMask(true);
+        }
+      } else if (!selection) uploadedSelection=undefined;
       if (hover>=0 || pin>=0) {
-        const func=gl.getParameter(gl.DEPTH_FUNC);
+        const func=readDepth();
         gl.depthMask(false);
         gl.depthFunc(func===gl.GREATER || func===gl.GEQUAL ? gl.GEQUAL : gl.LEQUAL);
         const ring=(index:number,kind:number)=>{
           if (index<0 || index>=visibleCount || previewing) return;
           const slot=mapping ? mapping.gpuSlot(index) : data.slots[index];
-          if (slot<0 || (photoMask && !photoMask[slot])) return;
-          gl.uniform1f(mode,kind);
-          gl.uniform1f(diameter,(kind===2 ? 16 : 20)*camera.pixelRatio);
+          if (slot<0 || (focusMask && !focusMask[slot])) return;
+          setMode(kind);
+          setDiameter((kind===2 ? 16 : 20)*camera.pixelRatio);
           gl.drawArrays(gl.POINTS,slot,1);
         };
         if (hover!==pin) ring(hover,2);
@@ -512,36 +1113,140 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
         reducedDraws++;
         // ArcGIS may stop issuing frames as soon as the gesture ends.
         restore=setTimeout(()=>{
-          if (!disposed && !failed && visible && adaptive) node.requestRender();
+          if (!disposed && !failed && visible && adaptive) requestFrame();
         },85);
       }
     };
   }
   const Node = RenderNode.createSubclass({
     render(this: __esri.RenderNode) {
+      requestedAt=-Infinity;
       const target = this.bindRenderTarget();
       if (!visible || disposed || failed) return target;
       const gl = this.gl;
       try {
-        if (gl.isContextLost()) throw Error('Context lost');
+        if (!context) {
+          context=gl;
+          gl.canvas?.addEventListener?.('webglcontextlost',onLost);
+          gl.canvas?.addEventListener?.('webglcontextrestored',onRestored);
+        }
+        if (context!==gl) { fallback(); return target; }
+        if (gl.isContextLost()) { onLost(); return target; }
+        if (lost || rebuilding) return target;
         draw ??= setup(gl);
-        draw(this.camera);
+        if (profile) {
+          const sample=profile, moving=view.stationary===false;
+          sample.begin(moving);
+          try { draw(this.camera); } finally { sample.end(moving); }
+        } else draw(this.camera);
+        if (gl.isContextLost()) { onLost(); return target; }
+        if (awaitingDraw) {
+          clearTimeout(recoveryTimer);
+          awaitingDraw=false;
+          contextRecoveries++;
+        }
         if (++draws === 1) queueMicrotask(() => { if (!disposed) ready(); });
       } catch (error) {
-        failed = true;
-        console.warn('Point cloud GPU trial',error);
-        queueMicrotask(() => { if (!disposed) fail(); });
+        if (gl.isContextLost()) onLost();
+        else { console.warn('Point cloud GPU trial',error); fallback(); }
       } finally {
-        gl.bindVertexArray(null);
-        gl.bindBuffer(gl.ARRAY_BUFFER,null);
-        this.resetWebGLState();
+        if (!gl.isContextLost()) {
+          gl.bindVertexArray(null);
+          gl.bindBuffer(gl.ARRAY_BUFFER,null);
+          this.resetWebGLState();
+        }
       }
       return target;
     }
   });
   const node = new Node({view, consumes:{required:['opaque-color']}, produces:'opaque-color'});
+  // Photo indices are crop-relative. Lasso IDs are one-based original rows.
+  // Build the replacement before touching the active mask or pending picks.
+  function setFocus(values:readonly number[]|undefined,kind:'photo'|'selection') {
+    if (!mapping || disposed || failed || (values && previewing)) return false;
+    if (!values && !focusMask) return true;
+    const mask=values ? new Uint8Array(total) : undefined;
+    let count=0;
+    if (values && mask) {
+      for (const value of values) {
+        if (!Number.isInteger(value)) return false;
+        const slot=kind==='selection' ? data.slots[value-1] : mapping.gpuSlot(value);
+        if (slot===undefined || slot<0 || slot>=total || mapping.photoIndex(slot)<0) return false;
+        if (!mask[slot]) { mask[slot]=1; count++; }
+      }
+      // An empty depth interval must hide every point until the user widens it.
+      if (!count && kind==='photo') return false;
+    }
+    pending?.finish(-1);
+    hover=pin=-1;
+    selection=undefined;
+    focusMask=mask;
+    density=makeDensity(visibleCount);
+    focusCount=count;
+    indexRevision++;
+    requestFrame();
+    return true;
+  }
   return {draws:()=>draws,
-    clipStats: () => ({uploads, clipChanges, previews, indexUploads, submittedPoints}),
+    beginProfile() {
+      if (!context || lost || rebuilding || failed || disposed) return;
+      profile?.stop();
+      const sample=profile=cloudDrawProfile(context);
+      return {
+        stop() {
+          sample.stop();
+          if (profile===sample) profile=undefined;
+        },
+        report:sample.report
+      };
+    },
+    clipStats: () => ({uploads, focusedPoints:focusMask ? focusCount : null, uniformWrites, uniformSkips, spatialOrder:!!data.clip && total>=32768, culledPoints, culledFrames, boundsTests, visibilityCacheHits, visibilityCacheMisses, renderRequests, mergedRequests, emptyFrames, pointPasses, asyncHoverReads, contextLosses, contextRecoveries, frameLimitedDraws, stagingBytesReleased, clipChanges, previews, indexUploads, selectionUploads, alignmentUploads, submittedPoints}),
+    // Project only the isolated source through the same SDK conversion as the
+    // original upload. All draw passes share attribute zero and stable slot IDs.
+    setAlignment(cloud?:ResidentCloud, transform?:(p:Location)=>Location) {
+      if (disposed || failed) return false;
+      if (cloud && transform) {
+        if (!mapping || !sourceNumber || cloud.result.points.length!==total) return false;
+        const rows=cloud.result.points;
+        const dx=cloud.east/(111320*Math.cos(cloud.lat*Math.PI/180)), dy=cloud.north/111320;
+        let count=0;
+        for (const point of rows) if (point.sourceCluster===sourceNumber-1) count++;
+        if (!count) return false;
+        const src=new Float64Array(count*3), dest=new Float64Array(src.length);
+        let k=0;
+        for (const point of rows) {
+          if (point.sourceCluster!==sourceNumber-1) continue;
+          const p=transform({longitude:point.lon+dx,latitude:point.lat+dy,z:point.alt-cloud.base+cloud.up});
+          src[k++]=p.longitude;
+          src[k++]=p.latitude;
+          src[k++]=p.z+data.offset;
+        }
+        if (!data.convert(src,dest)) return false;
+        const positions=new Float32Array(total*3);
+        k=0;
+        for (let i=0;i<total;i++) {
+          if (rows[i].sourceCluster!==sourceNumber-1) continue;
+          const slot=data.slots[i]*3;
+          for (let axis=0;axis<3;axis++) {
+            positions[slot+axis]=dest[k++]-data.origin[axis];
+            if (!Number.isFinite(positions[slot+axis])) return false;
+          }
+        }
+        alignment={positions,transform};
+      } else alignment=undefined;
+      originalShown=false;
+      pending?.finish(-1);
+      requestFrame();
+      return true;
+    },
+    compareAlignment(original:boolean) {
+      if (!alignment || disposed || failed) return false;
+      if (originalShown===original) return true;
+      originalShown=original;
+      pending?.finish(-1);
+      requestFrame();
+      return true;
+    },
     // Frame the committed area at full detail, independently of the motion prefix.
     // Use the staged Float32 values so equality at height limits matches WebGL.
     frameBounds(cloud:ResidentCloud) {
@@ -552,17 +1257,39 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
       let xmin=Infinity, ymin=Infinity, xmax=-Infinity, ymax=-Infinity;
       for (let i=0; i<visibleCount; i++) {
         const slot=mapping.gpuSlot(i), m=slot*4, h=data.metrics[m+3];
-        if ((photoMask && !photoMask[slot]) || h<min || h>max || h>=ground ||
+        if ((focusMask && !focusMask[slot]) || h<min || h>max || h>=ground ||
             (sourceNumber && Math.floor(data.metrics[m+2]/4)!==sourceNumber)) continue;
         const point=points[data.indices[slot]];
         // Keep nearby points together across the antimeridian.
-        const x=point.lon+dx+360*Math.round((cloud.lon-point.lon)/360);
-        const y=point.lat+dy;
+        const aligned=alignment && !originalShown ? alignment.transform({
+          longitude:point.lon+dx,latitude:point.lat+dy,z:point.alt-cloud.base+cloud.up
+        }) : undefined;
+        const lon=aligned?.longitude ?? point.lon+dx;
+        const x=lon+360*Math.round((cloud.lon-lon)/360);
+        const y=aligned?.latitude ?? point.lat+dy;
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
         xmin=Math.min(xmin,x); xmax=Math.max(xmax,x);
         ymin=Math.min(ymin,y); ymax=Math.max(ymax,y);
       }
       if (xmin<=xmax) return {xmin,ymin,xmax,ymax};
+    },
+    setSelection(objectIds:readonly number[]) {
+      if (!mapping || disposed || failed) return;
+      const slots=new Uint32Array(objectIds.length);
+      let n=0;
+      for (const id of objectIds) {
+        if (!Number.isInteger(id) || id<1 || id>total) continue;
+        const slot=data.slots[id-1];
+        if (mapping.photoIndex(slot)>=0 && (!focusMask || focusMask[slot])) slots[n++]=slot;
+      }
+      if (!n && !selection) return;
+      if (selection && selection.length===n && selection.every((slot,i)=>slot===slots[i])) return;
+      selection=n ? slots.subarray(0,n) : undefined;
+      requestFrame();
+    },
+    originalIndex(photoIndex:number):number {
+      if (!mapping || disposed || failed || photoIndex<0 || photoIndex>=visibleCount) return -1;
+      return data.indices[mapping.gpuSlot(photoIndex)] ?? -1;
     },
     subset<T>(points:readonly T[]): T[] | undefined {
       if (!mapping || disposed || failed || points.length !== total) return undefined;
@@ -577,40 +1304,42 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
         street && length>0 ? length : 65535, street && width>0 ? width : 65535];
       const changed = next.some((value,i)=>value!==committed[i]);
       if (!preview && !changed && !previewing) return visibleCount;
+      if (preview && previewing && next.every((value,i)=>value===limits[i])) return visibleCount;
       pending?.finish(-1);
       limits=next;
       previewing=preview;
       if (preview) previews++;
       if (!preview && changed) {
+        selection=undefined;
         clipChanges++;
         indexRevision++;
-        photoMask=undefined;
+        focusMask=undefined;
         committed=next;
         visibleCount=mapping.update(next[0],next[1],next[2]);
-        density=gpuDensity(total,visibleCount);
+        density=makeDensity(visibleCount);
         hover=pin=-1;
       }
-      node.requestRender();
+      requestFrame();
       return visibleCount;
     },
-    pick(x:number,y:number,radius:number,pin=false) {
-      if (previewing || (pending?.pin && !pin) || disposed || failed || !visible || view.stationary===false) return Promise.resolve(-1);
+    pick(x:number,y:number,radius:number,pin=false,current?:()=>boolean) {
+      if (lost || rebuilding || previewing || (pending?.pin && !pin) || disposed || failed || !visible || view.stationary===false) return Promise.resolve(-1);
       pending?.finish(-1);
       return new Promise<number>(resolve=>{
         const timer=setTimeout(()=>request.finish(-1),400);
-        const request:PickRequest={x,y,radius,pin,finish(index) {
+        const request:PickRequest={x,y,radius,pin,current,finish(index) {
           if (pending!==request) return;
-          clearTimeout(timer); pending=undefined; resolve(index);
+          clearTimeout(timer); request.cancel?.(); pending=undefined; resolve(index);
         }};
         pending=request;
-        node.requestRender();
+        requestFrame();
       });
     },
     mark(index:number,pinned=false) {
       if (disposed || (pinned ? pin : hover)===index) return;
       if (pinned) pin=index;
       else hover=index;
-      node.requestRender();
+      requestFrame();
     },
     reducedDraws:()=>reducedDraws,
     submitted:()=>submitted,
@@ -620,37 +1349,22 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
       pending?.finish(-1);
       hover=pin=-1;
       groundLimit=limit;
-      node.requestRender();
+      requestFrame();
     },
-    // Map the photo snapshot to stable draw slots. Keep the crop mapping intact
-    // so a refocus can recover points outside the previous photo frame.
     setPhotoIndices(indices?:readonly number[]) {
-      if (!mapping || disposed || failed || (indices && previewing)) return false;
-      if (!indices && !photoMask) return true;
-      const mask=indices ? new Uint8Array(total) : undefined;
-      let count=0;
-      if (indices && mask) {
-        for (const index of indices) {
-          const slot=mapping.gpuSlot(index);
-          if (!Number.isInteger(slot) || slot<0 || slot>=total) return false;
-          if (!mask[slot]) { mask[slot]=1; count++; }
-        }
-        if (!count) return false;
-      }
-      pending?.finish(-1);
-      hover=pin=-1;
-      photoMask=mask;
-      photoCount=count;
-      indexRevision++;
-      node.requestRender();
-      return true;
+      return setFocus(indices,'photo');
+    },
+    setSelectionFocus(ids:readonly number[]) {
+      return setFocus(ids,'selection');
     },
     setSource(value=0) {
       if (disposed || failed || value===sourceNumber) return;
       pending?.finish(-1);
       hover=pin=-1;
+      alignment=undefined;
       sourceNumber=value;
-      node.requestRender();
+      density=makeDensity(visibleCount);
+      requestFrame();
     },
     setHeightRange(range?: readonly [number | null, number | null]) {
       const min=range?.[0] ?? -3e38, max=range?.[1] ?? 3e38;
@@ -659,37 +1373,47 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
       hover=pin=-1;
       minHeight=min;
       maxHeight=max;
-      node.requestRender();
+      requestFrame();
     },
     setAdaptive(value:boolean) {
       if (disposed || adaptive===value) return;
       adaptive=value;
-      density=gpuDensity(total,visibleCount);
+      density=makeDensity(visibleCount);
       clearTimeout(restore);
-      node.requestRender();
+      requestFrame();
     },
     setVisible(value:boolean) {
       if (disposed || visible===value) return;
       if (!value) { pending?.finish(-1);hover=-1; }
       visible=value;
-      node.requestRender();
+      if (awaitingDraw) {
+        clearTimeout(recoveryTimer);
+        if (visible) recoveryTimer=setTimeout(fallback,8000);
+      }
+      density=makeDensity(visibleCount);
+      requestFrame(true);
     },
     setAppearance(color:CloudColor, percent:number) {
       const next = styles[color], alpha = percent / 100;
       if (disposed || failed || (style === next && opacity === alpha)) return;
       style = next;
       opacity = alpha;
-      node.requestRender();
+      requestFrame();
     },
     setSize(value:number) {
       if (disposed || value===size) return;
       size=value;
-      node.requestRender();
+      requestFrame();
     },
     destroy:()=>{
     if (disposed) return;
     pending?.finish(-1);
     disposed = true;
+    profile?.stop();
+    profile=undefined;
+    clearTimeout(recoveryTimer);
+    context?.canvas?.removeEventListener?.('webglcontextlost',onLost);
+    context?.canvas?.removeEventListener?.('webglcontextrestored',onRestored);
     clearTimeout(restore);
     try { node.destroy(); } finally { release(); }
   }};

@@ -31,6 +31,9 @@ export class PointCloudSight<M extends SightModel, V extends SightView, P> {
   /** Bind lazy SDK/state adapters; construction loads no modules and creates no analysis. */
   constructor(private readonly dependencies: PointCloudSightDependencies<M, V, P>) {}
 
+  /** Invalidate asynchronous GPU picks even when clear retains the model. */
+  get pickRevision(): number { return this.revision; }
+
   /** Picking may mutate only a model belonging to the live enabled 3D view and map. */
   get ready(): boolean {
     const state = this.dependencies.read();

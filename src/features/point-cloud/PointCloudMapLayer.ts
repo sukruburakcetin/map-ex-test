@@ -2,6 +2,7 @@ import { pointCloudMapLayerProperties } from './pointCloudMapPolicy';
 import type { PointCloudFeature } from '../../utils/pointCloudUtils';
 
 /** Minimal scene-layer surface. The runtime binds the actual ArcGIS SDK factory. */
+interface AlignmentPoint { longitude:number; latitude:number; z:number }
 interface PivotChoice {
   applied: 'camera' | 'baseline';
   reason: string;
@@ -240,16 +241,53 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
     const originals = this.originalHeights;
     if (!originals?.length || this.editing || !this.currentLayer) return;
     const offset = this.currentLayer.elevationInfo?.offset ?? 0;
+    const samples=[], targets=[];
+    const stride=Math.ceil(originals.length/2048);
+    for (let i=0; i<originals.length; i+=stride) {
+      const original=originals[i];
+      const target=this.features.get(original.attributes.originalIndex+1);
+      if (!target || target.attributes.ObjectID!==original.attributes.ObjectID) return;
+      samples.push(original.geometry);
+      targets.push(target.geometry);
+    }
+    return this.compareSamples(samples,targets,offset,input,this.pivotChoice);
+  }
+
+  /** Plan from the same original, stride-sampled points used by scene edits. */
+  planAlignment(samples:AlignmentPoint[], offset:number, shift:number|'groundAfterPitch',
+      rotate?: (p:AlignmentPoint)=>AlignmentPoint,
+      candidate?: {input:PivotInput; cameraRotate?:(p:AlignmentPoint)=>AlignmentPoint}) {
+    let choice:PivotChoice | undefined;
+    if (candidate && rotate) {
+      choice=candidate.cameraRotate
+        ? this.choosePivot(samples.map(geometry=>({geometry,attributes:{}})),candidate.input,rotate)
+        : {applied:'baseline',reason:'unverifiedCamera'};
+      if (choice.applied==='camera') rotate=candidate.cameraRotate;
+    }
+    let delta:number;
+    if (shift==='groundAfterPitch') {
+      if (!rotate || samples.length<20) throw Error('Insufficient rotated heights');
+      const heights=samples.map(rotate).map(p=>p.z).sort((a,b)=>a-b);
+      delta=-heights[Math.floor(heights.length*.05)]-offset;
+    } else delta=shift;
+    const transform=(point:AlignmentPoint)=>{
+      const p=rotate ? rotate(point) : point;
+      return {longitude:p.longitude,latitude:p.latitude,z:p.z+delta};
+    };
+    const comparison=this.compareSamples(samples,samples.map(transform),offset,candidate?.input,choice);
+    if (!comparison) throw Error('Invalid alignment');
+    return {transform,comparison};
+  }
+
+  private compareSamples(samples:AlignmentPoint[], targets:AlignmentPoint[], offset:number,
+      input?:PivotInput, choice?:PivotChoice):PreviewComparison | undefined {
+    if (!samples.length) return;
     const horizontal: number[] = [], vertical: number[] = [], before: number[] = [], after: number[] = [];
     const forward: number[] = [], lateral: number[] = [];
     const azimuth = (input?.bearing ?? 0)*Math.PI/180;
     const sin = Math.sin(azimuth), cos = Math.cos(azimuth);
-    const stride = Math.ceil(originals.length / 2048);
-    for (let i = 0; i < originals.length; i += stride) {
-      const original = originals[i], a = original.geometry;
-      const target = this.features.get(original.attributes.originalIndex + 1);
-      if (!target || target.attributes.ObjectID !== original.attributes.ObjectID) return;
-      const b = target.geometry;
+    for (let i=0; i<samples.length; i++) {
+      const a=samples[i], b=targets[i];
       if (!a || !b || ![a.latitude,a.longitude,a.z,b.latitude,b.longitude,b.z,offset].every(Number.isFinite)) return;
       const east = (b.longitude-a.longitude)*111320*Math.cos((input?.latitude ?? a.latitude)*Math.PI/180);
       const north = (b.latitude-a.latitude)*111320;
@@ -275,8 +313,8 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
       const angle = input.pitch*Math.PI/180, slope = Math.sin(angle);
       const mean = (v: number[]) => v.reduce((sum,x) => sum+x,0)/v.length;
       const along = mean(forward), across = mean(lateral);
-      result.choice = this.pivotChoice;
-      const appliedHeight = this.pivotChoice?.applied === 'camera' ? input.camera ?? input.low : input.low;
+      result.choice = choice;
+      const appliedHeight = choice?.applied === 'camera' ? input.camera ?? input.low : input.low;
       const anchor = input.camera == null ? null : (input.camera-appliedHeight)*slope;
       const evaluate = (shift: number): PivotMetrics => {
         const distances = forward.map((v,i) => Math.hypot(v+shift,lateral[i])).sort((a,b)=>a-b);
@@ -460,6 +498,15 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
     else this.currentMap.remove(layer);
   }
 
+  /** Retire only the settled layer that supplied this GPU session. */
+  releaseForGpu(view: V, layer: L): boolean {
+    if (this.editing || this.currentLayer !== layer || layer.destroyed ||
+        this.currentView !== view || view.destroyed || view.map !== this.currentMap ||
+        this.dependencies.readView() !== view) return false;
+    this.releaseLayer();
+    return true;
+  }
+
   /** Invalidate edits, remove/destroy the creating view's layer and clear ID maps.
    * Keep the pending promise as a queue barrier: SDK edits already in flight must
    * settle before later layer jobs, even when their stale confirmations are ignored.
@@ -467,7 +514,12 @@ export class PointCloudMapLayer<L extends PointCloudMapResource, V extends Point
    */
   clear(): void {
     this.dependencies.onClear?.();
+    this.releaseLayer();
+  }
+
+  private releaseLayer(): void {
     this.invalidate();
+    this.pivotChoice = undefined;
     if (this.currentLayer) {
       this.detachLayer(this.currentLayer);
       this.currentLayer.destroy(); this.currentLayer = null;

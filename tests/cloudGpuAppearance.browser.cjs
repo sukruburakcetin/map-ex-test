@@ -7,6 +7,9 @@ const code = ts.transpileModule(
   fs.readFileSync(__dirname + '/../src/features/point-cloud/CloudGpuTrial.ts', 'utf8'),
   { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } },
 ).outputText;
+const geo = ts.createSourceFile('geoUtils.ts',fs.readFileSync(__dirname+'/../src/utils/geoUtils.ts','utf8'),ts.ScriptTarget.Latest,true);
+const distanceCode=ts.transpileModule(geo.statements.find(n=>n.name?.text==='distanceMeters').getText(geo),
+  {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText;
 const photoCode = ts.transpileModule(
   fs.readFileSync(__dirname + '/../src/features/point-cloud/PointCloudViewerRenderer.ts', 'utf8'),
   { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } },
@@ -21,6 +24,49 @@ const photoCode = ts.transpileModule(
     page.on('console', (m) => {
       if (m.type() === 'error') console.error(m.text());
     });
+    console.log(await page.evaluate(async ([code,distanceCode])=>{
+      const api={};
+      new Function('exports',code)(api);
+      new Function('exports',distanceCode)(api);
+      const points=Array.from({length:257419},(_,i)=>({
+        lon:-95+(i%101)/100000,lat:29-(i%73)/100000,rawLon:-95+i%3/1000,rawLat:29.001,
+        alt:12.005+i%13,r:i%256,g:i%2,b:i%7,sourceCluster:i%5===4?undefined:i%4
+      }));
+      const cloud={result:{points,computedImageLocation:{lon:-95,lat:29},
+        reconstructions:['capture','sequence','component','nearby'].map(relation=>({relation}))},
+        basis:{sinB:0.6,cosB:0.8},lon:-95,lat:29,base:12,east:1,north:-2,up:0.25,distance:api.distanceMeters};
+      let projections=0;
+      const convert=(src,dest)=>{projections++;dest.set(src);return true};
+      const expected=api.trialBuffers([],points.length,.5,convert,cloud);
+      const verify=data=>{
+        for (const name of ['positions','origin','metrics','colors','indices','slots','clip']) {
+          const a=new Uint8Array(expected[name].buffer),b=new Uint8Array(data[name].buffer);
+          if (a.length!==b.length || a.some((v,i)=>v!==b[i])) throw Error('Worker mismatch '+name);
+        }
+      };
+      const controller=new AbortController();
+      const prepare=()=>api.prepareResident(cloud,.5,convert,controller.signal);
+      let ticks=0;
+      const timer=setInterval(()=>ticks++,5);
+      const result=await prepare();
+      clearInterval(timer);
+      if (!result.worker || !ticks) throw Error('Worker not used or UI did not yield');
+      verify(result.data);
+      const NativeWorker=window.Worker;
+      try {
+        window.Worker=class { constructor(){throw Error('Blocked')} };
+        const fallback=await prepare();
+        if (fallback.worker) throw Error('Unexpected worker');
+        verify(fallback.data);
+        let terminated=false;
+        window.Worker=class {
+          postMessage(){controller.abort()}
+          terminate(){terminated=true}
+        };
+        if (await prepare() || !terminated || projections!==3) throw Error('Worker cancellation');
+      } finally {window.Worker=NativeWorker}
+      return {workerPoints:points.length,uiTicks:ticks};
+    },[code,distanceCode]));
     console.log(
       await page.evaluate(async (code) => {
         const api = {};
@@ -38,22 +84,26 @@ const photoCode = ts.transpileModule(
         const upload = gl.bufferData.bind(gl);
         gl.bufferData = (...args) => {
           if (args[0] === gl.ELEMENT_ARRAY_BUFFER) indices++;
-          else uploads++;
+          else if (args[0]!==gl.PIXEL_PACK_BUFFER) uploads++;
           upload(...args);
         };
-        const fbo = gl.createFramebuffer();
-        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-        for (const [type, format] of [
-          [gl.COLOR_ATTACHMENT0, gl.RGBA8],
-          [gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24],
-        ]) {
-          const b = gl.createRenderbuffer();
-          gl.bindRenderbuffer(gl.RENDERBUFFER, b);
-          gl.renderbufferStorage(gl.RENDERBUFFER, format, 100, 100);
-          gl.framebufferRenderbuffer(gl.FRAMEBUFFER, type, gl.RENDERBUFFER, b);
+        function createTarget() {
+          const fbo = gl.createFramebuffer();
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+          for (const [type, format] of [
+            [gl.COLOR_ATTACHMENT0, gl.RGBA8],
+            [gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24],
+          ]) {
+            const b = gl.createRenderbuffer();
+            gl.bindRenderbuffer(gl.RENDERBUFFER, b);
+            gl.renderbufferStorage(gl.RENDERBUFFER, format, 100, 100);
+            gl.framebufferRenderbuffer(gl.FRAMEBUFFER, type, gl.RENDERBUFFER, b);
+          }
+          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
+            throw Error('FBO failed');
+          return fbo;
         }
-        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
-          throw Error('FBO failed');
+        let fbo=createTarget();
         const view = { width: 100, height: 100, stationary: true };
         const node = {
           createSubclass: (spec) => {
@@ -108,6 +158,11 @@ const photoCode = ts.transpileModule(
         });
         ctx.camera.viewMatrix = identity.slice();
         ctx.camera.viewMatrix[12] = -0.8;
+        data.convert=(src,dest)=>{
+          if (src.length!==6) throw Error('Wrong source projection count');
+          for (let i=0;i<src.length;i+=3) dest[i]=src[i]+src[i+2]-.5;
+          return dest;
+        };
         const trial = api.startTrial(
           node,
           view,
@@ -115,6 +170,7 @@ const photoCode = ts.transpileModule(
           3,
           () => ready++,
           () => (fail = true),
+          async () => data,
         );
         const cloud = {lon:180,lat:0,east:111.32,north:-111.32,result:{
           points:points.map((_,i)=>({lon:i===5 ? -179.99 : 179.90+i/100,lat:i})),
@@ -136,6 +192,33 @@ const photoCode = ts.transpileModule(
           draw.call(ctx);
           if (gl.getError() !== gl.NO_ERROR) throw Error('GL error');
         }
+        const hostPack=gl.createBuffer();
+        gl.pixelStorei(gl.PACK_ROW_LENGTH,20);
+        gl.pixelStorei(gl.PACK_SKIP_ROWS,1);
+        gl.pixelStorei(gl.PACK_SKIP_PIXELS,2);
+        const hover=trial.pick(70,50,3);
+        frame();
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER,hostPack);
+        if (await hover!==3 || gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING)!==hostPack)
+          throw Error('Deferred hover or shared binding failed');
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+        gl.deleteBuffer(hostPack);
+        if (gl.getParameter(gl.PACK_ROW_LENGTH)!==20 || gl.getParameter(gl.PACK_SKIP_ROWS)!==1 ||
+            gl.getParameter(gl.PACK_SKIP_PIXELS)!==2) throw Error('Pack settings changed');
+        gl.pixelStorei(gl.PACK_ROW_LENGTH,0);
+        gl.pixelStorei(gl.PACK_SKIP_ROWS,0);
+        gl.pixelStorei(gl.PACK_SKIP_PIXELS,0);
+        const obsolete=trial.pick(30,50,3);
+        frame();
+        const click=trial.pick(70,50,3,true);
+        const blocked=trial.pick(30,50,3);
+        frame();
+        if (await obsolete!==-1 || await click!==3 || await blocked!==-1) throw Error('Click priority');
+        let current=true;
+        const stale=trial.pick(70,50,3,false,()=>current);
+        frame();
+        current=false;
+        if (await stale!==-1 || trial.clipStats().asyncHoverReads!==3) throw Error('Stale hover');
         let checks = 0;
         for (const [mode, palette] of Object.entries({
           elevation: ['0000ff', '00ffff', '00ff00', 'ffff00', 'ff0000'],
@@ -234,6 +317,8 @@ const photoCode = ts.transpileModule(
           if (trial.setArea(area(mode), length, width) !== count || (await stale) !== -1)
             throw Error('Stale pick or count');
           const subset = trial.subset(points);
+          if (subset.some((p,i)=>points[trial.originalIndex(i)]!==p) || trial.originalIndex(count)!==-1)
+            throw Error('Original slot mismatch');
           if (subset.length !== count || (index >= 0 && subset[index] !== points[3]))
             throw Error('Wrong photo identity');
           const selected = trial.pick(70, 50, 3);
@@ -243,6 +328,7 @@ const photoCode = ts.transpileModule(
           picks++;
           const expected = count <= 3 ? count : points.length;
           if (trial.clipStats().submittedPoints !== expected) throw Error('Wrong submission size');
+          if (!count && !trial.clipStats().emptyFrames) throw Error('Empty crop was processed');
           if (count === 2) {
             trial.setSource(2);
             trial.setGroundLimit(1.5);
@@ -288,31 +374,202 @@ const photoCode = ts.transpileModule(
           picks++;
         }
         const stats = trial.clipStats();
+        if (stats.stagingBytesReleased!==points.length*15 || !data.colors.length) throw Error('Staging ownership');
         if (stats.uploads !== uploads || stats.clipChanges !== 5 || stats.previews !== 2 || indices !== 6 || stats.indexUploads !== indices)
           throw Error('Buffer counters');
+        const cyan = x => {
+          const pixel=new Uint8Array(4);
+          gl.readPixels(x,50,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+          return pixel[0]===0 && pixel[1]===255 && pixel[2]===255;
+        };
+        frame();
+        const beforeBatch=trial.clipStats();
+        trial.setArea(area('radius'),40,20);
+        trial.setSelection([4,1,0,99]);
+        const selectedPick=trial.pick(70,50,3);
+        const batch=trial.clipStats();
+        if (batch.renderRequests!==beforeBatch.renderRequests+1 || batch.mergedRequests!==beforeBatch.mergedRequests+2)
+          throw Error('Expected one request for crop, selection and pick');
+        frame();
+        if (!cyan(70) || cyan(30) || cyan(10) || (await selectedPick)!==1) throw Error('Lasso crop or ID');
+        picks++;
+        trial.setSelection([4,1,0,99]);
+        if (trial.clipStats().renderRequests!==batch.renderRequests) throw Error('Duplicate selection redraw');
+        trial.setAppearance('rgb',50);
+        frame();
+        if (!cyan(70) || trial.clipStats().selectionUploads!==1) throw Error('Lasso reuse');
+        trial.setSelection([2]);
+        frame();
+        if (!cyan(30) || cyan(70)) throw Error('Lasso refinement');
+        trial.setSelection([]);
+        frame();
+        if (cyan(30) || lit()!=='30,70') throw Error('Lasso cleared crop');
+        trial.setArea(area('all'),0,0);
+        trial.setSelection([6]);
+        frame();
+        if (cyan(70)) throw Error('Occluded lasso point visible');
+        trial.setHeightRange([0,0]);
+        frame();
+        if (!cyan(70)) throw Error('Filtered lasso depth');
+        trial.setSelection([]);
+        trial.setHeightRange();
+        trial.setAppearance('rgb',100);
+        trial.setSource(2);
+        const subsetCloud={east:0,north:0,lat:0,base:0,up:0,result:{points:points.map((p,i)=>({
+          lon:i*.4,lat:0,alt:0,sourceCluster:p.attributes.cloudSource-1
+        }))}};
+        if (!trial.setAlignment(subsetCloud,p=>({...p,z:p.z+.2}))) throw Error('Preview unavailable');
+        const shifted=trial.pick(80,50,3);
+        frame();
+        if ((await shifted)!==3 || lit()!=='') throw Error('Preview pick mismatch');
+        picks++;
+        for (const original of [true,false,true,false]) {
+          trial.compareAlignment(original);
+          frame();
+          if (lit()!==(original?'30,70':'')) throw Error('Comparison failed');
+        }
+        if (trial.clipStats().alignmentUploads!==1) throw Error('Repeated alignment transfer');
+        trial.setAlignment();
+        frame();
+        if (lit()!=='30,70') throw Error('Alignment reset');
+        if (fail || ready !== 1 || uploads !== 5) throw Error('Unexpected reload');
+        const ext=gl.getExtension('WEBGL_lose_context');
+        if (!ext) throw Error('Cannot exercise context loss');
+        const pendingPick=trial.pick(30,50,3);
+        frame();
+        const restored=new Promise((resolve,reject)=>{
+          const timer=setTimeout(()=>reject(Error('Restore timed out')),5000);
+          canvas.addEventListener('webglcontextlost',event=>{
+            event.preventDefault(); // simulate the canvas owner
+            setTimeout(()=>ext.restoreContext(),100);
+          },{once:true});
+          canvas.addEventListener('webglcontextrestored',()=>{
+            clearTimeout(timer); resolve();
+          },{once:true});
+        });
+        ext.loseContext();
+        await restored;
+        if (await pendingPick!==-1) throw Error('Outstanding pick survived loss');
+        fbo=createTarget();
+        frame();
+        const recovered=trial.clipStats();
+        if (fail || ready!==1 || recovered.contextLosses!==1 || recovered.contextRecoveries!==1 ||
+            recovered.uploads!==8 || lit()!=='30,70') throw Error('Recovery mismatch '+JSON.stringify(recovered));
         trial.destroy();
-        if (fail || ready !== 1 || uploads !== 4) throw Error('Unexpected reload');
-        return { checks, picks, uploads, indices, ready, renderer: gl.getParameter(gl.RENDERER) };
+        const result={ checks, picks, uploads, indices, ready, renderer: gl.getParameter(gl.RENDERER) };
+        const n=32768, positions=new Float32Array(n*3);
+        for (let i=0;i<n;i++) positions[i*3]=4;
+        positions[4096*3]=-.4;
+        positions[24576*3]=.4;
+        ctx.camera.viewMatrix=identity.slice();
+        const large=api.startTrial(node,view,{
+          positions,origin:new Float64Array(3),colors:new Uint8Array(n*3).fill(255),
+          metrics:new Float32Array(n*4),indices:Uint32Array.from({length:n},(_,i)=>i)
+        },3,()=>{},()=>{fail=true});
+        large.setAppearance('rgb',50);
+        const hit=large.pick(70,50,3,true);
+        frame();
+        const statsLarge=large.clipStats();
+        if (await hit!==24576 || lit()!=='30,70' || statsLarge.submittedPoints!==4096 ||
+            statsLarge.culledPoints!==28672 || statsLarge.pointPasses!==6) throw Error('Culled ID or color mismatch');
+        large.setAppearance('mono',100);
+        const cachedPick=large.pick(30,50,3,true);
+        frame();
+        const cached=large.clipStats();
+        if (await cachedPick!==4096 || lit()!=='30,70' || cached.boundsTests!==0 ||
+            cached.visibilityCacheHits!==1 || cached.visibilityCacheMisses!==1 ||
+            cached.submittedPoints!==4096 || cached.uploads!==statsLarge.uploads)
+          throw Error('Cached visibility changed picking or draw ranges');
+        // Restore normal mode after picking, then disturb host-owned state.
+        frame();
+        const beforeReuse=large.clipStats();
+        gl.useProgram(null);
+        gl.disable(gl.DEPTH_TEST);
+        gl.enable(gl.BLEND);
+        frame();
+        const reused=large.clipStats();
+        if (lit()!=='30,70' || reused.uniformWrites!==beforeReuse.uniformWrites ||
+            reused.uniformSkips-beforeReuse.uniformSkips!==11 || !gl.isEnabled(gl.DEPTH_TEST) ||
+            gl.isEnabled(gl.BLEND)) throw Error('Program uniform reuse or host state mismatch');
+        ctx.camera.viewMatrix[12]=-4;
+        frame();
+        if (large.clipStats().visibilityCacheMisses!==2 || lit()!=='50' || large.clipStats().culledPoints!==0) throw Error('Camera return mismatch');
+        ctx.camera.viewMatrix[12]=10;
+        frame();
+        if (lit()!=='' || large.clipStats().submittedPoints!==0 || fail) throw Error('Offscreen mismatch');
+        const profile=large.beginProfile();
+        view.stationary=false;
+        frame();
+        frame();
+        view.stationary=true;
+        frame();
+        profile.stop();
+        frame();
+        if (profile.report().cpuSubmitMs.samples!==2) throw Error('Motion profiler lifecycle');
+        large.destroy();
+        ctx.camera.viewMatrix=identity.slice();
+        // Each former 2,048-slot block mixes visible and off-screen locations.
+        const rows=Array.from({length:65536},(_,i)=>({
+          lon:i===32768 ? .4 : i%32<8 ? 0 : 4,lat:0,alt:0,rawLon:0,rawLat:0,r:255,g:255,b:255
+        }));
+        const cloudData={result:{points:rows,computedImageLocation:{lon:0,lat:0}},
+          lon:0,lat:0,base:0,east:0,north:0,up:0,basis:{sinB:0,cosB:1},distance:()=>0};
+        const ordered=api.trialBuffers([],rows.length,0,(src,dest)=>{dest.set(src);return true},cloudData);
+        const spatial=api.startTrial(node,view,ordered,3,()=>{},()=>{fail=true});
+        const spatialHit=spatial.pick(70,50,3,true);
+        frame();
+        const grouped=spatial.clipStats();
+        if (await spatialHit!==32768 || lit()!=='50,70' || !grouped.spatialOrder ||
+            grouped.culledPoints!==49152 || fail) throw Error('Spatial grouping mismatch '+JSON.stringify(grouped));
+        spatial.setArea({mode:'radius',radius:50000},0,0);
+        const cropped=spatial.pick(70,50,3,true);
+        frame();
+        if (await cropped!==8192 || spatial.originalIndex(8192)!==32768 ||
+            spatial.clipStats().submittedPoints!==16384) throw Error('Spatial crop ID mismatch');
+        const beforeIsolation=spatial.clipStats().uploads;
+        const obsoletePick=spatial.pick(50,50,3);
+        if (!spatial.setSelectionFocus([32769]) || await obsoletePick!==-1 ||
+            spatial.setSelectionFocus([9]) || spatial.setSelectionFocus([0])) throw Error('Invalid selection accepted');
+        const isolatedPick=spatial.pick(70,50,3,true);
+        frame();
+        if (await isolatedPick!==8192 || lit()!=='70' || spatial.clipStats().focusedPoints!==1 ||
+            spatial.clipStats().submittedPoints!==1) throw Error('Selection identity mismatch');
+        spatial.setSelectionFocus([]);
+        frame();
+        if (lit()!=='' || spatial.clipStats().submittedPoints!==0) throw Error('Empty selection leaked');
+        spatial.setSelectionFocus([1]);
+        frame();
+        if (lit()!=='50') throw Error('Selection refinement failed');
+        spatial.setPhotoIndices();
+        frame();
+        if (lit()!=='50,70' || spatial.clipStats().focusedPoints!==null ||
+            spatial.clipStats().uploads!==beforeIsolation) throw Error('Selection reset rebuilt cloud');
+        spatial.destroy();
+        return {...result,culledPoints:statsLarge.culledPoints,groupedCulled:grouped.culledPoints};
       }, code),
     );
     console.log(await page.evaluate((source) => {
       const api = {};
       new Function('exports', source)(api);
-      const sizes = [];
+      const sizes = [], cropBytes = [];
       for (const version of ['webgl', 'webgl2']) {
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = 33;
         const gl = canvas.getContext(version, { antialias: false });
-        let transfers=0;
+        let transfers=0, bytes=0, element;
         const upload=gl.bufferData.bind(gl);
-        gl.bufferData=(...args)=>{transfers++;upload(...args)};
+        gl.bufferData=(...args)=>{if (args[0]===gl.ELEMENT_ARRAY_BUFFER) element=gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING);
+          transfers++;bytes+=args[1].byteLength;upload(...args)};
         const view = {addCustomRenderer(r) { this.renderer = r; }};
         const appearance = {colorMode:'rgb', baseAltitude:0, nudgeZ:0, groundMode:false};
+        let conversions=0, order=[0,1], resident;
         const owner = new api.PointCloudViewerRenderer({
-          toEnu: x => [x,0,0], readAppearance:()=>appearance, groundHeightMeters:1.5,
+          readResident:()=>({points:resident,originalIndex:i=>order[i]}),
+          toEnu: (x,y,z,lng) => {conversions++;return [x-lng,0,0]}, readAppearance:()=>appearance, groundHeightMeters:1.5,
           readPixelRatio:()=>3, readOpaquePass:()=>1, warn:console.warn,
         });
         const rows = [{rawLon:0,alt:2,r:18,g:52,b:86},{rawLon:0.5,alt:0,r:7,g:8,b:9}];
+        resident=rows;
         owner.attach(view,rows);
         const renderer = view.renderer;
         renderer.onAdd(view,{lng:0,lat:0,alt:0},gl);
@@ -328,6 +585,12 @@ const photoCode = ts.transpileModule(
             throw Error(version+' photo buffer '+size+' pixel '+pixel);
           sizes.push(size);
         }
+        verify(8,[18,52,86,242]);
+        const initialTransfers=transfers;
+        if (renderer._aLassoLoc!==-1 || renderer._lassoBuffer) throw Error('Unused lasso allocation');
+        owner.updateLasso([0,1]);
+        owner.updateLasso([]);
+        if (transfers!==initialTransfers) throw Error('Unused selection upload');
         verify(8,[18,52,86,242]);
         rows[1].r=7.25;
         owner.updateColors();
@@ -361,19 +624,169 @@ const photoCode = ts.transpileModule(
         verify(32,[0,0,0,0]);
         appearance.groundMode=false;
         appearance.colorMode='rgb';
+        owner.updateColors();
+        const host=gl.createBuffer();
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,host);
+        const crop=(ids,expected)=>{
+          order=ids;
+          const before=bytes;
+          renderer.updatePoints(order.map(i=>resident[i]));
+          if (bytes-before!==expected) throw Error('Crop bytes '+(bytes-before)+' expected '+expected);
+          if (gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING)!==host) throw Error('Upload binding');
+        };
+        crop([0],2);
+        verify(32,[18,52,86,242]);
+        if (gl.isBuffer(elevationBuffer)) throw Error('Stale elevation after filter');
+        crop([1],2);
+        verify(32,[0,0,0,0]);
+        if (owner.photoHover(16.5,16.5,33,33,2)!==-1) throw Error('Hidden hover');
+        crop([1,0],4);
+        verify(32,[18,52,86,242]);
+        if (owner.photoHover(16.5,16.5,33,33,2)!==1 || conversions!==2) throw Error('Crop identity');
+        if (gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING)!==host) throw Error('Draw binding');
+        owner.setPhotoFocus(new Set([rows[1]]));
+        verify(32,[0,0,0,0]);
+        owner.setPhotoFocus();
+        verify(32,[18,52,86,242]);
+        crop([],0);
+        verify(32,[0,0,0,0]);
+        crop([0,1],0);
+        verify(32,[18,52,86,242]);
+        const ref={lng:0.25,lat:0,alt:0};
+        renderer.onReference(view,ref);
+        if (conversions!==4 || renderer._hoverPositions[0]!==-0.25) throw Error('Reference change');
+        ref.lng=0;
+        renderer.onReference(view,ref);
+        if (conversions!==6 || renderer._hoverPositions[0]!==0) throw Error('Mutable reference');
+        order=[0];
+        renderer.updatePoints([{...rows[0],rawLon:-0.5}]);
+        if (conversions!==7 || renderer._hoverPositions[0]!==-0.5) throw Error('Stale point');
+        resident=rows.slice();
         renderer.updatePoints(rows.slice(0,1));
-        verify(4,[18,52,86,242]);
-        if (gl.isBuffer(elevationBuffer)) throw Error('Stale elevation after crop');
+        if (conversions!==9 || renderer._hoverPositions[0]!==0) throw Error('Cloud replacement');
+        if (!owner.setPhotoOffset({source:0,shift:-2}) || renderer._hoverPositions[2]!==-2)
+          throw Error('Alignment change');
+        crop([0],2);
+        if (conversions!==11 || renderer._hoverPositions[2]!==-2) throw Error('Shifted crop');
+        owner.setPhotoOffset();
+        if (conversions!==13 || renderer._hoverPositions[2]!==0) throw Error('Alignment reset');
+        // Use the same point counts as the dense-cloud example. The last point
+        // alone hits the center pixel, requiring a true 32-bit vertex index.
+        resident=Array.from({length:257419},(_,i)=>({...rows[0],rawLon:i===257418?0:2}));
+        renderer.updatePoints(resident);
+        appearance.colorMode='elevation';
+        owner.updateColors(true);
+        const warmBytes=bytes;
+        for (const count of [16827,6882]) {
+          const before=bytes;
+          crop(Array.from({length:count},(_,i)=>resident.length-count+i),4*count);
+          cropBytes.push(bytes-before);
+          appearance.colorMode='rgb';
+          owner.updateColors(true);
+          verify(resident.length*4,[18,52,86,242]);
+          appearance.colorMode='elevation';
+          owner.updateColors(true);
+          verify(resident.length*4,[0,255,51,242]);
+        }
+        renderer.updatePoints(resident);
+        if (bytes-warmBytes!==4*(16827+6882)) throw Error('All or palette reupload');
+        appearance.colorMode='rgb';
+        owner.updateColors(true);
         const lastRGB=renderer._colorBuffer;
         appearance.colorMode='elevation';
         owner.updateColors(true);
-        verify(4,[0,255,51,242]);
+        verify(resident.length*4,[0,255,51,242]);
         const lastElevation=renderer._colorBuffer;
+        if (version==='webgl') {
+          const extension=gl.getExtension.bind(gl);
+          gl.getExtension=name=>name==='OES_element_index_uint'?null:extension(name);
+          crop([257418],16);
+          verify(4,[0,255,51,242]);
+        }
+        const shaders=gl.getAttachedShaders(renderer._program);
         renderer.onRemove(view,gl);
+        gl.useProgram(null);
+        if (shaders.some(shader=>gl.isShader(shader))) throw Error('Photo shader cleanup');
+        if (!element || gl.isBuffer(element)) throw Error('Crop index cleanup');
+        gl.deleteBuffer(host);
         if (gl.isBuffer(lastRGB) || gl.isBuffer(lastElevation)) throw Error('Palette cleanup');
       }
-      return {photoBufferBytes:sizes};
+      return {photoBufferBytes:sizes,cropBytes};
     }, photoCode));
+    const measurementCode=ts.transpileModule(
+      fs.readFileSync(__dirname+'/../src/features/point-cloud/MeasurementViewerRenderer.ts','utf8'),
+      {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText;
+    console.log(await page.evaluate(([cloudCode,measureCode])=>{
+      const api={};
+      for (const source of [cloudCode,measureCode]) new Function('exports',source)(api);
+      for (const version of ['webgl','webgl2']) {
+        const canvas=document.createElement('canvas');
+        canvas.width=canvas.height=128;
+        const gl=canvas.getContext(version,{antialias:false});
+        const identity=Array.from({length:16},(_,i)=>+(i%5===0));
+        const view=identity.slice();
+        view[5]=view[10]=0;view[9]=1/12;
+        const rows=[-.5,.5].map(rawLon=>({rawLon,rawLat:0,alt:6,r:255,g:0,b:0,sourceCluster:0}));
+        const deps={toEnu:(x,y,z)=>[x,y,z],readPixelRatio:()=>1,warn:console.warn};
+        const viewer={resize(){},addCustomRenderer(r){this.current=r;r.onAdd(this,{lng:0,lat:0,alt:0},gl)}};
+        const cloud=new api.PointCloudViewerRenderer({...deps,readDisplay:()=>({size:3}),readOpaquePass:()=>1,groundHeightMeters:1.5,
+          readAppearance:()=>({colorMode:'rgb',baseAltitude:0,nudgeZ:0,groundMode:false})});
+        cloud.attach(viewer,rows);
+        const dots=viewer.current, label={style:{}};
+        const measure=new api.MeasurementViewerRenderer({...deps,readPoints:()=>rows,readLabel:()=>label,
+          readCanvas:()=>({clientWidth:128,clientHeight:128}),readPhotoShift:()=>cloud.photoVerticalShift});
+        measure.sync(viewer);
+        const pixel=(x,y)=>{
+          const rgba=new Uint8Array(4);
+          gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
+          return rgba;
+        };
+        function check(y){
+          gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+          dots.render(gl,view,identity);
+          if (!pixel(32,y)[0] || !pixel(96,y)[0]) throw Error(version+' cloud position');
+          viewer.current.render(gl,view,identity);
+          if (!pixel(32,y)[1] || !pixel(96,y)[2] || !(pixel(64,y)[0] || pixel(64,y-1)[0]) ||
+              label.style.top!==(128-y)+'px' || pixel(32,128-y)[1] || gl.getError())
+            throw Error(version+' measurement alignment '+label.style.top);
+        }
+        check(96);
+        if (!cloud.setPhotoOffset({source:0,shift:-12})) throw Error('Alignment unavailable');
+        check(32);
+        cloud.setPhotoOffset(undefined);
+        check(96);
+        viewer.current.onRemove(viewer,gl);
+        // Exercise the real HTML label over short and long projected lines.
+        const box=document.createElement('div');
+        box.style.cssText='position:fixed;left:0;top:0;width:400px;height:300px';
+        const tag=document.createElement('div');
+        tag.style.cssText='position:absolute;transform:translate(-50%,-50%);font:bold 11px Arial;border:1px solid;pointer-events:none';
+        tag.innerText='4.66m\nSlope: 1.1%';
+        box.appendChild(tag);
+        document.body.appendChild(box);
+        const overlay=new api.MeasurementViewerRenderer({...deps,readPoints:()=>rows,readLabel:()=>tag,readCanvas:()=>box});
+        overlay.sync(viewer);
+        for (const [span,y,font,leader] of [[20,150,11,true],[52,8,11,true],[100,292,12,false],[200,150,13,false]]){
+          const matrix=identity.slice();
+          matrix[0]=span/200;matrix[10]=0;matrix[13]=1-y/150;
+          viewer.current.render(gl,matrix,identity);
+          const rect=tag.getBoundingClientRect();
+          if (!rect.width || rect.left<5 || rect.right>395 || rect.top<5 || rect.bottom>295 ||
+              tag.style.fontSize!==font+'px' || !tag.querySelector('span') ||
+              (tag.querySelector('span').style.display==='block')!==leader)
+            throw Error('Adaptive label layout '+span);
+          for (const x of [200-span/2,200+span/2]) {
+            if (x>=rect.left-8 && x<=rect.right+8 && y>=rect.top-8 && y<=rect.bottom+8)
+              throw Error('Endpoint hidden by label');
+          }
+          tag.innerText='4.66m\nSlope: 1.1%';
+        }
+        viewer.current.onRemove(viewer,gl);
+        box.remove();
+        dots.onRemove(viewer,gl);
+      }
+      return {measurementAlignmentChecks:6,measurementLayoutChecks:8};
+    },[photoCode,measurementCode]));
   } finally {
     await browser.close();
   }

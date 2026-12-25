@@ -5,13 +5,34 @@ import * as Icons from '../../components/Icons';
 import type { InfoBoxProps } from '../../components/types';
 import { cloudMeasurePanelStyle, cloudToolToggleStyle, cloudMeasureHeadingStyle, cloudToolIconStyle, cloudMeasureTrackStyle, cloudMeasureThumbStyle, cloudToolHelpStyle, cloudToolNextStepStyle, cloudToolClearStyle, cloudLassoPanelStyle, cloudLassoHeadingStyle, cloudLassoTrackStyle, cloudLassoThumbStyle, cloudSightPanelStyle, cloudSightHeadingStyle, cloudSightTrackStyle, cloudSightThumbStyle, cloudViewshedPanelStyle, cloudViewshedHeadingStyle, cloudViewshedTrackStyle, cloudViewshedThumbStyle } from '../../styles/pointCloudTools';
 
-export type PointCloudMeasureToolsProps = Pick<InfoBoxProps, 'isMeasureMode' | 'measurePoints' | 'onToggleMeasureMode' | 'onClearMeasurement'>;
+export type PointCloudMeasureToolsProps = Pick<InfoBoxProps, 'isMeasureMode' | 'measurePoints' | 'measurementUnit' | 'measurementRows' | 'measurementEdit' | 'onMeasurementAction' | 'onMeasurementUnit' | 'onToggleMeasureMode' | 'onClearMeasurement'>;
+
+function CopyMeasurement({ text }: { text: string }) {
+  const { owned } = useWidgetLocale();
+  const [status, setStatus] = React.useState<'idle' | 'copied' | 'manual'>('idle');
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus('copied');
+    } catch { setStatus('manual'); }
+  };
+  return <>
+    <button type="button" className="mly-text-action" onClick={copy} style={{ width: '100%', color: 'inherit' }}>
+      <span aria-live="polite">{owned(status === 'copied' ? 'Copied' : 'Copy')}</span>
+    </button>
+    {status === 'manual' && <textarea aria-label={owned('Measurement')} readOnly value={text}
+      onFocus={e => e.currentTarget.select()} style={{ width: '100%' }} />}
+  </>;
+}
 
 /** Show the supplied measurement progress and forward toggle/clear actions; no distances are calculated here.
  * InfoBox retains the point-cloud visibility guard. No tool state or event subscriptions are owned here.
  */
-export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ isMeasureMode, measurePoints, onToggleMeasureMode, onClearMeasurement }) => {
+export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ isMeasureMode, measurePoints, measurementEdit, onMeasurementAction, measurementRows, measurementUnit, onMeasurementUnit, onToggleMeasureMode, onClearMeasurement }) => {
   const { t, owned } = useWidgetLocale();
+  const summary = [owned('Approximate measurements from reconstructed points.'),
+    ...(measurementRows ?? []).map(([name, value]) => owned(name) + '  ' + value)].join('\n');
+  const kept = measurementEdit?.distances ?? [];
   const pointCount = measurePoints?.length ?? 0;
   return (
 <div
@@ -41,10 +62,77 @@ export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ 
 
               {isMeasureMode && (
                 <div style={cloudToolHelpStyle}>
-                  {pointCount < 2 && (
+                  {measurementEdit?.endpoint !== undefined && (
                     <div role="status" style={cloudToolNextStepStyle}>
-                      {owned(pointCount === 0 ? 'Select the first cloud point on the map.' : 'Select the second cloud point on the map.')}
+                      {owned(measurementEdit.endpoint === 0 ? 'Pick a new start point.' : 'Pick a new end point.')}
                     </div>
+                  )}
+                  {measurementEdit?.endpoint === undefined && pointCount < 2 && (
+                    <div role="status" style={cloudToolNextStepStyle}>
+                      {owned(pointCount === 0 ? 'Select the first cloud point.' : 'Select the second cloud point.')}
+                    </div>
+                  )}
+                  {onMeasurementAction && (pointCount > 0 || measurementEdit?.canUndo) && (
+                    <div style={{ display: 'grid', gap: 4, marginBlock: 5 }}>
+                      {([0, 1] as const).slice(0, pointCount).map(index => {
+                        const active = measurementEdit?.endpoint === index;
+                        return <button key={index} type="button" className="mly-text-action mly-coverage-action"
+                          aria-pressed={active} onClick={() => onMeasurementAction(index)}
+                          style={{ whiteSpace: 'normal', minWidth: 0 }}>
+                          <span aria-hidden="true" style={{ color: index ? '#ff56ff' : '#00ffff' }}>● </span>
+                          {owned(active ? 'Cancel edit' : index ? 'Edit end' : 'Edit start')}
+                        </button>;
+                      })}
+                      {measurementEdit?.canUndo && <button type="button" className="mly-text-action mly-coverage-action"
+                        onClick={() => onMeasurementAction('undo')}>{owned('Undo')}</button>}
+                    </div>
+                  )}
+                  {onMeasurementAction && pointCount === 2 &&
+                    <button type="button" className="mly-text-action mly-coverage-action"
+                      disabled={kept.length >= 20} style={{ width: '100%', whiteSpace: 'normal' }}
+                      onClick={() => onMeasurementAction('keep')}>{owned('Keep')}</button>}
+                  {onMeasurementAction && kept.length > 0 && (
+                    <details style={{ marginBlock: 5 }}>
+                      <summary style={{ cursor: 'pointer' }}>{owned('Kept')} · {kept.length}/20</summary>
+                      <small>{owned('Cleared when Measure closes.')}</small>
+                      {pointCount === 1 && <small>{owned('Finish or clear the current pick to open a pair.')}</small>}
+                      <div style={{ maxHeight: 168, overflowY: 'auto' }}>
+                        {kept.map((distance, index) => (
+                          <div key={index} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2 }}>
+                            <button type="button" className="mly-text-action mly-coverage-action"
+                              style={{ flex: '1 1 48px', minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+                              disabled={pointCount === 1} title={owned('Open measurement')}
+                              onClick={() => onMeasurementAction({open: index})}>
+                              <bdi>#{index + 1} · {distance}</bdi>
+                            </button>
+                            <button type="button" className="mly-text-action" style={{ minHeight: 26, minWidth: 24 }}
+                              aria-label={owned('Remove measurement') + ' ' + (index + 1)}
+                              onClick={() => onMeasurementAction({remove: index})}>×</button>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                  {measurementRows && (
+                    <details style={{ textAlign: 'start', fontVariantNumeric: 'tabular-nums' }}>
+                      <summary style={{ cursor: 'pointer' }}>{owned('Details')}</summary>
+                      <label style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
+                        {owned('Units')}
+                        <select value={measurementUnit} onChange={e => onMeasurementUnit?.(e.currentTarget.value === 'ft' ? 'ft' : 'm')}>
+                          <option value="m">m</option>
+                          <option value="ft">ft</option>
+                        </select>
+                      </label>
+                      <dl style={{ margin: '6px 0' }}>
+                        {measurementRows.map(([name, value]) => (
+                          <div key={name} style={{ display: 'flex', flexWrap: 'wrap', gap: '0 4px', justifyContent: 'space-between', marginBottom: 4 }}>
+                            <dt>{owned(name)}</dt>
+                            <dd dir="ltr" style={{ margin: 0, marginInlineStart: 'auto', fontWeight: 600 }}>{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <CopyMeasurement key={summary} text={summary} />
+                    </details>
                   )}
                   {pointCount > 0 && (
                     <button className="mly-text-action"

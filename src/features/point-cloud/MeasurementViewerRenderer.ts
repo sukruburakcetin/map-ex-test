@@ -4,6 +4,91 @@
 export interface MeasurementPoint { mapLon: number; mapLat: number; mapZ: number; rawLon: number; rawLat: number; alt: number; }
 export interface MeasurementReference { lng: number; lat: number; alt: number; }
 export interface MeasurementLabel { innerText: string; style: { display: string; left: string; top: string }; }
+type ScreenPoint={x:number;y:number};
+
+/** CSS pixels. Keep a small dead band around zoom thresholds. */
+export function measurementTier(distance:number, previous=-1) {
+  const thresholds=[30,80,160];
+  if (previous>=0 && distance>=(thresholds[previous-1] ?? 0)-4 &&
+      distance<(thresholds[previous] ?? Infinity)+4) return previous;
+  return distance<30 ? 0 : distance<80 ? 1 : distance<160 ? 2 : 3;
+}
+
+export function measurementLayout(a:ScreenPoint,b:ScreenPoint,width:number,height:number,
+  labelWidth:number,labelHeight:number,tier:number,previous=-1) {
+  const dx=b.x-a.x,dy=b.y-a.y,distance=Math.hypot(dx,dy);
+  const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+  const w=labelWidth/2,h=labelHeight/2,margin=6;
+  if (width<2*(w+margin) || height<2*(h+margin)) return;
+  const nx=distance ? -dy/distance : 0,ny=distance ? dx/distance : 1;
+  const extent=w*Math.abs(nx)+h*Math.abs(ny);
+  const gap=tier===0 ? 32 : tier===1 ? 24 : 14;
+  let best: {x:number;y:number;side:number;score:number}|undefined;
+  // Try both sides of the projected line and the four compass directions.
+  // Short measurements also need room for both eight-pixel marker radii.
+  const consider=(side:number,ox:number,oy:number)=>{
+    const x=Math.max(w+margin,Math.min(width-w-margin,mx+ox));
+    const y=Math.max(h+margin,Math.min(height-h-margin,my+oy));
+    if ((Math.abs(x-a.x)<w+11 && Math.abs(y-a.y)<h+11) ||
+        (Math.abs(x-b.x)<w+11 && Math.abs(y-b.y)<h+11)) return;
+    const clearance=Math.abs((x-mx)*nx+(y-my)*ny)-extent;
+    const score=Math.hypot(x-mx,y-my)+(clearance<5 ? 200 : 0)+
+      (y>my ? 10 : 0)+(side===previous ? -8 : 0);
+    if (!best || score<best.score) best={x,y,side,score};
+  };
+  consider(0,0,-h-gap);
+  consider(1,0,h+gap);
+  consider(2,w+gap,0);
+  consider(3,-w-gap,0);
+  consider(4,nx*(extent+gap),ny*(extent+gap));
+  consider(5,-nx*(extent+gap),-ny*(extent+gap));
+  if (!best) return;
+  const x=mx-best.x,y=my-best.y;
+  const scale=1/Math.max(Math.abs(x)/w,Math.abs(y)/h);
+  const length=Math.hypot(x,y)*(1-scale);
+  return {x:best.x,y:best.y,side:best.side,angle:Math.atan2(y,x),
+    startX:x*scale,startY:y*scale,leader:tier<2 ? Math.max(0,length-(distance<22?10:2)) : 0};
+}
+
+/** One layout owner per viewer registration. Measure the DOM only on text/size changes. */
+function measurementCallout() {
+  let tier=-1,side=-1,width=0,height=0,text:string|null=null;
+  let leader:HTMLSpanElement|undefined;
+  return (label:HTMLDivElement,a:ScreenPoint,b:ScreenPoint,canvas:{clientWidth:number;clientHeight:number})=>{
+    const next=measurementTier(Math.hypot(a.x-b.x,a.y-b.y),tier);
+    const changed=leader?.parentElement!==label;
+    if (changed) {
+      leader=label.ownerDocument.createElement('span');
+      leader.setAttribute('aria-hidden','true');
+      leader.style.cssText='position:absolute;height:1px;background:#ffe85c;box-shadow:0 0 2px #161616;transform-origin:left center;pointer-events:none';
+      label.appendChild(leader);
+      side=-1;
+    }
+    label.style.display='block';
+    if (changed || next!==tier || label.textContent!==text || !width || !height) {
+      tier=next;
+      text=label.textContent;
+      label.style.width='max-content';
+      label.style.whiteSpace='pre';
+      label.style.fontSize=(tier===3?13:tier===2?12:11)+'px';
+      label.style.lineHeight='1.3';
+      label.style.padding=tier===0?'2px 5px':tier===1?'3px 6px':'4px 8px';
+      width=label.offsetWidth;
+      height=label.offsetHeight;
+    }
+    const placement=measurementLayout(a,b,canvas.clientWidth,canvas.clientHeight,width,height,tier,side);
+    if (!placement || !leader) { label.style.display='none'; return; }
+    side=placement.side;
+    label.style.left=placement.x+'px';
+    label.style.top=placement.y+'px';
+    leader.style.display=placement.leader ? 'block' : 'none';
+    leader.style.left='calc(50% + '+placement.startX+'px)';
+    leader.style.top='calc(50% + '+placement.startY+'px)';
+    leader.style.width=placement.leader+'px';
+    leader.style.transform='rotate('+placement.angle+'rad)';
+  };
+}
+
 type MeasurementGL = WebGLRenderingContext | WebGL2RenderingContext;
 export interface MeasurementRendererCallbacks {
   id: string; renderPass: number;
@@ -18,7 +103,9 @@ export interface MeasurementViewer {
   resize(): void;
 }
 export interface MeasurementViewerDependencies {
+  readKept?(): readonly MeasurementPoint[][];
   readPoints(): readonly MeasurementPoint[];
+  readPhotoShift?(): number;
   readLabel(): MeasurementLabel | null;
   readCanvas(): { clientWidth: number; clientHeight: number } | null;
   readPixelRatio(): number;
@@ -49,7 +136,7 @@ export class MeasurementViewerRenderer {
     if (this.viewer && this.viewer !== viewer) this.detach(false);
     if (!viewer) return;
     const points = this.dependencies.readPoints();
-    if (!points.length) { this.detach(); return; }
+    if (!points.length && !this.dependencies.readKept?.().length) { this.detach(); return; }
     if (!this.renderer) this.attach(viewer);
     else { this.renderer.updatePositions(points); viewer.resize(); }
   }
@@ -108,6 +195,8 @@ export class MeasurementViewerRenderer {
         `;
 
     const dependencies = this.dependencies;
+    const callout=measurementCallout();
+    let keptVertices = 0;
 
     const renderer: MeasurementRendererState = {
       id: "measurement-line-renderer",
@@ -168,6 +257,9 @@ export class MeasurementViewerRenderer {
         if (!gl || !this._positionBuffer || !this._colorBuffer || !this._currentReference) return;
 
         this._vertexCount = pts.length;
+        const kept = dependencies.readKept?.() ?? [];
+        keptVertices = kept.length * 2;
+        if (keptVertices) pts = [...pts, ...kept.flat()];
         if (pts.length === 0) return;
 
         const positions = new Float32Array(pts.length * 3);
@@ -209,10 +301,13 @@ export class MeasurementViewerRenderer {
       render(context: WebGLRenderingContext, viewMatrix: number[] | Float32Array, projectionMatrix: number[] | Float32Array) {
         const gl = context;
         const program = this._program;
-        if (!program || !this._positionBuffer || this._vertexCount === 0) return;
+        if (!program || !this._positionBuffer || (!this._vertexCount && !keptVertices)) return;
 
         gl.useProgram(program);
 
+        // Auto alignment may finish after either pick. Read the current shift
+        // on each photo draw so existing anchors also follow a reset or preview.
+        this._modelMatrix[14] = dependencies.readPhotoShift?.() ?? 0;
         gl.uniformMatrix4fv(this._uViewMatrixLoc, false, viewMatrix);
         gl.uniformMatrix4fv(this._uProjectionMatrixLoc, false, projectionMatrix);
         gl.uniformMatrix4fv(this._uModelMatrixLoc, false, this._modelMatrix);
@@ -234,7 +329,17 @@ export class MeasurementViewerRenderer {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
-        // 1. Draw the connecting yellow line (Only if 2 points exist)
+        // Independent segments share one draw. Only the active pair gets handles and text.
+        if (keptVertices) {
+          gl.uniform1f(this._uIsPointLoc, 0);
+          gl.lineWidth(1);
+          gl.drawArrays(gl.LINES, this._vertexCount, keptVertices);
+        }
+        if (!this._vertexCount) {
+          const label = dependencies.readLabel();
+          if (label) label.style.display = 'none';
+        }
+        // Draw the active line over retained segments.
         if (this._vertexCount === 2) {
           gl.uniform1f(this._uIsPointLoc, 0.0);
           gl.lineWidth(3.0);
@@ -271,33 +376,28 @@ export class MeasurementViewerRenderer {
             const enu1 = dependencies.toEnu(p1.rawLon, p1.rawLat, p1.alt, this._currentReference!.lng, this._currentReference!.lat, this._currentReference!.alt);
             const enu2 = dependencies.toEnu(p2.rawLon, p2.rawLat, p2.alt, this._currentReference!.lng, this._currentReference!.lat, this._currentReference!.alt);
 
-            const midX = (enu1[0] + enu2[0]) / 2;
-            const midY = (enu1[1] + enu2[1]) / 2;
-            const midZ = (enu1[2] + enu2[2]) / 2;
-
-            const vView = transform(viewMatrix, [midX, midY, midZ, 1.0]);
-            const vClip = transform(projectionMatrix, vView);
-
-            if (vClip[3] > 0) {
-              const ndcX = vClip[0] / vClip[3];
-              const ndcY = vClip[1] / vClip[3];
-
-              if (ndcX >= -1 && ndcX <= 1 && ndcY >= -1 && ndcY <= 1) {
-                const canvas = dependencies.readCanvas();
-                if (canvas) {
-                  const screenX = ((ndcX + 1) * canvas.clientWidth) / 2;
-                  const screenY = ((1 - ndcY) * canvas.clientHeight) / 2;
-
-                  label.style.left = `${screenX}px`;
-                  label.style.top = `${screenY}px`;
-                  label.style.display = "block";
-                }
-              } else {
-                label.style.display = "none";
-              }
-            } else {
-              label.style.display = "none";
-            }
+            const canvas=dependencies.readCanvas();
+            if (!canvas?.clientWidth || !canvas.clientHeight) { label.style.display='none'; return; }
+            const project=(x:number,y:number,z:number)=>{
+              const eye=transform(viewMatrix,[x,y,z+this._modelMatrix[14],1]);
+              const clip=transform(projectionMatrix,eye);
+              if (!(clip[3]>0)) return;
+              const u=clip[0]/clip[3],v=clip[1]/clip[3];
+              if (!(Math.abs(u)<=1 && Math.abs(v)<=1)) return;
+              return {x:(u+1)*canvas.clientWidth/2,y:(1-v)*canvas.clientHeight/2};
+            };
+            const mid=project((enu1[0]+enu2[0])/2,(enu1[1]+enu2[1])/2,(enu1[2]+enu2[2])/2);
+            const a=project(enu1[0],enu1[1],enu1[2]), b=project(enu2[0],enu2[1],enu2[2]);
+            if (!mid && !a && !b) { label.style.display='none'; return; }
+            if ('ownerDocument' in label) {
+              const anchor=(mid ?? a ?? b)!;
+              callout(label as HTMLDivElement,a ?? anchor,b ?? anchor,canvas);
+            } else if (mid) {
+              // Non-DOM hosts expose only the projected anchor.
+              label.style.left=mid.x+'px';
+              label.style.top=mid.y+'px';
+              label.style.display='block';
+            } else label.style.display='none';
           }
         } else if (label) {
           label.style.display = "none";
