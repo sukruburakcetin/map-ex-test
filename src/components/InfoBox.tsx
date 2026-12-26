@@ -1,5 +1,6 @@
 /** @jsx jsx */
 /** @jsxFrag React.Fragment */
+import { lassoModes } from '../features/point-cloud/lassoProjection';
 import { hasImageToolsContent } from './info-box/infoBoxVisibility';
 import { imageInformationCss } from '../styles/infoBox';
 import { ImageInformationSection, imageInformationPageLabels, type ImageInformationPage } from '../features/image-information/ImageInformationSection';
@@ -56,7 +57,7 @@ function MotionCheck({sample,cloudAuto,cloudGpu:gpu,changeCloudGpu}: Pick<InfoBo
     <label style={{display:'block',fontSize:'0.8em'}}>
       <input type="checkbox" checked={hidden} disabled={report===null}
         onChange={e=>{setHidden(e.target.checked);setReport('');}}/> {t('cloudGpuTrial')}
-    </label>}
+    </label>
     <small>{t('cloudBenchHelp')}</small>
     <button className="mly-text-action" type="button" style={{width:'100%'}} onClick={()=>{
       if(report===null)return stop();
@@ -110,33 +111,351 @@ function CloudHeightFilter({range,change,ground}: {
   </details></div>;
 }
 
-function LassoHeights({stats}: {stats: NonNullable<InfoBoxProps['lassoHeights']>}) {
-  const {t,formatLocale} = React.useContext(WidgetLocaleContext);
-  return <details style={{fontSize:11,paddingBlock:3}}>
-    <summary style={{cursor:'pointer'}}>{t('cloudStats')} · {stats.count.toLocaleString(formatLocale)}</summary>
-    <small>{t('cloudRelativeHeight')}</small>
-    {([['cloudLower',stats.min],['cloudAverage',stats.mean],['cloudUpper',stats.max]] as const).map(([key,value])=>
-      <div key={key} style={{display:'flex',justifyContent:'space-between',flexWrap:'wrap',gap:2}}>
-        <span>{t(key)}</span><bdi>{value.toLocaleString(formatLocale,{maximumFractionDigits:2})}</bdi>
-      </div>)}
+function SceneDraw({start,mode,visibleOnly,setVisibleOnly}: {visibleOnly:boolean;setVisibleOnly:(value:boolean)=>void;start:NonNullable<InfoBoxProps['onSceneLasso']>;
+    mode:NonNullable<InfoBoxProps['lassoOperation']>}) {
+  const {owned}=React.useContext(WidgetLocaleContext);
+  const [armed,setArmed]=React.useState(false);
+  React.useEffect(()=>{
+    if (armed) return start(mode,()=>setArmed(false),visibleOnly);
+  },[armed,start,mode,visibleOnly]);
+  return <React.Fragment>
+    <select aria-label={owned('Scene depth')} disabled={armed} value={visibleOnly?'visible':'through'}
+      onChange={e=>setVisibleOnly(e.currentTarget.value==='visible')}>
+      <option value="through">{owned('Through')}</option>
+      <option value="visible">{owned('Visible')}</option>
+    </select>
+    <button type="button" aria-pressed={armed} onClick={()=>setArmed(!armed)}
+      style={{borderInlineStart:'3px solid '+lassoModes[mode].color}}>
+      {owned(armed?'Cancel':'Draw in 3D')}
+    </button>
+  </React.Fragment>;
+}
+
+function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}: {
+  visible?:boolean;
+  tools:InfoBoxProps; depth:React.ReactNode; canIsolate:boolean; selectionIsolated:boolean;
+}) {
+  const {owned,t,presentation}=React.useContext(WidgetLocaleContext);
+  const exitRef=React.useRef<HTMLButtonElement>(null);
+  const [section,setSection]=React.useState('Select');
+  const [visibleOnly,setVisibleOnly]=React.useState(false);
+  const count=tools.lassoSelectionCount;
+  const sections=['Select'];
+  if (depth) sections.push('Depth');
+  if (tools.onRestoreHiddenPoints || tools.onHideLassoPoints || selectionIsolated || canIsolate || (count && tools.onDimLasso) ||
+      (tools.pointCloudLassoCount && tools.onFrameLasso)) sections.push('View');
+  if (count && tools.lassoHeights) sections.push('Inspect');
+  if (tools.lassoHistory?.length && tools.onLassoVisibility) sections.push('History');
+  if (count && tools.onExportLasso) sections.push('Export');
+  const active=sections.includes(section) ? section : 'Select';
+  React.useEffect(()=>{
+    if (section!==active) setSection(active);
+  },[active,section]);
+  const mode=count==null ? 'replace' : tools.lassoOperation ?? 'replace';
+  const next=lassoModes[mode];
+  const last=tools.lassoFeedback;
+  const redo=owned('Redo')+(tools.lassoRedoCount ? ' · '+tools.lassoRedoCount : '');
+  return <div className="mly-lasso-workspace">
+    <div className="mly-lasso-header" role="group" aria-label={t('uiLasso')}>
+      <button type="button" className="mly-lasso-exit" ref={exitRef} data-cloud-tool-toggle=""
+        title={t('uiToggleLassoPointSelection')} onClick={tools.onToggleLassoMode}>
+        ‹ {owned('Tools')}{count==null && ' · '+t('uiLasso')}
+      </button>
+      {count!=null && <strong role="status" aria-atomic="true" title={owned('Selected')}>
+        {t('uiLasso')} · {presentation.number(count)}
+      </strong>}
+      {(tools.hasLassoDrawing || count!=null || tools.onRedoLasso) &&
+        <div className="mly-lasso-actions">
+          <button type="button" aria-label={owned('Undo')} title={owned('Undo')}
+            disabled={!tools.onUndoLasso} onClick={tools.onUndoLasso}>↶</button>
+          <button type="button" aria-label={redo} title={redo}
+            disabled={!tools.onRedoLasso} onClick={tools.onRedoLasso}>↷</button>
+          <button type="button" aria-label={t('uiClear')} title={t('uiClear')}
+            disabled={!tools.onClearLasso} data-cloud-clear="" onClick={event=>{
+              if (!event.detail) exitRef.current?.focus({preventScroll:true});
+              tools.onClearLasso?.();
+            }}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M1 4h14M6 4V2h4v2M3 4l1 10h8l1-10M6.5 6v6M9.5 6v6"/>
+            </svg>
+          </button>
+        </div>}
+      {sections.length>1 && <select aria-label={owned('Lasso section')} value={active}
+        onChange={event=>{
+          if (tools.lassoDepthPicking) tools.onToggleLassoDepthPick?.();
+          setSection(event.currentTarget.value);
+        }}>
+        {sections.map(name=><option key={name} value={name}>{owned(name)}</option>)}
+      </select>}
+    </div>
+    <div className="mly-lasso-body" key={active}>
+      {active==='Select' && <React.Fragment>
+        {tools.onSceneLasso && tools.cloudDisplay?.target!=='scene' &&
+          <div role="group" aria-label={owned('Draw on')} style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:2}}>
+            {[false,true].map(scene=><button key={String(scene)} type="button"
+              aria-pressed={scene===!!tools.sceneLasso} onClick={()=>tools.onLassoSurface?.(scene)}
+              style={{paddingInline:1,background:scene===!!tools.sceneLasso?'#087451':undefined,
+                color:scene===!!tools.sceneLasso?'white':undefined}}>
+              {owned(scene?'Scene':'Photo')}
+            </button>)}
+          </div>}
+        {count==null && !tools.sceneLasso && <small>{owned('Draw around points in the photo.')}</small>}
+        {last && <div style={{borderInlineStart:'3px solid '+lassoModes[last.mode].color,paddingInlineStart:4}}>
+          {owned(lassoModes[last.mode].label)} · {presentation.number(last.before)} → {presentation.number(count ?? 0)}
+        </div>}
+        {count!=null && tools.onLassoOperation && <div role="group" aria-label={owned('Next lasso')}>
+          <div>{owned('Next lasso')} · <b>{owned(next.label)}</b></div>
+          <div className="mly-lasso-modes">
+            {(['replace','add','subtract','intersect'] as const).map(mode=>{
+              const {label,symbol,color}=lassoModes[mode];
+              const pressed=next===lassoModes[mode];
+              return <button key={mode} type="button" title={owned(label)} aria-label={owned(label)}
+                aria-pressed={pressed} onClick={()=>tools.onLassoOperation?.(mode)}
+                style={{background:pressed?color:'#122b27',color:pressed?'#102520':color}}>
+                {symbol}<span>{owned(label)}</span>
+              </button>;
+            })}
+          </div>
+        </div>}
+        {tools.sceneLasso && tools.onSceneLasso && visible &&
+          <SceneDraw key={mode} start={tools.onSceneLasso} mode={mode} visibleOnly={visibleOnly} setVisibleOnly={setVisibleOnly}/>}
+        {tools.lassoSelectionCount === 0 &&
+          <span role="status" style={{ fontSize: 10 }}>{owned("No points selected.")}</span>}
+        {!!tools.lassoSelectionCount && !tools.pointCloudLassoCount &&
+          <span role="status" style={{ fontSize: 10 }}>{owned("Photo points selected. Scene points are unavailable.")}</span>}
+      </React.Fragment>}
+      {active==='View' && <React.Fragment>
+        {tools.onHideLassoPoints && <button type="button" className="mly-text-action"
+          style={{whiteSpace:'normal',height:'auto',minHeight:30}} onClick={tools.onHideLassoPoints}>
+          {owned('Hide selected')}
+        </button>}
+        {tools.onRestoreHiddenPoints && <button type="button" className="mly-text-action"
+          style={{whiteSpace:'normal',height:'auto',minHeight:30}} onClick={tools.onRestoreHiddenPoints}>
+          {owned('Restore hidden')} · {presentation.number(tools.hiddenPointCount ?? 0)}
+        </button>}
+        {!!tools.lassoSelectionCount && tools.onDimLasso &&
+          <label style={{display:'flex',alignItems:'center',gap:4,margin:0}}>
+            <input type="checkbox" checked={!!tools.dimLasso}
+              onChange={event=>tools.onDimLasso?.(event.currentTarget.checked)}/>
+            {owned('Dim others')}
+          </label>}
+        {!!tools.pointCloudLassoCount && tools.onFrameLasso &&
+          <button type="button" className="mly-text-action mly-coverage-action"
+            style={{whiteSpace:'normal',height:'auto',minHeight:30}} onClick={tools.onFrameLasso}>
+            {owned('Frame selection')}
+          </button>}
+        {(selectionIsolated || canIsolate) &&
+          <button type="button" className={selectionIsolated ? "mly-text-action" : "mly-text-action mly-coverage-action"}
+            onClick={selectionIsolated ? tools.onClearPointCloudSceneFocus : () => tools.onFocusPointCloudScene?.("selection")}>
+            {owned(selectionIsolated ? "Clear Scene Focus" : "Isolate Selection")}
+          </button>}
+      </React.Fragment>}
+      {active==='Depth' && depth}
+      {active==='Inspect' && tools.lassoHeights && <React.Fragment>
+        <LassoSpatial stats={tools.lassoHeights} footprintView={tools.footprintView} drawFootprint={tools.drawFootprint}/>
+        <LassoHeights stats={tools.lassoHeights}/>
+      </React.Fragment>}
+      {active==='History' && tools.lassoHistory && <React.Fragment>
+        <strong>{owned('History')} · {presentation.number(tools.lassoHistory.length)}</strong>
+        {tools.onOutlineMode && <select aria-label={owned('Outlines')} value={tools.outlineMode ?? 'both'}
+          onChange={event=>{
+            const mode=event.currentTarget.value;
+            if (mode==='restore') {
+              tools.onAllLassoVisibility?.(true);
+              tools.onOutlineMode?.('both');
+            } else if (mode==='both' || mode==='original' || mode==='latest' || mode==='hidden') {
+              tools.onOutlineMode?.(mode);
+            }
+          }}>
+          <option value="both">{owned('Both views')}</option>
+          <option value="original">{owned('Original only')}</option>
+          <option value="latest">{owned('Latest')}</option>
+          <option value="hidden">{owned('Hidden')}</option>
+          {tools.onAllLassoVisibility && tools.lassoHistory.some(e=>!e.visible) &&
+            <option value="restore">{owned('Show all')}</option>}
+        </select>}
+        <div>
+          {tools.lassoHistory.slice().reverse().map(({id,mode,before,count,visible,path,scene},index)=>{
+            const {color,label}=lassoModes[mode];
+            return <div key={id}><label style={{display:'flex',gap:4,alignItems:'center',margin:0,
+              padding:'4px 0 4px 3px',borderLeft:'3px solid '+color,cursor:'pointer'}}>
+              {(path || scene) && <input type="checkbox" checked={visible} style={{margin:0,flexShrink:0}}
+                onChange={e=>tools.onLassoVisibility?.(id,e.currentTarget.checked)}/>}
+              <span style={{minWidth:0,whiteSpace:'normal',overflowWrap:'anywhere'}}>
+                {index===0 && <strong>{owned('Latest')}<br/></strong>}
+                {!path && owned('Scene')+' · '}{owned(label)}<br/>
+                {presentation.number(before)} → {presentation.number(count)}
+              </span>
+            </label>
+            {index>0 && tools.onRestoreLasso &&
+              <button type="button" style={{width:'100%',font:'inherit',padding:2,minHeight:24,whiteSpace:'normal'}}
+                onClick={()=>tools.onRestoreLasso?.(id)}>
+                {owned('Restore')}
+              </button>}
+            </div>;
+          })}
+        </div>
+        <small>{owned('Checkboxes control outlines. Restore changes the selection.')}</small>
+      </React.Fragment>}
+      {active==='Export' && <React.Fragment>
+        <strong>{owned('Export selection')}</strong>
+        <div style={{display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:3}} aria-busy={!!tools.exportingLasso}>
+          {(['csv','geojson'] as const).map(format=>
+            <button key={format} type="button" disabled={tools.exportingLasso}
+              style={{font:'inherit',minHeight:28,padding:3,whiteSpace:'normal'}}
+              onClick={()=>tools.onExportLasso?.(format)}>
+              {format==='csv'?'CSV':'GeoJSON'}
+            </button>)}
+          {tools.exportingLasso && <span role="status">{owned('Exporting…')}</span>}
+        </div>
+      </React.Fragment>}
+    </div>
+  </div>;
+}
+
+function LassoSpatial({stats,footprintView,drawFootprint}: Pick<InfoBoxProps,'footprintView'|'drawFootprint'> &
+    {stats: NonNullable<InfoBoxProps['lassoHeights']>}) {
+  const {owned,formatLocale}=React.useContext(WidgetLocaleContext);
+  const [open,setOpen]=React.useState(false);
+  type Values=Awaited<ReturnType<typeof stats.spatial>>;
+  const [report,setReport]=React.useState<{selection:typeof stats;values:Values} | null>(null);
+  const current=report?.selection===stats ? report : null;
+  React.useEffect(()=>{
+    if (!open || current) return;
+    let cancelled=false;
+    const timer=setTimeout(async ()=>{
+      const values=await stats.spatial(()=>cancelled);
+      if (!cancelled) setReport({selection:stats,values});
+    },120);
+    return ()=>{cancelled=true;clearTimeout(timer);};
+  },[open,current,stats]);
+  const v=current?.values;
+  const [showFootprint,setShowFootprint]=React.useState(false);
+  React.useEffect(()=>{
+    if (open && showFootprint && footprintView && v?.ring.length && drawFootprint) {
+      return drawFootprint(footprintView,v.ring);
+    }
+  },[open,showFootprint,footprintView,drawFootprint,v]);
+  const number=(n:number)=>n.toLocaleString(formatLocale,{maximumFractionDigits:2});
+  const row=(label:string,value:number|undefined,unit:string)=>(
+    <div style={{display:'flex',flexWrap:'wrap',justifyContent:'space-between',gap:2,paddingBlock:2}}>
+      <span>{owned(label)}</span>
+      <bdi style={{marginInlineStart:'auto',fontVariantNumeric:'tabular-nums'}}>
+        {value===undefined ? '—' : (value>0 && value<0.01 ? '< '+number(0.01) : number(value))+' '+unit}
+      </bdi>
+    </div>
+  );
+  return <details style={{fontSize:11,paddingBlock:3,minWidth:0,overflowWrap:'anywhere'}}
+      onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary style={{cursor:'pointer'}}>{owned('Spatial statistics')}</summary>
+    <div aria-busy={open && !current}>
+      {v ? <React.Fragment>
+        <small>{owned('Samples')} · {number(v.count)}</small>
+        {row('East–west',v.width,'m')}
+        {row('North–south',v.depth,'m')}
+        {row('Elevation range',v.range,'m')}
+        {row('Footprint',v.area,'m²')}
+        {footprintView && drawFootprint && v.ring.length>0 &&
+          <label style={{display:'flex',alignItems:'center',gap:4,margin:'4px 0',whiteSpace:'normal',cursor:'pointer'}}>
+            <input type="checkbox" style={{margin:0,flexShrink:0}} checked={showFootprint}
+              onChange={e=>setShowFootprint(e.currentTarget.checked)}/>
+            <span style={{minWidth:0}}>{owned('Show footprint in 3D')}</span>
+          </label>}
+        {row('Density',v.density,'pts/m²')}
+        <small>{owned('Approximate horizontal footprint includes gaps between points.')}</small>
+        {v.density===undefined && <div><small>{owned('Too small or narrow to estimate density.')}</small></div>}
+      </React.Fragment> : current ? owned('Unavailable') : '…'}
+    </div>
   </details>;
 }
 
-function PhotoPointTool({host, pick, measuring}: {measuring?: boolean; host: HTMLElement; pick: NonNullable<InfoBoxProps['inspectPhotoPoint']>}) {
+function LassoHeights({stats}: {stats: NonNullable<InfoBoxProps['lassoHeights']>}) {
+  const {t,owned,formatLocale} = React.useContext(WidgetLocaleContext);
+  const [open,setOpen] = React.useState(false);
+  const [report,setReport] = React.useState<{selection:typeof stats; values:ReturnType<typeof stats.distribution>} | null>(null);
+  const values = report?.selection === stats ? report.values : undefined;
+  React.useEffect(()=>{
+    if (!open || values) return;
+    const timer = setTimeout(()=>setReport({selection:stats,values:stats.distribution()}),120);
+    return ()=>clearTimeout(timer);
+  },[open,stats,values]);
+  const row = (name:string, value:number) => (
+    <div key={name} style={{display:'flex',justifyContent:'space-between',flexWrap:'wrap',gap:2,paddingBlock:2}}>
+      <span>{name}</span><bdi style={{fontVariantNumeric:'tabular-nums',marginInlineStart:'auto'}}>
+        {value.toLocaleString(formatLocale,{maximumFractionDigits:2})}
+      </bdi>
+    </div>
+  );
+  return <details style={{fontSize:11,paddingBlock:3,overflowWrap:'anywhere'}} onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary style={{cursor:'pointer'}}>{t('cloudStats')} · {stats.count.toLocaleString(formatLocale)}</summary>
+    <small>{t('cloudRelativeHeight')}</small>
+    {row(t('cloudLower'),stats.min)}
+    {row(t('cloudAverage'),stats.mean)}
+    {row(t('cloudUpper'),stats.max)}
+    <div style={{marginTop:4,paddingTop:4,borderTop:'1px solid currentColor'}} aria-busy={!values}>
+      {values ? <React.Fragment>
+        {row('P5',values.p05)}
+        {row(owned('Median'),values.median)}
+        {row('P95',values.p95)}
+        {row(owned('P95 − P5'),values.spread)}
+        {row(owned('Std. dev.'),values.deviation)}
+        <small>{owned('P5 to P95 describes the middle 90% of heights.')}</small>
+      </React.Fragment> : '…'}
+    </div>
+  </details>;
+}
+
+function PhotoPointTool({host, pick, measuring, revision}: {revision?:number; measuring?: boolean; host: HTMLElement; pick: NonNullable<InfoBoxProps['measurePhotoPoint']>}) {
   const {t,owned} = React.useContext(WidgetLocaleContext);
   const [armed,setArmed] = React.useState(false);
+  const [smart,setSmart] = React.useState(false);
+  React.useEffect(()=>setArmed(false),[revision]);
   React.useEffect(() => {
     if (!armed) return;
     const target = host.ownerDocument.createElement('div');
     Object.assign(target.style,{position:'absolute',inset:'0',zIndex:'1000',cursor:'crosshair',touchAction:'none'});
     const cancel = () => setArmed(false);
     const escape = (e:KeyboardEvent) => { if(e.key === 'Escape') { e.stopPropagation(); cancel(); } };
+    const lens=host.ownerDocument.createElement('canvas');
+    lens.width=lens.height=144;
+    lens.setAttribute('aria-hidden','true');
+    lens.style.cssText='display:none;position:absolute;pointer-events:none;width:144px;height:144px;border-radius:50%;background:#10261ff5;border:2px solid #cfebe2;box-shadow:0 2px 10px #0006';
+    let timer:ReturnType<typeof setTimeout>;
+    const hide=()=>{clearTimeout(timer);lens.style.display='none';};
+    const hover=(e:PointerEvent)=>{
+      hide();
+      const rect=target.getBoundingClientRect();
+      if (rect.width<160 || rect.height<160) return;
+      const x=e.clientX-rect.left,y=e.clientY-rect.top;
+      const radius=e.pointerType==='touch'?18:10;
+      timer=setTimeout(()=>{
+        const ctx=lens.getContext('2d');
+        if (!ctx) return;
+        const clamp=(v:number,max:number)=>Math.max(4,Math.min(v,max-152));
+        lens.style.left=clamp(x>rect.width/2?x-176:x+28,rect.width)+'px';
+        lens.style.top=clamp(y>rect.height/2?y-168:y+24,rect.height)+'px';
+        lens.style.display='block';
+        ctx.clearRect(0,0,144,144);
+        ctx.strokeStyle='#a9cabb';
+        ctx.beginPath();ctx.moveTo(60,72);ctx.lineTo(84,72);ctx.moveTo(72,60);ctx.lineTo(72,84);ctx.stroke();
+        pick(x,y,rect.width,rect.height,radius,{smart,preview:(dx,dy,selected)=>{
+          ctx.beginPath();ctx.arc(72+dx*4,72+dy*4,selected?5:2,0,Math.PI*2);
+          ctx.fillStyle=selected?'#ffe344':'#6ee6dc';ctx.fill();
+          if (selected) {ctx.strokeStyle='#111';ctx.stroke();}
+        }});
+      },85);
+    };
+    if (measuring) {
+      target.appendChild(lens);
+      target.onpointermove=hover;
+      target.onpointerleave=hide;
+    }
     let start: PointerEvent | undefined;
     target.onpointerdown = e => {
       e.stopPropagation();
-      if (e.isPrimary && e.button === 0) { start=e; target.setPointerCapture(e.pointerId); }
+      if (e.isPrimary && e.button === 0) { start=e; if (measuring) hover(e); target.setPointerCapture(e.pointerId); }
     };
-    target.onpointercancel = () => { start=undefined; };
+    target.onpointercancel = () => { hide(); start=undefined; };
     // Consume the generated click before removing the overlay. On touch devices
     // removing it on pointerup can send the click to the viewer underneath.
     target.onpointerup = e => e.stopPropagation();
@@ -147,21 +466,31 @@ function PhotoPointTool({host, pick, measuring}: {measuring?: boolean; host: HTM
       const radius = start.pointerType === 'touch' ? 18 : 10;
       const moved = Math.hypot(e.clientX-start.clientX,e.clientY-start.clientY);
       start=undefined;
+      hide();
       if (moved > 8) return;
       const rect=target.getBoundingClientRect();
       cancel();
-      pick(e.clientX-rect.left,e.clientY-rect.top,rect.width,rect.height,radius);
+      if (measuring && smart) pick(e.clientX-rect.left,e.clientY-rect.top,rect.width,rect.height,radius,{smart});
+      else pick(e.clientX-rect.left,e.clientY-rect.top,rect.width,rect.height,radius);
     };
     target.onmousedown = target.onmouseup = e => e.stopPropagation();
     target.ontouchstart = target.ontouchend = e => e.stopPropagation();
     host.appendChild(target);
     host.ownerDocument.addEventListener('keydown',escape,true);
-    return () => { target.remove(); host.ownerDocument.removeEventListener('keydown',escape,true); };
-  },[armed,host,pick]);
-  if (measuring) return <button type="button" className="mly-text-action mly-coverage-action"
+    return () => { hide(); target.remove(); host.ownerDocument.removeEventListener('keydown',escape,true); };
+  },[armed,host,pick,smart,measuring]);
+  if (measuring) return <div>
+    <label style={{display:'flex',flexWrap:'wrap',gap:4,fontSize:11,alignItems:'center'}}>
+      {owned('Photo snap')}
+      <select style={{maxWidth:'100%'}} value={smart?'smart':'exact'} onChange={e=>setSmart(e.currentTarget.value==='smart')}>
+        <option value="exact">{owned('Exact')}</option>
+        <option value="smart">{owned('Supported')}</option>
+      </select>
+    </label>
+    <button type="button" className="mly-text-action mly-coverage-action"
     aria-pressed={armed} onClick={()=>setArmed(!armed)} style={{whiteSpace:'normal',width:'100%'}}>
     {armed ? owned('Cancel photo pick') : owned('Pick in photo')}
-  </button>;
+  </button></div>;
   return <div className="mly-cloud-tool-card" style={cloudMeasurePanelStyle(armed)}>
     <button type="button" className="mly-text-action" data-cloud-tool-toggle="" style={cloudToolToggleStyle}
       aria-pressed={armed} title={armed ? t('cloudTapPoint') : t('cloudInspectPoint')} onClick={()=>setArmed(!armed)}>
@@ -377,6 +706,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     const change = this.props.onLassoDepthChange;
     return (
       <div className="mly-cloud-depth">
+        <small>{owned('Depth applies to the latest lasso.')}</small>
         <strong title={owned("Approximate distance from the photo camera")}>{this.lassoDepthRangeLabel(depth.range)}</strong>
         <span role="status">{owned("{value0} of {value1} lasso points", {
           value0: presentation.number(count), value1: presentation.number(total),
@@ -808,39 +1138,28 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           </section>}
 
           {page === 'cloud-tools' && <section className="mly-task-content mly-info-point-cloud mly-cloud-tools-page" aria-label={labels['cloud-tools']}>
-            <h3 className="mly-cloud-page-heading">{labels['cloud-tools']}</h3>
+            {!isLassoMode && <h3 className="mly-cloud-page-heading">{labels['cloud-tools']}</h3>}
             <div className="mly-cloud-tools mly-cloud-tool-list">
-              {!activeCloudTool && !this.props.pointCloudLoading && !this.props.pointCloudPrevious &&
-                display.target !== 'scene' && !display.comparing && this.props.inspectPhotoHost && this.props.inspectPhotoPoint &&
-                <PhotoPointTool key={this.props.inspectPhotoImage} host={this.props.inspectPhotoHost} pick={this.props.inspectPhotoPoint}/>}
-              <PointCloudLassoTools isLassoMode={isLassoMode} onToggleLassoMode={onToggleLassoMode} onClearLasso={onClearLasso}
-                hasLassoDrawing={this.props.hasLassoDrawing} lassoSelectionCount={this.props.lassoSelectionCount} />
-              {isLassoMode && !!this.props.lassoSelectionCount && this.props.lassoHeights &&
-                <LassoHeights stats={this.props.lassoHeights}/>}
-              {isLassoMode && this.props.lassoSelectionCount === 0 &&
-                <span role="status" style={{ fontSize: 10 }}>{this.context.owned("No reconstructed points inside the lasso.")}</span>}
-              {isLassoMode && !!this.props.lassoSelectionCount && !this.props.pointCloudLassoCount &&
-                <span role="status" style={{ fontSize: 10 }}>{this.context.owned("Photo points selected. Scene points are unavailable.")}</span>}
-              {isLassoMode && (lassoDepth || selectionIsolated || canIsolate) &&
-                <div className="mly-cloud-lasso-actions mly-cloud-focus-actions">
-                  {(selectionIsolated || canIsolate) &&
-                    <button type="button" className={selectionIsolated ? "mly-text-action" : "mly-text-action mly-coverage-action"}
-                      onClick={selectionIsolated ? this.props.onClearPointCloudSceneFocus : () => this.props.onFocusPointCloudScene?.("selection")}>
-                      {this.context.owned(selectionIsolated ? "Clear Scene Focus" : "Isolate Selection")}
-                    </button>}
-                  {lassoDepth && this.renderLassoDepth(lassoDepth)}
-                </div>}
-              <PointCloudMeasureTools measurementEdit={this.props.measurementEdit} onMeasurementAction={this.props.onMeasurementAction}
-                measurementRows={this.props.measurementRows} measurementUnit={this.props.measurementUnit}
-                onMeasurementUnit={this.props.onMeasurementUnit} isMeasureMode={isMeasureMode} measurePoints={measurePoints} onToggleMeasureMode={onToggleMeasureMode} onClearMeasurement={onClearMeasurement} />
-              {isMeasureMode && !isLassoMode && !this.props.pointCloudLoading && !this.props.pointCloudPrevious &&
-                display.target !== 'scene' && !display.comparing && display.opacity !== 0 &&
-                this.props.inspectPhotoHost && this.props.measurePhotoPoint &&
-                <PhotoPointTool measuring key={JSON.stringify([this.props.inspectPhotoImage,measurePoints?.length,this.props.measurementEdit?.revision])}
-                  host={this.props.inspectPhotoHost} pick={this.props.measurePhotoPoint}/>}
-              {isMeasureMode && <div style={{ fontSize: 10 }}>{this.context.owned("Approximate measurements from reconstructed points.")}</div>}
-              <PointCloudSightTools isSightMode={isSightMode} sightObserver={sightObserver} sightTargets={sightTargets} onToggleSightMode={onToggleSightMode} onClearSight={onClearSight} />
-              <PointCloudViewshedTools isViewshedMode={isViewshedMode} onToggleViewshedMode={onToggleViewshedMode} onClearViewshed={onClearViewshed} />
+              {isLassoMode ? <LassoWorkspace tools={this.props} visible={this.state.detailsOpen} canIsolate={!!canIsolate}
+                selectionIsolated={selectionIsolated} depth={lassoDepth && this.renderLassoDepth(lassoDepth)}/> :
+                <React.Fragment>
+                  {!activeCloudTool && !this.props.pointCloudLoading && !this.props.pointCloudPrevious &&
+                    display.target !== 'scene' && !display.comparing && this.props.inspectPhotoHost && this.props.inspectPhotoPoint &&
+                    <PhotoPointTool key={this.props.inspectPhotoImage} host={this.props.inspectPhotoHost} pick={this.props.inspectPhotoPoint}/>}
+                  <PointCloudLassoTools isLassoMode={isLassoMode} onToggleLassoMode={onToggleLassoMode} onClearLasso={onClearLasso}
+                    hasLassoDrawing={this.props.hasLassoDrawing} lassoSelectionCount={this.props.lassoSelectionCount} />
+                  <PointCloudMeasureTools onMeasurementFile={this.props.onMeasurementFile} measurementEdit={this.props.measurementEdit} onMeasurementAction={this.props.onMeasurementAction}
+                    measurementRows={this.props.measurementRows} measurementUnit={this.props.measurementUnit}
+                    onMeasurementUnit={this.props.onMeasurementUnit} isMeasureMode={isMeasureMode} measurePoints={measurePoints} onToggleMeasureMode={onToggleMeasureMode} onClearMeasurement={onClearMeasurement} />
+                  {isMeasureMode && !isLassoMode && !this.props.pointCloudLoading && !this.props.pointCloudPrevious &&
+                    display.target !== 'scene' && !display.comparing && display.opacity !== 0 &&
+                    this.props.inspectPhotoHost && this.props.measurePhotoPoint &&
+                    <PhotoPointTool measuring key={this.props.inspectPhotoImage} revision={this.props.measurementEdit?.revision}
+                      host={this.props.inspectPhotoHost} pick={this.props.measurePhotoPoint}/>}
+                  {isMeasureMode && <div style={{ fontSize: 10 }}>{this.context.owned("Approximate measurements from reconstructed points.")}</div>}
+                  <PointCloudSightTools isSightMode={isSightMode} sightObserver={sightObserver} sightTargets={sightTargets} onToggleSightMode={onToggleSightMode} onClearSight={onClearSight} />
+                  <PointCloudViewshedTools isViewshedMode={isViewshedMode} onToggleViewshedMode={onToggleViewshedMode} onClearViewshed={onClearViewshed} />
+                </React.Fragment>}
             </div>
           </section>}
 

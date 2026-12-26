@@ -92,11 +92,53 @@ Ground Mode stays on the GPU in compatible scenes. It hides scene points at or a
 
 This display filter combines with Ground Mode, the current area and focus. Clear it with **Clear** or **Reset display**. It leaves the original cloud and exports unchanged. Existing selections remain snapshots. Refocus to select from the new range.
 
+## Combine lasso selections
+
+### Temporarily hide unwanted points
+
+With the GPU scene and photo renderer ready, clear any isolation, draw in either view and choose **Lasso → View → Hide selected**. Check the yellow points first. **Through** can include points behind the object. Repeat to hide additional groups. **View → Restore hidden** brings all groups back together, even after leaving and reopening Lasso. The number on the button is the total hidden.
+
+Hiding and restoring clear the current lasso and its undo history. Hidden points are excluded from rendering, picking and new lasso strokes in both views. Changing the crop, image, GPU session or isolation resets hiding. This temporary display filter leaves the original data and full-cloud exports unchanged.
+
+In **Select**, switch between **Photo** and **Scene**. You can start in either view. Scene requires an active resident GPU cloud in a 3D scene. In scene-only display the widget chooses Scene automatically. Rotate the scene, wait for movement to stop, choose **Draw in 3D**, then drag one outline. Escape cancels. **Through** (default) includes all depths. **Visible** requires a point centre inside the outline and a visible sample in the GPU depth pass before yellow highlights are painted. It works with all four operations. A sparse fence can still show background points through its gaps. Zoom, point size and camera angle affect which points are visible. If depth is unavailable, the selection stays unchanged. A stroke with no matching samples leaves the scene selection unchanged.
+
+The first stroke uses **Replace**. Later strokes can replace the selection, add new points, subtract unwanted points or intersect the selection with an outline. Intersect drops offscreen samples when there is a hit. All operations share history, statistics and export across views. Scene strokes appear in History without photo outlines. Use **Photo** to continue on the image. No cloud data is deleted.
+
+In a 3D scene, open **Spatial statistics** and check **Show footprint in 3D** to see the estimated horizontal footprint as a translucent ground polygon. The outline includes gaps between groups. It follows the combined selection and disappears when you close the panel. The control is unavailable for tiny or narrow footprints, photo-only display, comparison and temporary scene alignment previews.
+
+Open **Spatial statistics** to calculate approximate east–west and north–south spans, elevation range (highest minus lowest), horizontal footprint and sample density. The footprint is the convex hull of the selected samples projected onto a local horizontal plane. It includes gaps between groups and can overestimate coverage. Density counts all valid samples, including stacked points, per square metre. A dash means the area is below 0.01 m² or the area divided by the longer span is below 1 cm. Closing the panel stops pending calculations.
+
+Choose **Export selection** and then **CSV** or **GeoJSON** to download the combined photo selection, including points without a scene ID. Outline visibility has no effect. Export is unavailable during temporary scene alignment previews. Changing the selection or calibration cancels an unfinished download.
+
+Coordinates use calibrated WGS 84 longitude and latitude. GeoJSON uses 2D points. Both files include nudged altitude and estimated height in metres, original RGB on a 0–255 scale, and the one-based source number and relation when available. Reconstructed heights are approximate.
+
+Use **Undo** and **Redo** to move one stroke at a time. The number beside Redo shows how many strokes you can replay. In **History**, choose **Restore** to return to an earlier selection. You can still redo later strokes until you complete a new stroke or clear the history. The outline menu defaults to **Both views**. Choose **Original only** to skip dashed contours, **Latest** to show only the newest stroke in both views, or **Hidden** to keep only the yellow selection highlights. These modes preserve individual checkbox choices and stay active after Clear until you switch modes or reload the widget. If the latest stroke is unchecked, Latest shows no outline. **Show all** appears when a stroke is unchecked and restores all listed strokes in both views.
+
+Dashed contours approximate the points affected by a stroke in the other view. Photo strokes appear in the 3D GPU scene, and Scene strokes appear in Photo. Scene contours hide during navigation and refresh when the camera settles. They project through surfaces and do not measure a physical boundary. Add outlines new points, Subtract outlines removed points, and Replace and Intersect outline the retained hits. Nearby samples may merge. Gaps can split a stroke into several contours. Only yellow dots indicate the current selection. Allow a moment after moving the photo for contours to refresh.
+
+Open **History** to review the latest stroke and up to ten earlier strokes in the current Lasso session, newest first. Each checkbox controls the original outline and its dashed contour in the other view without changing selected points. Scene outlines remain in 3D when you switch to Photo. They hide during navigation and return only at the original camera position, orientation and view size. Yellow points show the selection across views. Earlier strokes have faint unfilled outlines. The latest stroke has a brighter outline and light fill. **Undo** removes the latest operation and restores the previous selection. **Clear** removes the entire history.
+
+The first stroke replaces the selection. Choose a button under **Next lasso** for later strokes. Cyan (=) replaces, green (+) adds, coral (−) subtracts and violet (∩) keeps the overlap. The dashed outline becomes solid when you finish. It marks the latest stroke, while yellow dots show the combined selection. The panel shows the previous and current counts. Choosing another button leaves the completed outline unchanged.
+
+Choose **Dim others** to reduce surrounding points to one quarter of your current opacity in the photo and GPU scene. Selected markers stay bright. Clear the lasso to reset dimming. An isolated scene keeps its normal opacity.
+
+**Frame selection** moves the GPU scene camera to the visible selected points without changing your photo, filters or selection. Use **Isolate Selection** when you want to hide the rest of the scene cloud.
+
+Look for yellow dots with dark outlines in the photo and GPU scene. The lightly shaded polygon shows where you drew. The dots show which visible samples are selected. For up to ten samples, each marker is 10 CSS pixels across. Larger selections gradually shrink the markers to a minimum of 3 pixels to keep nearby details visible. Clearing the selection restores the underlying colors.
+
+Draw the first shape, then choose **Next lasso**. **Replace** starts over, **Add** keeps both sets without duplicates, **Subtract** removes the new shape’s points and **Intersect** keeps only shared points. The chosen operation stays active for subsequent shapes. Only the latest outline is shown. Highlights, Selected and Statistics describe the combined result. Scene highlights include points with matching scene IDs.
+
+Depth controls refine only the latest shape. They always recompute against the selection before that shape. **Undo** steps back through up to ten completed shapes, restoring each point set with its depth adjustments. Draw another shape to use depth controls again. Clear or exit Lasso to discard the history. Changing the filtered cloud resets the combination when the selection is recalculated.
+
 ## Lasso statistics
 
 Draw a lasso in **Tools** and open **Statistics** for the count and minimum, average and maximum estimated heights in metres. Adjusting the depth range updates the summary. It uses selected photo points with valid heights, including points without a matching scene feature. Each point contributes equally to the average.
 
+The expanded panel also shows the median, P5 and P95 heights, the difference P95 − P5 and the population standard deviation in metres. The median is the middle height. P5 and P95 estimate the limits of the middle 90% using linear interpolation between sorted heights. Their difference is less sensitive to extreme points than the full range. Standard deviation measures how widely heights vary around the mean. Sloped ground or several surfaces can increase it even when points are well aligned. A single point has zero spread and zero deviation. The extra statistics update shortly after you pause depth adjustments.
+
 ## Inspect a point
+
+On the point details card, choose **Count nearby points**. Expand **Points within 1 m** to compare cumulative counts in spheres of radius 0.25, 0.5, 1 and 2 m. This includes the point itself and hidden samples from all sources in the loaded cloud. The count indicates local sampling density and does not establish measurement accuracy. The first query can take longer while the widget builds a reusable grid.
 
 With **Auto · GPU** and **Both** selected, pause over a dot in either view. An amber ring highlights the corresponding point where it is visible. Click or tap a 3D dot to pin it in cyan. The **Point details** card stays open while you explore. Select another dot to update it, or dismiss it with the close button, Escape or an empty scene click. On small screens expand the card to see source, altitude and coordinates.
 
@@ -144,9 +186,19 @@ Use a flat 3D scene without terrain elevation layers. Elevation coloring works o
 
 **Measure** keeps an active compatible resident GPU cloud loaded. Adaptive sampling pauses while measuring. Stop moving the camera and choose two visible cloud points. Click directly in the scene, or choose **Pick in photo** and tap a dot. You can use either view for either endpoint. Each photo tap returns control to navigation. Choose **Pick in photo** again for a second photo point, or press Escape to cancel an armed pick. A missed photo tap leaves the measurement intact. Use **Both** to switch between views. Finish source alignment previews before picking. A third point starts a new measurement. The widget uses the existing distance and slope calculations on the original samples and draws calibrated markers and labels on a separate GraphicsLayer. Measurement without a resident GPU session or during a source alignment preview uses FeatureLayer. Finish alignment before measuring. The photo markers, line and label follow the current photo alignment, including changes made after picking. This visual correction does not change the scene anchors, distance or slope.
 
+While **Pick in photo** is armed, pause the pointer or hold still on touch to see the projected dots at 4× magnification. Yellow marks the proposed pick. The lens shows dots only. **Photo snap** defaults to **Exact**. **Supported** checks up to 32 eligible same-source candidates inside the picking radius, within 0.5 m of the exact sample and at most 3 pixels farther from the cursor. It prefers the closest candidate with two other candidates within 20 cm. Otherwise it uses Exact. This is a density heuristic, not a guarantee of accuracy. Scene picking stays unchanged.
+
+After a Supported photo pick, a message tells you whether the exact point qualified, the pick moved, or the tool fell back to Exact.
+
+Expand **Point support** in Measure to check one or both endpoints. The check counts other same-source samples within 20 cm and 1 m in three dimensions and shows the nearest distance within 1 m. It includes hidden samples and skips coincident copies of the endpoint. **Isolated** means no neighbors within 1 m. **Sparse** means there are neighbors within 1 m but fewer than two within 20 cm. **Clustered** means at least two within 20 cm. These descriptions do not establish surface quality or measurement accuracy. Unlike photo snapping, this check uses the entire loaded source. A restored endpoint without a unique raw match shows **Unmatched**. If sources differ, check alignment before relying on the distance.
+
 Use **Edit start** (cyan) or **Edit end** (magenta) to replace one endpoint. Pick the replacement in the scene or use **Pick in photo**. The original stays in place until a successful pick. **Cancel edit** leaves both points unchanged. **Undo** steps back through up to 20 picks, replacements or clears, including a third pick that started a new measurement. Turning Measure off resets this history.
 
 Choose **Keep** after two picks to leave a thin line in both views and start another measurement. Expand **Kept** to compare up to 20 distances. Select a distance to open that pair for editing. If a complete pair is active, it takes the opened pair’s place in the list. Finish or clear a single pick first. Only the active pair has markers and a detailed label. Use **×** to remove a kept pair. Undo covers keeping, opening and removing pairs. Clear affects only the active measurement. Turning Measure off discards the entire list.
+
+Expand **Save & export** to save the completed active pair and all kept pairs. Finish or clear a single pick first. **Save locally** stores one snapshot per image, widget and app path in this browser. Turning Measure off leaves that snapshot intact. On the same image choose **Restore** to replace your working set. Undo reverses a restore. **Delete saved** removes the browser copy only. Browser data can be cleared or shared with other users of the same profile. Export important work separately.
+
+**CSV (m)** and **GeoJSON (m)** download the current set without a local save. Each row or line contains the image ID, snapshot time, role, approximate metric distances, signed grade and angles, raw sample positions and calibrated map positions. Undefined values are empty in CSV and null in GeoJSON. Geometry is WGS84 longitude and latitude. Relative scene heights and source altitudes with unverified datum are separate attributes. Restore uses the original anchors, so verify alignment if the reconstruction or calibration changed.
 
 After picking two points, expand **Details** in Measure. Switch between metres and feet or use **Copy** to copy all six estimates. If clipboard access is blocked, select the text in the box that appears. Units apply to both labels and the panel for this widget session.
 

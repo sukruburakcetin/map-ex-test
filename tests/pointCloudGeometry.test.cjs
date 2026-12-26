@@ -7,7 +7,7 @@ const root=path.resolve(__dirname,'..'),fixture=JSON.parse(fs.readFileSync(__dir
 const compile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,jsxFactory:'jsx'}}).outputText;
 function functions(file,names,prefix=''){const sf=ts.createSourceFile(file,fs.readFileSync(root+'/src/utils/'+file,'utf8'),ts.ScriptTarget.Latest,true);return englishFunction(compile(prefix+names.map(name=>sf.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name.text===name).getText(sf).replace(/^export /,'')).join('\n')+';return {'+names.join(',')+'};'))()}
 const metric=functions('geoUtils.ts',['distanceMeters']);
-const cloud=functions('pointCloudUtils.ts',['pointCloudCandidates','pointCloudCorridorCount','summarizePointCloud'],'const corridorIndexes=new WeakMap();\n');
+const cloud=functions('pointCloudUtils.ts',['pointCloudCandidates','pointCloudNeighbors','pointCloudCorridorCount','summarizePointCloud'],'const corridorIndexes=new WeakMap();\n');
 // The count helper also needs the same distance-independent candidate envelope.
 const m={exports:{}};englishFunction('require','module','exports',compile(fs.readFileSync(root+'/src/features/point-cloud/pointCloudGeometry.ts','utf8')))(id=>id.endsWith('/geoUtils')?metric:cloud,m,m.exports);const geometry=m.exports;
 function methods(kind){const sf=ts.createSourceFile('widget.tsx',kind==='baseline'?fixture.source:fs.readFileSync(root+'/src/runtime/widget.tsx','utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),cl=sf.statements.find(n=>ts.isClassDeclaration(n)&&n.name.text==='Widget');return [...(kind==='working'?['_pointCloudCrop','_pointCloudResult']:[]),'acceptPointCloudResult','renderPointCloudMapLayer','handlePointCloudLengthChange','handlePointCloudWidthChange'].map(name=>{const n=cl.members.find(m=>m.name?.getText(sf)===name);assert(n,name);return n.getText(sf)}).join('\n')}
@@ -364,4 +364,30 @@ test('resident cloud matches calibrated scene positions, RGB, roles, distances a
       assert.equal(map.gpuSlot(photo.length),-1);
     }
   }
+});
+
+test('shared grid matches full scans across signed cells, stacked levels and replaced arrays',()=>{
+ const points=Array.from({length:12000},(_,i)=>({lon:-95+(i%120-60)/111320,lat:30+(Math.floor(i/120)-50)/111320,alt:i%7}));
+ const result={points};
+ for(const horizontal of [true,false])for(const center of [points[0],points[5643],points.at(-1)])for(const radius of [0,1,12,30]){
+   const expected=[];
+   points.forEach((p,i)=>{
+    const dx=(p.lon-center.lon)*(111320*Math.cos(center.lat*Math.PI/180)),dy=(p.lat-center.lat)*111320,dz=horizontal?0:p.alt-center.alt;
+    if(dx*dx+dy*dy+dz*dz<=radius*radius)expected.push(i);
+   });
+   assert.deepEqual(cloud.pointCloudNeighbors(result,center,radius,horizontal),expected);
+ }
+ result.points=points.slice().reverse();
+ assert.deepEqual(cloud.pointCloudNeighbors(result,points[0],0),[11999]);
+ result.points.push(points[0]);
+ assert.deepEqual(cloud.pointCloudNeighbors(result,points[0],0),[11999,12000]);
+ assert.deepEqual(cloud.pointCloudNeighbors(result,points[0],-1),[]);
+ assert.deepEqual(cloud.pointCloudNeighbors(result,points[0],NaN),[]);
+});
+
+test('wrapped neighborhoods and polar fallback retain boundary samples',()=>{
+ const points=Array.from({length:1200},()=>({lon:0,lat:0,alt:0}));
+ points.push({lon:179.999999,lat:0,alt:0},{lon:-179.999999,lat:0,alt:0},{lon:0,lat:90,alt:4},{lon:90,lat:90,alt:4});
+ assert.deepEqual(cloud.pointCloudNeighbors({points},points[1200],1),[1200,1201]);
+ assert.deepEqual(cloud.pointCloudNeighbors({points},points[1202],1),[1202,1203]);
 });

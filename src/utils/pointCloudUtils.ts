@@ -674,25 +674,64 @@ async function processMergedPoints(args: Parameters<typeof buildMergedPoints>, s
     });
 }
 
-const corridorIndexes = new WeakMap<PointCloudResult, Map<string, number[]>>();
-/** Conservative geographic envelope; exact oriented crop remains in the caller. */
-export function pointCloudCandidates(result: PointCloudResult, lon: number, lat: number, length: number, width: number): number[] {
-    if (length <= 0 || width <= 0) return result.points.map((_, i) => i);
-    const cell = 0.001;
+// One lazy grid per immutable reconstruction. Crops and nudges never change its source coordinates.
+const corridorIndexes = new WeakMap<PointCloudResult, {
+    points: PointCloudPoint[]; heads: Map<number, number>; next: Int32Array;
+}>();
+
+/** Conservative envelope in pre-nudge map coordinates. Preserve original point order. */
+export function pointCloudCandidates(result: PointCloudResult, lon: number, lat: number, length: number, width: number,
+    radial = false): number[] {
+    const points = result.points;
+    const all = () => points.map((_, i) => i);
+    if ((!radial && (length <= 0 || width <= 0)) || points.length < 1024) return all();
+    const radius = radial ? length : Math.hypot(length, width);
+    const dy = (radius + 1e-7) / 110000;
+    const dx = dy / Math.abs(Math.cos(lat * Math.PI / 180));
+    // 4.45 m latitude cells. A stride larger than the WGS84 latitude span
+    // makes the signed numeric key unique and exactly representable.
+    const scale = 25000, stride = 5000000;
+    const minX = Math.floor((lon - dx) * scale), maxX = Math.floor((lon + dx) * scale);
+    const minY = Math.floor((lat - dy) * scale), maxY = Math.floor((lat + dy) * scale);
+    const cells = (maxX - minX + 1) * (maxY - minY + 1);
+    if (!Number.isFinite(cells) || Math.abs(lon) + dx >= 180 || Math.abs(lat) + dy >= 90 ||
+        cells > Math.min(100000, points.length)) return all();
+
     let index = corridorIndexes.get(result);
-    if (!index) {
-        index = new Map();
-        result.points.forEach((p, i) => { const key = `${Math.floor(p.lon / cell)},${Math.floor(p.lat / cell)}`; const ids = index!.get(key); if (ids) ids.push(i); else index!.set(key, [i]); });
+    if (!index || index.points !== points || index.next.length !== points.length) {
+        const heads = new Map<number, number>(), next = new Int32Array(points.length);
+        for (let i = 0; i < points.length; i++) {
+            const p = points[i];
+            const key = Math.floor(p.lon * scale) * stride + Math.floor(p.lat * scale);
+            next[i] = heads.get(key) ?? -1;
+            heads.set(key, i);
+        }
+        index = { points, heads, next };
         corridorIndexes.set(result, index);
     }
-    const radius = Math.hypot(length, width), dy = radius / 110000;
-    const dx = dy / Math.max(0.001, Math.abs(Math.cos(lat * Math.PI / 180)));
-    const minX = Math.floor((lon - dx) / cell), maxX = Math.floor((lon + dx) / cell);
-    const minY = Math.floor((lat - dy) / cell), maxY = Math.floor((lat + dy) / cell);
-    if ((maxX - minX + 1) * (maxY - minY + 1) > 100000) return result.points.map((_, i) => i);
     const ids: number[] = [];
-    for (let x = minX; x <= maxX; x++) for (let y = minY; y <= maxY; y++) { const bucket = index.get(`${x},${y}`); if (bucket) for (const id of bucket) ids.push(id); }
-    return ids.sort((a, b) => a - b);
+    for (let x = minX; x <= maxX; x++) {
+        for (let y = minY; y <= maxY; y++) {
+            for (let i = index.heads.get(x * stride + y) ?? -1; i >= 0; i = index.next[i]) ids.push(i);
+        }
+    }
+    return ids.sort((a,b) => a-b);
+}
+
+/** Original indices in a local metric sphere or horizontal disk. Display filters are caller-owned. */
+export function pointCloudNeighbors(result: PointCloudResult, center: Pick<PointCloudPoint,'lon'|'lat'|'alt'>,
+    radius: number, horizontal = false): number[] {
+    const {lon,lat,alt} = center;
+    if (![lon,lat,radius].every(Number.isFinite) || radius < 0 || Math.abs(lat)>90 || Math.abs(lon)>180 ||
+        (!horizontal && !Number.isFinite(alt))) return [];
+    const east = 111320 * Math.cos(lat * Math.PI / 180);
+    return pointCloudCandidates(result,lon,lat,radius,radius,true).filter(i => {
+        const p = result.points[i];
+        const delta = Math.abs(p.lon - lon);
+        const dx = Math.min(delta,360-delta)*east, dy = (p.lat-lat)*111320;
+        const dz = horizontal ? 0 : p.alt-alt;
+        return dx*dx + dy*dy + dz*dz <= radius*radius;
+    });
 }
 
 // Public entry point

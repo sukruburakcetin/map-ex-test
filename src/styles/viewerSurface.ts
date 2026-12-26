@@ -163,3 +163,9 @@ export const featuresLoadingText: CSSProperties = {
     fontWeight: 500,
     letterSpacing: "0.2px",
 };
+
+export const contours: CSSProperties = {
+  ...lasso,
+  pointerEvents: "none",
+  overflow: "hidden",
+};

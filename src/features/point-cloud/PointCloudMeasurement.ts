@@ -24,16 +24,62 @@ export function measurementDetails(points: readonly MeasurementPoint[], unit: 'm
   };
   const length = (m: number, signed = false) => format(unit === 'ft' ? m / 0.3048 : m, signed) + unit;
   const grade = hasRun ? rise / horizontal * 100 : null;
+  const inclination = distance < 0.01 ? null : Math.atan2(rise, horizontal) / rad;
+  const metrics = { distance_3d_m:distance, horizontal_m:horizontal, vertical_m:rise, grade_pct:grade,
+    inclination_deg:inclination, bearing_deg:hasRun ? (bearing + 360) % 360 : null };
   const rows: [string, string][] = [
     ['3D distance', length(distance)],
     ['Horizontal', length(horizontal)],
     ['Vertical', length(rise, true)],
     ['Grade', grade === null ? '—' : format(grade, true) + '%'],
-    ['Inclination', distance < 0.01 ? '—' : format(Math.atan2(rise, horizontal) / rad, true) + '°'],
+    ['Inclination', inclination === null ? '—' : format(inclination, true) + '°'],
     ['Bearing', hasRun ? ((Math.round(bearing * 100) + 36000) % 36000 / 100).toFixed(2) + '°' : '—']
   ];
   const slope = grade === null ? '—' : format(grade, false, 1) + '%';
-  return { rows, label: length(distance) + '\nSlope: ' + slope };
+  return { rows, metrics, label: length(distance) + '\nSlope: ' + slope };
+}
+
+/** Save only complete pairs. Scene z is relative, so GeoJSON geometry stays 2D. */
+export interface MeasurementSet {
+  version: 1; image: string; saved: string; active: MeasurementPoint[]; kept: MeasurementPoint[][];
+}
+
+export function parseMeasurements(text: string, image: string): MeasurementSet {
+  const data = JSON.parse(text);
+  const valid = (pair: MeasurementPoint[]) => Array.isArray(pair) && pair.length === 2 &&
+    pair.every(p => p && [p.mapLon,p.mapLat,p.mapZ,p.rawLon,p.rawLat,p.alt].every(Number.isFinite) &&
+      Math.abs(p.mapLon)<=180 && Math.abs(p.rawLon)<=180 && Math.abs(p.mapLat)<=90 && Math.abs(p.rawLat)<=90) &&
+    !!measurementDetails(pair);
+  if (data?.version !== 1 || !image || data.image !== image || typeof data.saved !== 'string' ||
+      !Number.isFinite(Date.parse(data.saved)) || !Array.isArray(data.active) ||
+      (data.active.length && !valid(data.active)) || !Array.isArray(data.kept) ||
+      data.kept.length > 20 || !data.kept.every(valid) || !(data.active.length || data.kept.length))
+    throw Error('Invalid measurement set');
+  return data;
+}
+
+export function measurementFile(data: MeasurementSet, format: 'csv' | 'geojson') {
+  const pairs = data.active.length ? [...data.kept, data.active] : data.kept;
+  const features = pairs.map((pair, i) => {
+    const [a,b] = pair;
+    const properties = {
+      image: data.image, snapshot_utc: data.saved, pair: i+1, role: i<data.kept.length ? 'kept' : 'active',
+      approximate: true, ...measurementDetails(pair)!.metrics,
+      start_lon:a.mapLon, start_lat:a.mapLat, start_relative_z_m:a.mapZ,
+      end_lon:b.mapLon, end_lat:b.mapLat, end_relative_z_m:b.mapZ,
+      start_raw_lon:a.rawLon, start_raw_lat:a.rawLat, start_source_alt_m:a.alt,
+      end_raw_lon:b.rawLon, end_raw_lat:b.rawLat, end_source_alt_m:b.alt
+    };
+    return { type:'Feature', properties, geometry:{type:'LineString', coordinates:pair.map(p=>[p.mapLon,p.mapLat])} };
+  });
+  if (format === 'geojson') return JSON.stringify({type:'FeatureCollection',features});
+  const cell = (value: unknown) => {
+    if (typeof value !== 'string') return String(value ?? '');
+    const safe = /^[\s]*[=+@-]/.test(value) ? "'" + value : value;
+    return '"' + safe.replace(/"/g,'""') + '"';
+  };
+  return [Object.keys(features[0].properties).join(','),
+    ...features.map(f=>Object.values(f.properties).map(cell).join(','))].join('\r\n') + '\r\n';
 }
 
 export interface MeasurementLayer<G> { destroyed?: boolean; add(graphic: G): unknown; removeAll(): void; destroy(): void; }

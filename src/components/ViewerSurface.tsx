@@ -16,7 +16,12 @@ export interface ViewerSurfaceProps {
   noImageMessageVisible: boolean;
   loading: React.ComponentProps<typeof ImageryLoading>;
   lasso: {
+    contours?: React.Ref<SVGSVGElement>;
     active: boolean;
+    outline?: string;
+    completed?: boolean;
+    hidden?: boolean;
+    prior?: readonly {id:number;path:string;color:string}[];
     polygon: readonly [number, number][];
     onStart: React.PointerEventHandler<SVGSVGElement>;
     onMove: React.PointerEventHandler<SVGSVGElement>;
@@ -42,6 +47,8 @@ export function ViewerSurface({
     <div style={styles.container}>
       {/* This empty div is controlled by Mapillary, React will never touch its internals */}
       <div dir="ltr" ref={viewerRef} style={styles.viewer} />
+      {lasso.contours && <svg ref={lasso.contours} aria-hidden="true"
+        style={styles.contours}/>}
       {lasso.active && (
         <svg
           style={styles.lasso}
@@ -51,13 +58,17 @@ export function ViewerSurface({
           onPointerLeave={lasso.onEnd}
           onPointerCancel={lasso.onCancel}
         >
-          {lasso.polygon.length > 0 && (
+          {lasso.prior?.map(entry=>
+            <polygon key={entry.id} points={entry.path} pointerEvents="none" fill="none"
+              stroke={entry.color} strokeWidth="1.5" opacity={0.6} strokeLinejoin="round"
+              filter="drop-shadow(0 0 1px #00181c)"/>)}
+          {!lasso.hidden && lasso.polygon.length > 0 && (
             <polygon
               points={lasso.polygon.map((p) => `${p[0]},${p[1]}`).join(" ")}
-              fill="rgba(0, 255, 255, 0.2)"
-              stroke="cyan"
-              strokeWidth="2"
-              strokeDasharray="4 2"
+              fill={lasso.outline ?? "cyan"} fillOpacity={0.05}
+              stroke={lasso.outline ?? "cyan"} strokeLinejoin="round"
+              strokeWidth="2" filter="drop-shadow(0 0 1px #00181c)"
+              strokeDasharray={lasso.completed ? undefined : "4 2"}
             />
           )}
         </svg>

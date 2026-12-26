@@ -1,4 +1,4 @@
-import type { LassoDepthSummary } from '../features/point-cloud/lassoProjection';
+import type { LassoOperation, LassoHeightSummary, LassoDepthSummary } from '../features/point-cloud/lassoProjection';
 import type { CoverageAnalysisMeter } from '../features/coverage/coverageAnalysisMeter';
 import type {
   CategoryDisplayMode,
@@ -241,8 +241,12 @@ export interface WidgetState {
   isLassoMode: boolean;
   /** Array of 2D screen coordinates representing the user's drawn polygon */
   lassoDepth?: LassoDepthSummary;
+  exportingLasso?: boolean;
+  dimLasso?: boolean;
+  sceneLasso?: boolean;
+  lassoOperation?: LassoOperation;
   lassoSelectionCount?: number;
-  lassoHeights?: { count:number; min:number; max:number; mean:number };
+  lassoHeights?: LassoHeightSummary;
   lassoDepthPicking?: boolean;
   lassoPolygon: [number, number][];
   /** Maps the selected points to ArcGIS FeatureLayer ObjectIDs for highlighting */

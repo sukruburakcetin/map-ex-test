@@ -21,6 +21,29 @@ const photoCode = ts.transpileModule(
   });
   try {
     const page = await browser.newPage();
+    const strokeCode=ts.transpileModule(fs.readFileSync(__dirname+'/../src/features/point-cloud/lassoProjection.ts','utf8'),
+      {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText;
+    await page.evaluate(code=>{
+      const api={};
+      new Function('exports',code)(api);
+      const host=document.createElement('div');
+      host.style.cssText='position:absolute;left:20px;top:40px;width:200px;height:100px';
+      document.body.appendChild(host);
+      window.strokes=[];
+      window.arm=()=>api.drawSceneStroke(host,100,50,'red',p=>window.strokes.push(p));
+      window.arm();
+    },strokeCode);
+    await page.mouse.move(40,60);
+    await page.mouse.down();
+    await page.mouse.move(120,60);
+    await page.mouse.move(120,100);
+    await page.mouse.up();
+    await page.evaluate(()=>{window.arm();});
+    await page.keyboard.press('Escape');
+    if (!await page.evaluate(()=>!document.querySelector('svg') && window.strokes.length===2 &&
+        window.strokes[0][0].join()==='10,10' && window.strokes[0][2].join()==='50,30' && !window.strokes[1]))
+      throw Error('Scene stroke scale or cleanup');
+    await page.evaluate(()=>document.body.replaceChildren());
     page.on('console', (m) => {
       if (m.type() === 'error') console.error(m.text());
     });
@@ -68,7 +91,7 @@ const photoCode = ts.transpileModule(
       return {workerPoints:points.length,uiTicks:ticks};
     },[code,distanceCode]));
     console.log(
-      await page.evaluate(async (code) => {
+      await page.evaluate(async ([code,strokeCode]) => {
         const api = {};
         new Function('exports', code)(api);
         const canvas = document.createElement('canvas');
@@ -175,8 +198,8 @@ const photoCode = ts.transpileModule(
         const cloud = {lon:180,lat:0,east:111.32,north:-111.32,result:{
           points:points.map((_,i)=>({lon:i===5 ? -179.99 : 179.90+i/100,lat:i})),
         }};
-        const bounds = (first,last) => {
-          const b=trial.frameBounds(cloud);
+        const bounds = (first,last,ids) => {
+          const b=trial.frameBounds(cloud,ids);
           if (first===undefined) {
             if (b) throw Error('Expected no frame');
             return;
@@ -192,6 +215,22 @@ const photoCode = ts.transpileModule(
           draw.call(ctx);
           if (gl.getError() !== gl.NO_ERROR) throw Error('GL error');
         }
+        frame();
+        const sceneCloud={east:0,north:0,lat:0,base:0,up:0,result:{
+          points:points.map(p=>({lon:p.geometry.longitude,lat:0,alt:0}))}};
+        const stroke=[[65,45],[75,45],[75,55],[65,55]];
+        if (trial.sceneHits(sceneCloud,[1,3],stroke).join()!=='3' ||
+            trial.sceneHits(sceneCloud,[3,5],stroke).join()!=='3,5') throw Error('Through selection');
+        trial.setHeightRange([0,2.5]);
+        const pixels=[];
+        trial.sceneHits(sceneCloud,[1,3,5],[],(x,y)=>pixels.push([x,y]));
+        if (pixels.length!==2 || pixels.some(([x,y],i)=>Math.abs(x-[30,70][i])>0.01 || Math.abs(y-50)>0.01))
+          throw Error('Photo contour projection '+JSON.stringify(pixels));
+        if (trial.sceneHits(sceneCloud,[1,3,5],stroke).join()!=='5') throw Error('Scene height eligibility');
+        trial.setHeightRange();
+        view.stationary=false;
+        if (trial.sceneHits(sceneCloud,[1,3],stroke)) throw Error('Moving camera accepted');
+        view.stationary=true;
         const hostPack=gl.createBuffer();
         gl.pixelStorei(gl.PACK_ROW_LENGTH,20);
         gl.pixelStorei(gl.PACK_SKIP_ROWS,1);
@@ -219,6 +258,27 @@ const photoCode = ts.transpileModule(
         frame();
         current=false;
         if (await stale!==-1 || trial.clipStats().asyncHoverReads!==3) throw Error('Stale hover');
+        const visibleRows=async (polygon,depth=1)=>{
+          const mask=trial.visibleMask(polygon,()=>true);
+          gl.clearDepth(depth);
+          gl.clear(gl.DEPTH_BUFFER_BIT);
+          draw.call(ctx);
+          const rows=await mask;
+          if (!rows || gl.getError()!==gl.NO_ERROR) throw Error('Depth mask unavailable');
+          return Array.from(rows.keys()).filter(i=>rows[i]).join();
+        };
+        if (await visibleRows(stroke)!=='3') throw Error('Visible included overlapping rear sample');
+        if (await visibleRows(stroke,.1)!=='') throw Error('Visible ignored foreground scene geometry');
+        if (await visibleRows([[0,0],[100,0],[100,100],[0,100]])!=='0,1,2,3,4')
+          throw Error('Large visible mask mismatch');
+        trial.setHeightRange([0,0]);
+        if (await visibleRows(stroke)!=='5') throw Error('Hidden foreground still occludes');
+        trial.setHeightRange();
+        let validMask=true;
+        const obsoleteMask=trial.visibleMask(stroke,()=>validMask);
+        frame();
+        validMask=false;
+        if (await obsoleteMask!==undefined) throw Error('Stale visibility result');
         let checks = 0;
         for (const [mode, palette] of Object.entries({
           elevation: ['0000ff', '00ffff', '00ff00', 'ffff00', 'ff0000'],
@@ -250,6 +310,9 @@ const photoCode = ts.transpileModule(
         };
         trial.setAppearance('rgb', 100);
         bounds(0,5);
+        bounds(1,3,[4,2,0,99]);
+        bounds(1,1,[2]);
+        bounds(undefined,undefined,[]);
         trial.setArea(area('radius', 10), 0, 0, true);
         bounds();
         frame();
@@ -377,10 +440,10 @@ const photoCode = ts.transpileModule(
         if (stats.stagingBytesReleased!==points.length*15 || !data.colors.length) throw Error('Staging ownership');
         if (stats.uploads !== uploads || stats.clipChanges !== 5 || stats.previews !== 2 || indices !== 6 || stats.indexUploads !== indices)
           throw Error('Buffer counters');
-        const cyan = x => {
+        const yellow = x => {
           const pixel=new Uint8Array(4);
           gl.readPixels(x,50,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
-          return pixel[0]===0 && pixel[1]===255 && pixel[2]===255;
+          return pixel[0]===255 && pixel[1]===230 && pixel[2]===0;
         };
         frame();
         const beforeBatch=trial.clipStats();
@@ -391,26 +454,26 @@ const photoCode = ts.transpileModule(
         if (batch.renderRequests!==beforeBatch.renderRequests+1 || batch.mergedRequests!==beforeBatch.mergedRequests+2)
           throw Error('Expected one request for crop, selection and pick');
         frame();
-        if (!cyan(70) || cyan(30) || cyan(10) || (await selectedPick)!==1) throw Error('Lasso crop or ID');
+        if (!yellow(70) || yellow(30) || yellow(10) || (await selectedPick)!==1) throw Error('Lasso crop or ID');
         picks++;
         trial.setSelection([4,1,0,99]);
         if (trial.clipStats().renderRequests!==batch.renderRequests) throw Error('Duplicate selection redraw');
         trial.setAppearance('rgb',50);
         frame();
-        if (!cyan(70) || trial.clipStats().selectionUploads!==1) throw Error('Lasso reuse');
+        if (!yellow(70) || trial.clipStats().selectionUploads!==1) throw Error('Lasso reuse');
         trial.setSelection([2]);
         frame();
-        if (!cyan(30) || cyan(70)) throw Error('Lasso refinement');
+        if (!yellow(30) || yellow(70)) throw Error('Lasso refinement');
         trial.setSelection([]);
         frame();
-        if (cyan(30) || lit()!=='30,70') throw Error('Lasso cleared crop');
+        if (yellow(30) || lit()!=='30,70') throw Error('Lasso cleared crop');
         trial.setArea(area('all'),0,0);
         trial.setSelection([6]);
         frame();
-        if (cyan(70)) throw Error('Occluded lasso point visible');
+        if (yellow(70)) throw Error('Occluded lasso point visible');
         trial.setHeightRange([0,0]);
         frame();
-        if (!cyan(70)) throw Error('Filtered lasso depth');
+        if (!yellow(70)) throw Error('Filtered lasso depth');
         trial.setSelection([]);
         trial.setHeightRange();
         trial.setAppearance('rgb',100);
@@ -526,6 +589,14 @@ const photoCode = ts.transpileModule(
         frame();
         if (await cropped!==8192 || spatial.originalIndex(8192)!==32768 ||
             spatial.clipStats().submittedPoints!==16384) throw Error('Spatial crop ID mismatch');
+        const cropRows=spatial.sceneRows(stroke);
+        if (!cropRows || spatial.sceneHits(cloudData,cropRows,stroke).join()!=='8192')
+          throw Error('Lasso lost cropped point identity');
+        const croppedMask=spatial.visibleMask(stroke,()=>true);
+        frame();
+        const mask=await croppedMask;
+        if (!mask || mask.length!==16384 || !mask[8192] || mask.reduce((a,b)=>a+b,0)!==1)
+          throw Error('Visible mask crop mismatch');
         const beforeIsolation=spatial.clipStats().uploads;
         const obsoletePick=spatial.pick(50,50,3);
         if (!spatial.setSelectionFocus([32769]) || await obsoletePick!==-1 ||
@@ -544,9 +615,63 @@ const photoCode = ts.transpileModule(
         frame();
         if (lit()!=='50,70' || spatial.clipStats().focusedPoints!==null ||
             spatial.clipStats().uploads!==beforeIsolation) throw Error('Selection reset rebuilt cloud');
+        if (!spatial.hideRows(new Set([8192])) || spatial.hideRows(new Set([16384]))) throw Error("Invalid hide mask");
+        const hiddenPick=spatial.pick(70,50,3,true);
+        frame();
+        if (await hiddenPick!==-1 || lit()!=="50" || spatial.sceneHits(cloudData,cropRows,stroke).length ||
+            spatial.clipStats().submittedPoints!==16383) throw Error("Hidden point still eligible");
+        spatial.hideRows(new Set(Array.from({length:16384},(_,i)=>i)));
+        frame();
+        if (lit()!=="" || spatial.clipStats().submittedPoints!==0) throw Error("Hide all leaked");
+        spatial.setPhotoIndices();
+        frame();
+        if (lit()!=="50,70" || spatial.clipStats().uploads!==beforeIsolation) throw Error("Restore rebuilt cloud");
         spatial.destroy();
-        return {...result,culledPoints:statsLarge.culledPoints,groupedCulled:grouped.culledPoints};
-      }, code),
+        const lassoApi={};
+        new Function('exports',strokeCode)(lassoApi);
+        const search=new lassoApi.LassoSelections();
+        const samples=Array.from({length:222582},(_,i)=>({
+          lon:(i%472)/236-1,lat:Math.floor(i/472)/236-1,alt:(i%13)/32,
+          rawLon:0,rawLat:0,r:12,g:34,b:56
+        }));
+        const big={...cloudData,result:{...cloudData.result,points:samples}};
+        let converted=0;
+        const staged=api.trialBuffers([],samples.length,0,(src,dest)=>{
+          converted+=src.length/3;dest.set(src);return true;
+        },big);
+        ctx.camera.viewMatrix=identity.slice();
+        ctx.camera.projectionMatrix=identity.slice();
+        const benchmark=api.startTrial(node,view,staged,3,()=>{},()=>{fail=true});
+        frame();
+        const scan=async (polygon,fast,mode='replace',selected=undefined)=>{
+          converted=0;
+          const started=performance.now();
+          const subset=fast ? benchmark.sceneRows(polygon) : undefined;
+          const hits=await search.sceneCandidates(samples,mode,selected,
+            rows=>benchmark.sceneHits(big,rows,polygon),()=>true,undefined,subset);
+          return {hits,converted,ms:performance.now()-started};
+        };
+        const outline=[[41,48],[52,41],[58,50],[52,54],[44,58]];
+        const timings=[], baseline=[];
+        for(let i=0;i<4;i++){
+          const full=await scan(outline,false);
+          const fast=await scan(outline,true);
+          if(!full.hits.length || full.hits.join()!==fast.hits.join()) throw Error('Lasso point IDs differ');
+          if(i){timings.push(fast.ms);baseline.push(full.ms)}
+          if(i===3) console.log(JSON.stringify({points:samples.length,hits:fast.hits.length,converted:fast.converted}));
+        }
+        const median=values=>Math.round(values.sort((a,b)=>a-b)[1]*10)/10;
+        const lassoBench={points:samples.length,projected:converted,scanMs:median(baseline),indexedMs:median(timings)};
+        if (converted>=samples.length/2) throw Error('Small stroke projected too many points');
+        const existing=[...Array(1000)].map((_,i)=>100000+i);
+        const a=await scan(outline,false,'add',existing), b=await scan(outline,true,'add',existing);
+        if (a.hits.join()!==b.hits.join()) throw Error('Lasso Add mismatch');
+        if (benchmark.sceneRows([[0,0],[100,0],[100,100],[0,100]])!==undefined)
+          throw Error('Expected broad stroke fallback');
+        if (fail) throw Error('Render failure in lasso benchmark');
+        benchmark.destroy();
+        return {...result,lassoBench,culledPoints:statsLarge.culledPoints,groupedCulled:grouped.culledPoints};
+      }, [code,strokeCode]),
     );
     console.log(await page.evaluate((source) => {
       const api = {};
@@ -591,6 +716,15 @@ const photoCode = ts.transpileModule(
         owner.updateLasso([0,1]);
         owner.updateLasso([]);
         if (transfers!==initialTransfers) throw Error('Unused selection upload');
+        verify(8,[18,52,86,242]);
+        owner.updateLasso([0]);
+        verify(8,[255,230,0,255]);
+        const rim=new Uint8Array(4);
+        gl.readPixels(29,16,1,1,gl.RGBA,gl.UNSIGNED_BYTE,rim);
+        if (rim[0]!==18 || rim[1]!==23 || rim[3]!==255) throw Error('Photo outline '+rim);
+        verify(8,[255,230,0,255]);
+        if (transfers!==initialTransfers+1) throw Error('Repeated selection upload');
+        owner.updateLasso([]);
         verify(8,[18,52,86,242]);
         rows[1].r=7.25;
         owner.updateColors();
@@ -641,13 +775,15 @@ const photoCode = ts.transpileModule(
         verify(32,[0,0,0,0]);
         if (owner.photoHover(16.5,16.5,33,33,2)!==-1) throw Error('Hidden hover');
         crop([1,0],4);
-        verify(32,[18,52,86,242]);
+        owner.updateLasso([1]);
+        verify(32,[255,230,0,255]);
         if (owner.photoHover(16.5,16.5,33,33,2)!==1 || conversions!==2) throw Error('Crop identity');
         if (gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING)!==host) throw Error('Draw binding');
         owner.setPhotoFocus(new Set([rows[1]]));
         verify(32,[0,0,0,0]);
         owner.setPhotoFocus();
-        verify(32,[18,52,86,242]);
+        verify(32,[255,230,0,255]);
+        owner.updateLasso([]);
         crop([],0);
         verify(32,[0,0,0,0]);
         crop([0,1],0);

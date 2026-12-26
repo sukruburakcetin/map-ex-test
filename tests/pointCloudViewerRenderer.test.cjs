@@ -12,7 +12,7 @@ function setup(kind,{add=true,groundHeight=1.5,lassoLocation=-1}={}){const trace
  if(kind==='baseline' && flags)gl.deleteBuffer(flags);
  this.renderer=null},resize(){this.resizeCount++}};viewers.push(v);return v}w.mapillaryViewer=viewer();const oldWarn=console.warn;return{kind,w,trace,warnings,calls,gl,win,viewers,viewer,run(fn){console.warn=(...a)=>warnings.push(a.map(x=>x instanceof Error?x.message:x));try{return fn()}finally{console.warn=oldWarn}},get callback(){return w.mapillaryViewer.renderer},get owner(){return w._pointCloudViewerRenderer},ready(){return kind==='working'?this.owner?.ready:!!(w._pointCloudRendererActive&&this.owner?._gl&&this.owner?._currentReference)},projection(){return kind==='working'?this.owner?.getProjection():this.owner?._lastViewMatrix&&{viewMatrix:this.owner._lastViewMatrix,projectionMatrix:this.owner._lastProjMatrix,reference:this.owner._currentReference}},selected(){return kind==='working'?this.owner?.selectedIndex:this.owner?._selectedIndex}}}
 // Check the revised hover and pinned marker shaders separately from GL ordering.
-const shaderHashes=['c5c9af67e539c0e61d770a15995c0d45c2fcba0aaa1f70190338cb564d0f40af', 'c276a3d3d86f1469f3dd2398a7adf90fd7601eb62c204c456855c3b99751daed'];
+const shaderHashes=['3d5deb1d454d4d586e6985b75f15bafc7aaf5391e58f737474de4a0b9cb3f465', '6e2e105c1d627b4d41f68fa86c2d3147eb23365221fead63abeee2c9841a1932'];
 function operations(trace,current){
  let index=0;
  return trace.map(event=>{
@@ -72,7 +72,7 @@ test('empty cloud render path preserves matrix snapshots and skips drawing',()=>
 test('same-view replacement and repeated detach preserve original GL cleanup and warning behavior',()=>{compare(h=>{h.w.addViewerPointCloudRenderer({points},'image');h.w.addViewerPointCloudRenderer({points:points.slice(0,2)},'image2');h.w.removeViewerPointCloudRenderer();h.w.removeViewerPointCloudRenderer();assert.equal(h.viewers[0].adds,2);assert.equal(h.viewers[0].removes,2);assert.equal(h.ready(),false)})});
 test('add failure does not claim active registration; removal failure remains best effort',()=>{compare(h=>{h.w.mapillaryViewer.throwAdd=true;h.w.addViewerPointCloudRenderer({points},'image');assert.equal(h.owner,null);h.w.mapillaryViewer.throwAdd=false;h.w.addViewerPointCloudRenderer({points},'image');h.w.mapillaryViewer.throwRemove=true;h.w.removeViewerPointCloudRenderer();h.w.removeViewerPointCloudRenderer();assert.equal(h.ready(),false)})});
 test('owner removes the registration from its creating viewer when host reference changes/disappears',()=>{for(const replacement of ['other','missing']){const h=setup('working');h.run(()=>{h.w.addViewerPointCloudRenderer({points},'image');const original=h.w.mapillaryViewer;h.w.mapillaryViewer=replacement==='other'?h.viewer():null;h.w.removeViewerPointCloudRenderer();assert.equal(original.removes,1);assert.equal(original.renderer,null);assert.equal(h.owner.ready,false);assert.equal(h.w.mapillaryViewer?.removes||0,0)})}});
-test('runtime retains typed renderer access, lasso projection math and depth capture',()=>{
+test('runtime retains typed renderer access, lasso projection math and depth capture',async()=>{
  const after=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');assert(!after.includes('_pointCloudRendererActive'));assert(!/renderer\._|_pointCloudViewerRenderer\?*\._/.test(after));
  const old=runtimeMethods('baseline',['calculateLassoSelection']),next=runtimeMethods('working',['calculateLassoSelection']);
  const projection=fs.readFileSync(root+'/src/features/point-cloud/lassoProjection.ts','utf8');
@@ -84,8 +84,8 @@ test('runtime retains typed renderer access, lasso projection math and depth cap
  assert.deepEqual(tokens(moved.replace(capture,'').replace('if (projection.heightMask?.(p.alt)) return;', '').replace('if (projection.focus && !projection.focus.has(p as PointCloudPoint)) return;', '').replace('if (projection.excluded?.has(p.sourceCluster ?? -1)) return;', '').replace('if (projection.offset) enuCoords[2] += projection.offset.shift;', '').replace('if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;', '')),tokens(core(old)));
  const api={};
  new Function('exports',compile(projection))(api);
- const W=new Function('selectLassoIndices','geodeticToEnu','suggestLassoDepthRange',
-   compile('return class Widget{'+next+'}'))(api.selectLassoIndices,(x,y,z)=>[x,y,z],api.suggestLassoDepthRange);
+ const W=new Function('selectLassoIndices','geodeticToEnu','suggestLassoDepthRange','lassoHeightDistribution','lassoSpatialStats',
+   compile('return class Widget{'+next+'}'))(api.selectLassoIndices,(x,y,z)=>[x,y,z],api.suggestLassoDepthRange,api.lassoHeightDistribution,api.lassoSpatialStats);
  const w=new W(),matrix=Float32Array.from({length:16},(_,i)=>Number(i%5===0));
  const mixed=[0,1,undefined].map(sourceCluster=>({sourceCluster,rawLon:0,rawLat:0,alt:12}));
  const view=matrix.slice(); view[6]=1;view[5]=0;view[9]=1;view[10]=0;
@@ -99,7 +99,7 @@ test('runtime retains typed renderer access, lasso projection math and depth cap
  const published=[];
  Object.assign(w,{
    _baseAlt:2,_nudgeZ:0.5,state:{lassoPolygon:[[30,30],[70,30],[70,70],[30,70]]},
-   _filteredPointCloudPoints:[{rawLon:0,rawLat:0,alt:2},{rawLon:1,rawLat:0,alt:3},{rawLon:0,rawLat:0,alt:5}],
+   _filteredPointCloudPoints:[{lon:0,lat:0,rawLon:0,rawLat:0,alt:2},{lon:0,lat:0,rawLon:1,rawLat:0,alt:3},{lon:0,lat:0,rawLon:0,rawLat:0,alt:5}],
    viewerContainer:{current:{querySelector:()=>({clientWidth:100,clientHeight:100})}},
    _pointCloudViewerRenderer:{getProjection:()=>({viewMatrix:matrix,projectionMatrix:matrix,reference:{lng:0,lat:0,alt:0}}),updateLasso:ids=>published.push(ids)},
    pointCloudObjectIds:ids=>ids.map(i=>100+i),setState(p,done){Object.assign(this.state,p);done()},highlightLassoInArcGIS(){}
@@ -107,10 +107,18 @@ test('runtime retains typed renderer access, lasso projection math and depth cap
  w.calculateLassoSelection();
  assert.deepEqual(w.state.lassoSelectedObjectIds,[100,102]);
  assert.deepEqual(w.state.lassoDepth.bounds,[2,5]);
- assert.deepEqual(w.state.lassoHeights,{count:2,min:0.5,max:3.5,mean:2});
+ const {distribution,spatial,...summary}=w.state.lassoHeights;
+ assert.equal((await spatial(()=>false)).range,3);
+ assert.equal(distribution().median,2);
+ assert.equal(distribution().deviation,1.5);
+ assert.deepEqual(summary,{count:2,min:0.5,max:3.5,mean:2});
  w.calculateLassoSelection([4,5]);
  assert.deepEqual(w.state.lassoSelectedObjectIds,[102]);
- assert.deepEqual(w.state.lassoHeights,{count:1,min:3.5,max:3.5,mean:3.5});
+ const {distribution:filtered,spatial:spatialFiltered,...remaining}=w.state.lassoHeights;
+ assert.equal((await spatialFiltered(()=>false)).range,0);
+ assert.equal(filtered().median,3.5);
+ assert.equal(filtered().deviation,0);
+ assert.deepEqual(remaining,{count:1,min:3.5,max:3.5,mean:3.5});
  w._filteredPointCloudPoints=[];
  w.calculateLassoSelection([2,3]);
  assert.deepEqual(published,[[0,2],[2]]);
@@ -831,6 +839,14 @@ test('Auto resumes only on a settled compatible layer and all display styles sta
    state.pointCloudColorMode=mode;state.cloudDisplay.opacity=35;
    assert(w.gpuSupported());w.applyCloudAppearance(true,true);
    assert.deepEqual(styles.at(-1),[mode,35]);
+   Object.assign(state,{dimLasso:true,isLassoMode:true,lassoSelectedObjectIds:[1]});
+   w.applyCloudAppearance(false,false);
+   assert.deepEqual(styles.at(-1),[mode,8.75]);
+   assert.equal(state.cloudDisplay.opacity,35);
+   state.pointCloudSceneFocus={mode:'selection'};
+   w.applyCloudAppearance(false,false);
+   assert.deepEqual(styles.at(-1),[mode,35]);
+   Object.assign(state,{dimLasso:false,isLassoMode:false,pointCloudSceneFocus:undefined});
    assert.equal(layer.visible,false);assert.equal(layer.renderer,undefined);
  }
 });
@@ -928,6 +944,14 @@ test('resident framing keeps the session, pads extents, handles one point, empty
  const w=Object.assign(new W(),{gpuSession:session,_pointCloudAcquisition:{result},
    state:{cloudGpu:true,pointCloudVisible:true,cloudDisplay:{target:'both'},jimuMapView:{view}},
    _owned:v=>v,showToast:v=>messages.push(v)});
+ const ids=[1,3];
+ Object.assign(w.state,{isLassoMode:true,lassoSelectedObjectIds:ids});
+ await w.frameCloud(ids);
+ assert.deepEqual(moves.splice(0),[1.25]);
+ const pending=w.frameCloud(ids);
+ w.state.lassoSelectedObjectIds=[];
+ await pending;
+ assert.deepEqual(moves,[]);
  await Promise.all([w.frameCloud(),w.frameCloud()]);
  bounds.xmax=1;await w.frameCloud();
  bounds=undefined;await w.frameCloud();
@@ -1457,4 +1481,55 @@ test('photo and scene measurements share calibrated anchors, raw identity and en
  state.imageId='a';w.sourceHeightPreview={gpu:true};photo();
  w.sourceHeightPreview=undefined;r._points=rows.map(p=>({...p}));photo();
  assert.deepEqual(state.measurePoints,pair);
+});
+
+test('photo snap magnifier previews the actual supported sample and falls back on sparse or hidden points',()=>{
+ const m=Float32Array.from({length:16},(_,i)=>+(i%5===0));
+ const r={_hoverPositions:new Float32Array([0,0,0,.02,0,0,.03,0,0,.04,0,0]),_lastViewMatrix:m,_lastProjMatrix:m,
+  _modelMatrix:m.slice(),_points:[0,.36,.37,.38].map(alt=>({lon:20,lat:40,alt,sourceCluster:1}))};
+ const pick=opts=>PointCloudViewerRenderer.prototype.photoHover.call({renderer:r,ready:true},50,50,100,100,10,()=>true,opts);
+ assert.equal(pick(),0);
+ const outcomes=[], outcome=value=>outcomes.push(value);
+ const preview=[];
+ assert.equal(pick({smart:true,outcome,preview:(x,y,selected)=>{if(selected)preview.push(Math.round(x))}}),1);
+ assert.deepEqual(preview,[1]);
+ assert.equal(pick({smart:true}),1);
+ r._points[3].sourceCluster=2;
+ assert.equal(pick({smart:true}),0);
+ r._points[3].sourceCluster=1;
+ r._heightMask=alt=>alt>.375;
+ assert.equal(pick({smart:true,outcome}),0);
+ r._heightMask=undefined;
+ r._points[0].alt=.35;
+ assert.equal(pick({smart:true,outcome}),0);
+ assert.deepEqual(outcomes,['moved','fallback','confirmed']);
+});
+
+test('scene lasso spatial blocks retain every projected point in rotated perspective views',()=>{
+ const {cloudBlockBounds,lassoBlocks}=gpuTrial.exports;
+ const n=65543,points=new Float32Array(n*3);
+ for(let i=0;i<n;i++){
+   points[i*3]=Math.floor(i/256)/10-12;
+   points[i*3+1]=(i%31)/10-1;
+   points[i*3+2]=(i%11)/10-6;
+ }
+ const boxes=cloudBlockBounds(points,256);
+ assert.equal(boxes.length,6*Math.ceil(n/256));
+ const p=Float32Array.from([1.5,0,0,0,0,2,0,0,0,0,-1.01,-1,0,0,-.2,0]);
+ let tested=0;
+ for(const angle of [0,.3,-.7,1.2,3]){
+   const v=Float32Array.from([Math.cos(angle),0,Math.sin(angle),0,0,1,0,0,-Math.sin(angle),0,Math.cos(angle),0,1,0,-1,1]);
+   const kept=new Set(lassoBlocks(boxes,v,p,800,400,[[200,130],[540,130],[540,260],[200,260]]));
+   assert(kept.size<n/256);
+   for(let i=0;i<n;i++){
+     const x=points[i*3],y=points[i*3+1],z=points[i*3+2];
+     const w=1-v[2]*x-v[10]*z;
+     if(w<=0 || Math.abs(-p[10]*w+p[14])>w) continue;
+     const sx=400*(1+1.5*(v[0]*x+v[8]*z+1)/w),sy=200*(1-2*y/w);
+     if(sx<200 || sx>540 || sy<130 || sy>260) continue;
+     tested++;
+     assert(kept.has(Math.floor(i/256)));
+   }
+ }
+ assert(tested>100);
 });

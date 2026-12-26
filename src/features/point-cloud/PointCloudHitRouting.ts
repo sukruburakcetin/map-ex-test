@@ -62,6 +62,11 @@ export class PointCloudHitRouting<G extends PointCloudHitGeometry> {
     d.setMeasurement(points, () => { if (mode !== 'arm') d.updateMeasurement(); });
   }
 
+  /** Load a validated snapshot as one undoable edit. */
+  restoreMeasurements(active: MeasurementPoint[], kept: MeasurementPoint[][]): void {
+    if (this.dependencies.readState().isMeasureMode) this.commit(active.slice(), kept.map(pair => pair.slice()));
+  }
+
   measurementAction(action: 0 | 1 | 'undo' | 'clear' | 'keep' | {open: number} | {remove: number}): void {
     const { isMeasureMode, measurePoints: points } = this.dependencies.readState();
     if (!isMeasureMode) return;
@@ -90,6 +95,40 @@ export class PointCloudHitRouting<G extends PointCloudHitGeometry> {
     }
   }
 
+  private readonly samples = new WeakMap<MeasurementPoint, PointCloudPoint>();
+
+  /** Full-cloud check, independent of screen resolution, crop and snap mode. */
+  endpointSupport(result: PointCloudResult, neighbors: (result: PointCloudResult, p: PointCloudPoint, radius: number) => number[]) {
+    const rows = result.points;
+    return this.dependencies.readState().measurePoints.map(endpoint => {
+      let sample = this.samples.get(endpoint);
+      if (!sample) {
+        // Saved pairs predate sample IDs. Never substitute a nearby point for a missing sample.
+        for (const p of rows) {
+          if (p.alt !== endpoint.alt || (p.rawLon || p.lon) !== endpoint.rawLon ||
+              (p.rawLat || p.lat) !== endpoint.rawLat) continue;
+          if (sample) return null;
+          sample = p;
+        }
+        if (!sample) return null;
+      }
+      let found = false, close = 0, total = 0, nearest = Infinity;
+      const east = 111320 * Math.cos(sample.lat * Math.PI / 180);
+      for (const i of neighbors(result, sample, 1)) {
+        const p = rows[i];
+        if (p === sample) { found = true; continue; }
+        if (p.sourceCluster !== sample.sourceCluster) continue;
+        const delta = Math.abs(p.lon - sample.lon);
+        const d = Math.hypot(Math.min(delta, 360 - delta) * east, (p.lat - sample.lat) * 111320, p.alt - sample.alt);
+        if (d === 0) continue;
+        nearest = Math.min(nearest, d);
+        if (d <= 0.2) close++;
+        total++;
+      }
+      return found ? {close, total, nearest: total ? nearest : null, source:sample.sourceCluster} : null;
+    });
+  }
+
   /** Both pickers supply calibrated scene anchors without the display offset.
    * Distance and slope use the retained sample, independent of scene nudges. */
   measurePoint(p:PointCloudPoint,geom:PointCloudHitGeometry):void {
@@ -98,6 +137,7 @@ export class PointCloudHitRouting<G extends PointCloudHitGeometry> {
       mapLon:geom.longitude, mapLat:geom.latitude, mapZ:geom.z,
       rawLon:p.rawLon || p.lon, rawLat:p.rawLat || p.lat, alt:p.alt,
     };
+    this.samples.set(newPt,p);
     const previous=d.readState().measurePoints;
     const edit = this.edits.get(previous);
     const endpoint = edit?.endpoint;

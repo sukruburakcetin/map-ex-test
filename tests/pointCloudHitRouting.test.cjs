@@ -131,3 +131,37 @@ test('Keep, swap, edit, remove and undo preserve the other pairs and respect ses
  state.measurePoints=[];
  assert.deepEqual(hits.retainedMeasurements,[]);
 });
+
+test('restore replaces active and kept pairs together and undo restores the previous set',()=>{
+ const h=setup('working'), state=h.w.state, hits=h.w._pointCloudHits;
+ state.isMeasureMode=true;
+ h.click([hit()]);h.click([hit()]);
+ const a=state.measurePoints;
+ hits.measurementAction('keep');
+ h.click([hit()]);
+ const draft=state.measurePoints;
+ hits.restoreMeasurements(a,[]);
+ assert.deepEqual(state.measurePoints,a);
+ assert.deepEqual(hits.retainedMeasurements,[]);
+ hits.measurementAction('undo');
+ assert.deepEqual(state.measurePoints,draft);
+ assert.deepEqual(hits.retainedMeasurements,[a]);
+});
+
+test('endpoint support excludes the anchor, duplicates and other sources, and handles restored samples',()=>{
+ const h=setup('working'), hits=h.w._pointCloudHits;
+ h.w.state.isMeasureMode=true;
+ h.points[0].sourceCluster=1;
+ h.points[1].sourceCluster=2;
+ h.click([hit()]);h.click([hit({pointIndex:1,originalIndex:1})]);
+ const a=h.points[0],b=h.points[1];
+ const result={points:[a,b,{...a},{...a,alt:a.alt+.125},{...a,alt:a.alt-.125},{...a,alt:a.alt+.5},{...a,alt:a.alt+.1,sourceCluster:2}]};
+ const nearby=(r,p)=>r.points.flatMap((q,i)=>p.lon===q.lon?[i]:[]);
+ const check=()=>hits.endpointSupport(result,nearby);
+ assert.deepEqual(check(),[{close:2,total:3,nearest:.125,source:1},{close:0,total:0,nearest:null,source:2}]);
+ hits.restoreMeasurements(structuredClone(h.w.state.measurePoints),[]);
+ assert.equal(check()[0],null);
+ assert.equal(check()[1].source,2);
+ result.points.splice(2,1);
+ assert.equal(check()[0].close,2);
+});

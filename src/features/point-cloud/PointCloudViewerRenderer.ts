@@ -48,7 +48,7 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
   _lassoBuffer: WebGLBuffer | null;
   _vertexCount: number;
   _heightMask?: (alt: number) => boolean;
-  _focus?: ReadonlySet<PointCloudPoint>;
+  _focus?: Pick<ReadonlySet<PointCloudPoint>,'has'>;
   _excluded?: ReadonlySet<number>;
   _photoSource?: number;
   _offset?: PhotoOffset;
@@ -79,7 +79,7 @@ type PhotoOffset = { readonly source: number; readonly shift: number };
 export interface PointCloudProjection {
   readonly offset?: PhotoOffset;
   readonly heightMask?: (alt: number) => boolean;
-  readonly focus?: ReadonlySet<PointCloudPoint>;
+  readonly focus?: Pick<ReadonlySet<PointCloudPoint>,'has'>;
   readonly excluded?: ReadonlySet<number>;
   readonly photoSource?: number;
   readonly viewMatrix: Float32Array;
@@ -106,7 +106,8 @@ export class PointCloudViewerRenderer {
 
   /** Current index in the filtered viewer point array; -1 clears the highlight. */
   /** Pick in the same aligned ENU buffer used for the photo draw. */
-  photoHover(x:number,y:number,width:number,height:number,radius=6, eligible?:(point:PointCloudPoint,index:number)=>boolean):number {
+  photoHover(x:number,y:number,width:number,height:number,radius=6, eligible?:(point:PointCloudPoint,index:number)=>boolean,
+      assist?:{smart:boolean; outcome?:(value:'moved'|'confirmed'|'fallback')=>void; preview?:(dx:number,dy:number,selected:boolean)=>void}):number {
     const r=this.renderer, xyz=r?._hoverPositions, v=r?._lastViewMatrix, p=r?._lastProjMatrix;
     if (!r || !xyz || !v || !p || !width || !height || !this.ready) return -1;
     const m=new Float64Array(16);
@@ -114,22 +115,50 @@ export class PointCloudViewerRenderer {
       for (let k=0;k<4;k++) m[col+row]+=p[k*4+row]*v[col+k];
     }
     let best=-1, limit=radius*radius, depth=Infinity;
+    const candidates=assist ? [] as {index:number;dx:number;dy:number;distance:number;z:number}[] : undefined;
+    const window2=assist?.preview ? Math.max(limit,18*18) : limit;
     for (let index=0;index<r._points.length;index++) {
       const i=(r._photoIndices?.[index] ?? index)*3;
       const a=xyz[i], b=xyz[i+1], c=xyz[i+2]+r._modelMatrix[14];
       const w=m[3]*a+m[7]*b+m[11]*c+m[15];
       if (w<=0) continue;
       const dx=((m[0]*a+m[4]*b+m[8]*c+m[12])/w+1)*width/2-x;
-      if (dx*dx>limit) continue;
+      if (dx*dx>(assist ? window2 : limit)) continue;
       const dy=(1-(m[1]*a+m[5]*b+m[9]*c+m[13])/w)*height/2-y;
       const distance=dx*dx+dy*dy;
       const z=(m[2]*a+m[6]*b+m[10]*c+m[14])/w;
-      if (distance>limit || !(z>=-1 && z<=1) || (distance===limit && z>=depth)) continue;
+      if (distance>(assist ? window2 : limit) || !(z>=-1 && z<=1)) continue;
       const point=r._points[index];
       if (!point || r._heightMask?.(point.alt) || r._excluded?.has(point.sourceCluster ?? -1) ||
           (r._focus && !r._focus.has(point)) || (r._photoSource!==undefined && r._photoSource!==point.sourceCluster)) continue;
       if (eligible && (!eligible(point,index) || Math.abs(dx+x-width/2)>width/2 || Math.abs(dy+y-height/2)>height/2)) continue;
+      if (distance<=radius*radius) candidates?.push({index,dx,dy,distance,z});
+      assist?.preview?.(dx,dy,false);
+      if (distance>limit || (distance===limit && z>=depth)) continue;
       best=index; limit=distance; depth=z;
+    }
+    if (best>=0 && candidates) {
+      if (assist?.smart) {
+        // Only consider visible samples very close to the exact pick. Bound pairwise work.
+        const anchor=r._points[best], east=111320*Math.cos(anchor.lat*Math.PI/180);
+        const separation=(a:PointCloudPoint,b:PointCloudPoint)=>
+          ((a.lon-b.lon)*east)**2+((a.lat-b.lat)*111320)**2+(a.alt-b.alt)**2;
+        const local=candidates.filter(c=>c.distance<=(Math.sqrt(limit)+3)**2 &&
+          r._points[c.index].sourceCluster===anchor.sourceCluster &&
+          separation(anchor,r._points[c.index])<=0.25)
+          .sort((a,b)=>a.distance-b.distance || a.z-b.z).slice(0,32);
+        let outcome:'moved'|'confirmed'|'fallback'='fallback';
+        for (const c of local) {
+          let support=0;
+          for (const other of local) {
+            if (other!==c && separation(r._points[c.index],r._points[other.index])<=0.04) support++;
+          }
+          if (support>=2) { outcome=c.index===best?'confirmed':'moved'; best=c.index; break; }
+        }
+        assist.outcome?.(outcome);
+      }
+      const chosen=candidates.find(c=>c.index===best);
+      if (chosen) assist?.preview?.(chosen.dx,chosen.dy,true);
     }
     return best;
   }
@@ -164,7 +193,7 @@ export class PointCloudViewerRenderer {
     });
   }
 
-  setPhotoFocus(points?: ReadonlySet<PointCloudPoint>): boolean {
+  setPhotoFocus(points?: Pick<ReadonlySet<PointCloudPoint>,'has'>): boolean {
     const r = this.renderer;
     if (!this.active || !r || r._focus === points) return false;
     r._focus = points;
@@ -384,7 +413,10 @@ export class PointCloudViewerRenderer {
 
             void main(void) {
                 gl_Position = uProjectionMatrix * uViewMatrix * uModelMatrix * vec4(aPosition, 1.0);
-                if (uIsHighlightDraw > 0.5) {
+                if (uIsHighlightDraw < 0.0) {
+                    gl_PointSize = -uIsHighlightDraw;
+                    vIsHighlight = -1.0;
+                } else if (uIsHighlightDraw > 0.5) {
                     gl_PointSize = 16.0 * uPixelRatio;
                     if (uIsHighlightDraw > 1.5) gl_PointSize = 20.0 * uPixelRatio;
                     vIsHighlight = uIsHighlightDraw;
@@ -414,7 +446,9 @@ export class PointCloudViewerRenderer {
 
                 if (dist > 0.5) discard;
 
-                if (vIsHighlight > 0.5) {
+                if (vIsHighlight < 0.0) {
+                    gl_FragColor = vec4(dist > 0.36 ? vec3(0.07,0.09,0.10) : vec3(1.0,0.902,0.0),1.0);
+                } else if (vIsHighlight > 0.5) {
                     // Open space around the center dot keeps the hovered detail visible.
                     if (dist > 0.48 || (dist > 0.16 && dist < 0.31)) discard;
 
@@ -447,6 +481,9 @@ export class PointCloudViewerRenderer {
     let alternate: {buffer: WebGLBuffer; bytes: boolean; mode: string} | undefined;
     let full: readonly PointCloudPoint[] | undefined;
     let elements: WebGLBuffer | null = null;
+    let selectedBuffer: WebGLBuffer | null = null;
+    let selected: number[] = [], dirtySelection = false;
+    let pages: {base:number;start:number;count:number}[] = [];
 
     // Mapillary shares the current VAO. Its element binding belongs to the host.
     const withElements = (gl:PointCloudGL, action:()=>void) => {
@@ -540,7 +577,12 @@ export class PointCloudViewerRenderer {
        */
       updateLasso(indices: number[]) {
         const gl = this._gl;
-        if (!gl || !this._lassoBuffer) return;
+        if (!this._lassoBuffer) {
+          selected=indices.filter(i=>Number.isInteger(i) && i>=0 && i<this._vertexCount);
+          dirtySelection=true;
+          return;
+        }
+        if (!gl) return;
         const data = new Float32Array(this._vertexCount);
         for (const idx of indices) {
           if (idx >= 0 && idx < this._vertexCount) data[idx] = 1.0;
@@ -669,6 +711,7 @@ export class PointCloudViewerRenderer {
 
         if (this._selectedIndex>=0 && this._points[this._selectedIndex]!==filteredPoints[this._selectedIndex])
           this._selectedIndex=-1;
+        selected=[];
         this._points = filteredPoints;
         this._vertexCount = filteredPoints.length;
 
@@ -807,6 +850,9 @@ export class PointCloudViewerRenderer {
       /** SDK removal callback: retain the original GL deletion list and invalidate the live context. */
       onRemove(viewer: unknown, context: PointCloudGL) {
         const gl = context;
+        if (selectedBuffer) gl.deleteBuffer(selectedBuffer);
+        selectedBuffer=null;
+        dirtySelection=true;
         if (elements) gl.deleteBuffer(elements);
         elements=null;
         full=undefined;
@@ -896,6 +942,47 @@ export class PointCloudViewerRenderer {
             if (!enabled) gl.disable(gl.BLEND);
           }
         } else drawPoints();
+        // Draw selected positions from the existing cloud buffers, outside the opacity pass.
+        if (selected.length && this._colorBuffer && this._aColorLoc >= 0) {
+          const previous=gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING);
+          selectedBuffer ??= gl.createBuffer();
+          if (selectedBuffer) {
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,selectedBuffer);
+            const bindPage=(base:number)=>{
+              gl.bindBuffer(gl.ARRAY_BUFFER,this._positionBuffer);
+              gl.vertexAttribPointer(this._aPositionLoc,3,gl.FLOAT,false,0,base*12);
+              gl.bindBuffer(gl.ARRAY_BUFFER,this._colorBuffer);
+              gl.vertexAttribPointer(this._aColorLoc,4,byteColors?gl.UNSIGNED_BYTE:gl.FLOAT,false,0,base*(byteColors?4:16));
+            };
+            try {
+              if (dirtySelection) {
+                // WebGL 1 need not expose 32-bit indices. Rebase batches at 64K boundaries.
+                const ids=Uint32Array.from(selected,i=>this._photoIndices?.[i] ?? i);
+                const wide=(full?.length ?? this._vertexCount)>65535;
+                if (wide) ids.sort();
+                pages=[];
+                for (let start=0;start<ids.length;) {
+                  const base=Math.floor(ids[start]/65536)*65536;
+                  let end=start+1;
+                  while (end<ids.length && ids[end]<base+65536) end++;
+                  pages.push({base,start,count:end-start});
+                  start=end;
+                }
+                gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(ids),gl.DYNAMIC_DRAW);
+                dirtySelection=false;
+              }
+              const diameter=Math.max(3,10-2.25*Math.log10(Math.max(1,selected.length/10)));
+              gl.uniform1f(this._uIsHighlightDrawLoc,-diameter*this._pixelRatio);
+              for (const page of pages) {
+                if (page.base) bindPage(page.base);
+                gl.drawElements(gl.POINTS,page.count,gl.UNSIGNED_SHORT,page.start*2);
+              }
+            } finally {
+              if (pages.some(page=>page.base)) bindPage(0);
+              gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,previous);
+            }
+          }
+        }
         gl.depthMask(true);
 
         const source = this._photoSource;

@@ -5,7 +5,31 @@ import * as Icons from '../../components/Icons';
 import type { InfoBoxProps } from '../../components/types';
 import { cloudMeasurePanelStyle, cloudToolToggleStyle, cloudMeasureHeadingStyle, cloudToolIconStyle, cloudMeasureTrackStyle, cloudMeasureThumbStyle, cloudToolHelpStyle, cloudToolNextStepStyle, cloudToolClearStyle, cloudLassoPanelStyle, cloudLassoHeadingStyle, cloudLassoTrackStyle, cloudLassoThumbStyle, cloudSightPanelStyle, cloudSightHeadingStyle, cloudSightTrackStyle, cloudSightThumbStyle, cloudViewshedPanelStyle, cloudViewshedHeadingStyle, cloudViewshedTrackStyle, cloudViewshedThumbStyle } from '../../styles/pointCloudTools';
 
-export type PointCloudMeasureToolsProps = Pick<InfoBoxProps, 'isMeasureMode' | 'measurePoints' | 'measurementUnit' | 'measurementRows' | 'measurementEdit' | 'onMeasurementAction' | 'onMeasurementUnit' | 'onToggleMeasureMode' | 'onClearMeasurement'>;
+export type PointCloudMeasureToolsProps = Pick<InfoBoxProps, 'isMeasureMode' | 'measurePoints' | 'measurementUnit' | 'measurementRows' | 'onMeasurementFile' | 'measurementEdit' | 'onMeasurementAction' | 'onMeasurementUnit' | 'onToggleMeasureMode' | 'onClearMeasurement'>;
+
+type CheckSupport = NonNullable<NonNullable<InfoBoxProps['measurementEdit']>['checkSupport']>;
+
+function EndpointSupport({check}: {check:CheckSupport}) {
+  const {owned}=useWidgetLocale();
+  const [rows,setRows]=React.useState<ReturnType<CheckSupport>>([]);
+  return <details style={{marginBlock:6,overflowWrap:'anywhere'}}
+    onToggle={event=>{if (event.currentTarget.open) setRows(check());}}>
+    <summary style={{cursor:'pointer'}}>{owned('Point support')}</summary>
+    {!rows.length && <small>{owned('Cloud unavailable.')}</small>}
+    {rows.map((row,index)=><div key={index} style={{paddingBlock:5,borderBottom:'1px solid currentColor'}}>
+      <strong>{owned(index ? 'End' : 'Start')} · {owned(!row ? 'Unmatched' :
+        !row.total ? 'Isolated' : row.close < 2 ? 'Sparse' : 'Clustered')}</strong>
+      {row && <div style={{fontVariantNumeric:'tabular-nums'}}>
+        <div>{owned('Within 20 cm')} · {row.close}</div>
+        <div>{owned('Within 1 m')} · {row.total}</div>
+        {row.nearest!==null && <div>{owned('Nearest')} · {row.nearest<0.01 ? '<1' : Math.round(row.nearest*100)} cm</div>}
+      </div>}
+    </div>)}
+    {rows[0]?.source!=null && rows[1]?.source!=null && rows[0].source!==rows[1].source &&
+      <div role="status">{owned('Different sources. Check alignment.')}</div>}
+    <small>{owned('Other points from the same source, including hidden points. Density alone cannot verify accuracy.')}</small>
+  </details>;
+}
 
 function CopyMeasurement({ text }: { text: string }) {
   const { owned } = useWidgetLocale();
@@ -28,7 +52,7 @@ function CopyMeasurement({ text }: { text: string }) {
 /** Show the supplied measurement progress and forward toggle/clear actions; no distances are calculated here.
  * InfoBox retains the point-cloud visibility guard. No tool state or event subscriptions are owned here.
  */
-export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ isMeasureMode, measurePoints, measurementEdit, onMeasurementAction, measurementRows, measurementUnit, onMeasurementUnit, onToggleMeasureMode, onClearMeasurement }) => {
+export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ isMeasureMode, measurePoints, onMeasurementFile, measurementEdit, onMeasurementAction, measurementRows, measurementUnit, onMeasurementUnit, onToggleMeasureMode, onClearMeasurement }) => {
   const { t, owned } = useWidgetLocale();
   const summary = [owned('Approximate measurements from reconstructed points.'),
     ...(measurementRows ?? []).map(([name, value]) => owned(name) + '  ' + value)].join('\n');
@@ -109,6 +133,25 @@ export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ 
                               aria-label={owned('Remove measurement') + ' ' + (index + 1)}
                               onClick={() => onMeasurementAction({remove: index})}>×</button>
                           </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                  {pointCount > 0 && measurementEdit?.checkSupport &&
+                    <EndpointSupport key={measurementEdit.revision} check={measurementEdit.checkSupport}/>}
+                  {onMeasurementFile && (
+                    <details style={{ marginBlock: 5 }}>
+                      <summary style={{ cursor: 'pointer' }}>{owned('Save & export')}</summary>
+                      <div style={{ display: 'grid', gap: 4, marginTop: 4 }}>
+                        <small>{owned('One set per image in this browser. Includes active and kept pairs.')}</small>
+                        {pointCount === 1 && <small>{owned('Finish or clear the current pick first.')}</small>}
+                        {(['save', 'restore', 'delete', 'csv', 'geojson'] as const).map(action => (
+                          <button key={action} type="button" className="mly-text-action mly-coverage-action"
+                            style={{ minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+                            disabled={action !== 'restore' && action !== 'delete' && (pointCount === 1 || (!pointCount && !kept.length))}
+                            onClick={() => onMeasurementFile(action)}>
+                            {owned(({save:'Save locally', restore:'Restore', delete:'Delete saved', csv:'CSV (m)', geojson:'GeoJSON (m)'})[action])}
+                          </button>
                         ))}
                       </div>
                     </details>

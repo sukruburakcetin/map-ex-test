@@ -163,3 +163,58 @@ test('retained pairs batch as independent photo lines and scene paths without an
  assert.ok(h.gltrace.some(t=>t[0]==='drawArrays' && t[1]===h.gl.LINES && t[2]===2 && t[3]===4));
  assert.equal(h.layers[0].graphics.length,5);
 });
+
+test('measurement snapshots validate image, size, raw samples and scene coordinates',()=>{
+ const {parseMeasurements,measurementFile}=moduleAt('PointCloudMeasurement');
+ const vertical=[samples[0],{...samples[0],alt:1,mapZ:3}];
+ const data={version:1,image:'12345',saved:new Date().toISOString(),active:samples,kept:[vertical]};
+ const read=(patch={})=>parseMeasurements(JSON.stringify({...data,...patch}),'12345');
+ assert.deepEqual(read(),data);
+ for(const patch of [{image:'54321'},{version:2},{active:[samples[0]]},{kept:Array(21).fill(samples)},
+   {active:[samples[0],{...samples[1],mapLat:96}]},{active:[samples[0],{...samples[1],alt:Infinity}]}])
+   assert.throws(()=>read(patch));
+ const geo=JSON.parse(measurementFile(data,'geojson'));
+ assert.equal(geo.features.length,2);
+ const [first,last]=geo.features;
+ assert.equal(first.properties.grade_pct,null);
+ assert.equal(first.properties.bearing_deg,null);
+ assert.equal(first.properties.vertical_m,-2);
+ assert.equal(first.properties.inclination_deg,-90);
+ assert.equal(last.properties.role,'active');
+ assert.equal(last.properties.start_raw_lon,1);
+ assert.deepEqual(last.geometry.coordinates,samples.map(p=>[p.mapLon,p.mapLat]));
+ const [header,row,active]=measurementFile(data,'csv').trim().split('\r\n');
+ const col=key=>header.split(',').indexOf(key);
+ assert.equal(row.split(',')[col('grade_pct')],'');
+ assert.equal(+active.split(',')[col('distance_3d_m')],last.properties.distance_3d_m);
+ assert.equal(active.split(',').length,header.split(',').length);
+});
+
+test('measurement file controls isolate images, respect confirmation and export without storage',async()=>{
+ const {parseMeasurements,measurementFile}=moduleAt('PointCloudMeasurement');
+ const source=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
+ const method=source.slice(source.indexOf('  private measurementFileAction ='),source.indexOf('  private clearMeasurement ='));
+ const storage=new Map(), restored=[],messages=[],downloads=[];
+ const win={location:{pathname:'/test'},confirm:()=>false,localStorage:{
+   getItem:key=>storage.get(key)??null,setItem:(key,val)=>storage.set(key,val),removeItem:key=>storage.delete(key)}};
+ const doc={body:{appendChild(){}},createElement:()=>({click(){downloads.push(this.download)},remove(){}})};
+ const blobs=[];
+ const W=new Function('parseMeasurements','measurementFile','window','document','URL','setTimeout',
+  compile('return class W{'+method+'}'))(parseMeasurements,measurementFile,win,doc,
+   {createObjectURL:b=>{blobs.push(b);return 'blob:test'},revokeObjectURL(){}},fn=>fn());
+ const result={imageId:'123'}, state={isMeasureMode:true,imageId:'123',measurePoints:samples};
+ const w=Object.assign(new W(),{state,props:{id:'widget'},_owned:s=>s,showToast:s=>messages.push(s),
+  _pointCloudAcquisition:{result},_pointCloudHits:{retainedMeasurements:[],restoreMeasurements:(...args)=>restored.push(args)}});
+ const act=w.measurementFileAction;
+ act('save');assert.equal(storage.size,1);
+ state.measurePoints=[...samples].reverse();
+ act('save');act('delete');act('restore');
+ assert.deepEqual(restored,[[samples,[]]]);
+ state.imageId=result.imageId='456';act('restore');assert.equal(restored.length,1);
+ state.imageId=result.imageId='123';win.confirm=()=>true;act('delete');assert.equal(storage.size,0);
+ win.localStorage=null;
+ act('save');assert.match(messages.at(-1),/storage/);
+ act('csv');act('geojson');
+ assert.deepEqual(downloads,['mapillary_measurements_123.csv','mapillary_measurements_123.geojson']);
+ assert.equal(JSON.parse(await blobs[1].text()).features.length,1);
+});

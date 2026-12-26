@@ -704,6 +704,40 @@ export const infoTaskNavigationCss = `
 .mly-info-panel .mly-task-content .mly-cloud-tool-list { margin: 0; padding: 0; gap: var(--mly-action-gap); }
 /* Size labels against the actual row after panel zoom and scrollbar space. */
 .mly-info-panel .mly-cloud-tool-list { container: cloud-tools / inline-size; grid-template-columns: minmax(0, 1fr); }
+.mly-info-panel .mly-lasso-workspace {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:5px;
+  font-size:11px; line-height:1.35; overflow-wrap:anywhere;
+}
+.mly-info-panel .mly-lasso-header, .mly-info-panel .mly-lasso-body {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:4px; min-width:0;
+}
+.mly-info-panel .mly-lasso-body {
+  max-height:min(210px,40vh); overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;
+}
+.mly-info-panel .mly-lasso-workspace :is(button,select) {
+  box-sizing:border-box; min-width:0; max-width:100%; min-height:26px;
+  padding:2px 3px; border:1px solid #638377; border-radius:4px; font:inherit;
+  color:inherit; background:var(--mly-theme-chrome,#11271e); cursor:pointer; white-space:normal;
+}
+.mly-info-panel .mly-lasso-workspace button:disabled { opacity:.48; cursor:default; }
+.mly-info-panel .mly-lasso-workspace button:enabled:hover { border-color:currentColor; }
+.mly-info-panel .mly-lasso-workspace .mly-lasso-exit { text-align:start; font-weight:650; }
+.mly-info-panel .mly-lasso-actions, .mly-info-panel .mly-lasso-modes {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:2px;
+}
+.mly-info-panel .mly-lasso-modes { grid-template-columns:repeat(2,minmax(0,1fr)); margin-top:3px; }
+.mly-info-panel .mly-lasso-workspace :is(.mly-lasso-actions,.mly-lasso-modes) button {
+  display:flex; align-items:center; justify-content:center; gap:2px; padding:0; font-size:16px;
+}
+.mly-info-panel .mly-lasso-actions button:last-child { color:#ffa899; }
+.mly-info-panel .mly-lasso-modes button span { display:none; font-size:11px; }
+@container cloud-tools (min-width:110px) {
+  .mly-info-panel .mly-lasso-modes { grid-template-columns:repeat(4,minmax(0,1fr)); }
+}
+@container cloud-tools (min-width:164px) {
+  .mly-info-panel .mly-lasso-modes { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .mly-info-panel .mly-lasso-modes button span { display:inline; }
+}
 .mly-info-panel .mly-cloud-tool-list > * { box-sizing: border-box; min-width: 0; }
 .mly-info-panel .mly-cloud-tool-list button[data-cloud-tool-toggle] {
   padding-inline: 3px !important;

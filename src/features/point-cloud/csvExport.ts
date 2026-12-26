@@ -43,3 +43,50 @@ export async function buildPointCloudCsv(points: readonly PointCloudPoint[], nud
 
     return csvContent;
 }
+
+/** Export the exact combined photo selection, including samples without scene IDs.
+ * GeoJSON stays 2D because reconstructed altitudes have no guaranteed ellipsoid datum.
+ */
+export async function buildLassoFile(format:'csv'|'geojson', points:readonly PointCloudPoint[],
+    indices:readonly number[], calibration:{east:number;north:number;up:number;latitude:number;base:number},
+    sources:readonly {relation:string}[], current:()=>boolean):Promise<Blob | undefined> {
+  if (!indices.length || !current()) return;
+  const csv=format==='csv';
+  const dx=calibration.east/(111320*Math.cos(calibration.latitude*Math.PI/180));
+  const dy=calibration.north/111320;
+  const chunks:string[]=[csv
+    ? 'longitude,latitude,altitude_m,estimated_height_m,r,g,b,source_number,source_relation\r\n'
+    : '{"type":"FeatureCollection","features":['];
+  const byte=(n:number)=>Math.max(0,Math.min(255,Math.round(n)));
+  let chunk='';
+  for (let i=0;i<indices.length;i++) {
+    if (i && i%4096===0) {
+      chunks.push(chunk);
+      chunk='';
+      await new Promise<void>(resolve=>setTimeout(resolve,0));
+      if (!current()) return;
+    }
+    const p=points[indices[i]];
+    const x=p.lon+dx, y=p.lat+dy;
+    const altitude=p.alt+calibration.up, height=p.alt-calibration.base+calibration.up;
+    if (![x,y,altitude,height].every(Number.isFinite) || Math.abs(y)>90)
+      throw Error('Invalid lasso coordinates');
+    const lon=Math.abs(x)<=180 ? x : ((x+180)%360+360)%360-180;
+    const source=p.sourceCluster ?? -1;
+    const number=Number.isSafeInteger(source) && source>=0 ? source+1 : null;
+    const role=number===null ? undefined : sources[source]?.relation;
+    const relation=role && ['capture','component','sequence','nearby'].includes(role) ? role : null;
+    const r0=p.r??160,g0=p.g??160,b0=p.b??160;
+    const scale=Math.max(r0,g0,b0)<=1 ? 255 : 1;
+    const r=byte(r0*scale),g=byte(g0*scale),b=byte(b0*scale);
+    if (csv) {
+      chunk+=[lon,y,altitude,height,r,g,b,number,relation].join(',')+'\r\n';
+    } else {
+      chunk+=(i?',':'')+JSON.stringify({type:'Feature',geometry:{type:'Point',coordinates:[lon,y]},
+        properties:{altitude_m:altitude,estimated_height_m:height,r,g,b,source_number:number,source_relation:relation}});
+    }
+  }
+  chunks.push(chunk);
+  if (!csv) chunks.push(']}');
+  return new Blob(chunks,{type:csv?'text/csv;charset=utf-8':'application/geo+json'});
+}

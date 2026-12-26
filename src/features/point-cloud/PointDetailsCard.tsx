@@ -2,6 +2,8 @@ import { React } from 'jimu-core';
 import { WidgetLocaleContext } from '../../i18n/WidgetLocale';
 
 interface Props {
+  sample?:object;
+  countNearby?:()=>number[];
   height:string;
   distance:string;
   altitude:string;
@@ -28,7 +30,17 @@ const rules=`
 .mly-point-card .pc-stats{padding:8px 0 10px;border-bottom:1px solid #335449}
 .mly-point-card .pc-stats b{display:block;font-size:20px;font-weight:600}
 .mly-point-card .pc-stats span,.mly-point-card .pc-line span{font-size:12px;color:#b7d6c9}
-.mly-point-card .pc-line{margin:8px 0}
+.mly-point-card .pc-line{margin:8px 0;align-items:baseline}
+.mly-point-card .pc-line bdi{text-align:end;min-width:0}
+.mly-point-card .pc-density{box-sizing:border-box;width:100%;margin:4px 0 10px;padding:8px;border:1px solid #335449;border-radius:8px;background:#16372e}
+.mly-point-card .pc-density summary{cursor:pointer;color:#c1e5d4;font-size:12px}
+.mly-point-card .pc-density summary b{float:inline-end;color:#fff;font-variant-numeric:tabular-nums}
+.mly-point-card .pc-density small{display:block;color:#bdd9cd;font-size:11px;line-height:1.4}
+.mly-point-card .pc-density .pc-line{margin:5px 0}
+.mly-point-card button.pc-density{font-size:12px}
+.mly-point-card .pc-pair>*{min-width:0;white-space:normal;overflow-wrap:anywhere}
+.mly-point-card .pc-copy{min-width:0;white-space:normal}
+.mly-point-card .pc-copy bdi{min-width:0;overflow-wrap:anywhere}
 .mly-point-card .pc-line b{text-align:end;font-weight:500}
 .mly-point-card .pc-copy{display:flex;align-items:center;justify-content:space-between;width:100%;gap:4px;margin-bottom:8px;font-size:12px}
 .mly-point-card svg{flex:none}
@@ -44,7 +56,8 @@ const rules=`
 `;
 
 export function PointDetailsCard(props:Props) {
-  const {t}=React.useContext(WidgetLocaleContext);
+  const {t,owned}=React.useContext(WidgetLocaleContext);
+  const [nearby,setNearby]=React.useState<{sample:object;counts:number[]} | null>(null);
   const [open,setOpen]=React.useState(false);
   React.useEffect(()=>{
     const escape=(e:KeyboardEvent)=>{
@@ -76,6 +89,17 @@ export function PointDetailsCard(props:Props) {
       <div className={open?"pc-more":"pc-more pc-folded"}>
         <div className="pc-line"><span>{t('appSource')}</span><bdi>{props.source}</bdi></div>
         <div className="pc-line"><span>{props.altitudeLabel}</span><b>{props.altitude}</b></div>
+        {props.sample && props.countNearby && (nearby && nearby.sample===props.sample
+          ? <details className="pc-density">
+              <summary><b>{nearby.counts[2]}</b>{owned('Points within 1 m')}</summary>
+              {[0.25,0.5,1,2].map((radius,i)=><div key={radius} className="pc-line">
+                <span>{radius} m</span><b>{nearby.counts[i]}</b>
+              </div>)}
+              <small>{owned('Full cloud, including this point and hidden points. Counts do not indicate accuracy.')}</small>
+            </details>
+          : <button type="button" className="pc-density" onClick={()=>setNearby({sample:props.sample!,counts:props.countNearby!()})}>
+              {owned('Count nearby points')}
+            </button>)}
         <button type="button" className="pc-copy" onClick={props.copy}
           aria-label={t('uiCopyCoordinates',{lat:props.lat,lon:props.lon})} title={t('uiCopyCoordinates',{lat:props.lat,lon:props.lon})}>
           <bdi dir="ltr">{props.lat}, {props.lon}</bdi>

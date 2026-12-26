@@ -1,5 +1,5 @@
 import type { SpriteThumbnail } from '../utils/spriteUtils';
-import type { LassoDepthSummary, LassoDepthRange } from '../features/point-cloud/lassoProjection';
+import type { LassoOperation, LassoHeightSummary, LassoDepthSummary, LassoDepthRange } from '../features/point-cloud/lassoProjection';
 import type { CoverageAnalysisMeter } from '../features/coverage/coverageAnalysisMeter';
 import type { CSSProperties } from 'react';
 import type { CategorySelection } from '../features/detections/categorySelection';
@@ -176,8 +176,33 @@ export interface InfoBoxProps {
   pointCloudLassoCount?: number;
   lassoDepth?: LassoDepthSummary;
   hasLassoDrawing?: boolean;
+  onLassoOperation?: (mode:LassoOperation)=>void;
+  hiddenPointCount?:number;
+  onRestoreHiddenPoints?:()=>void;
+  onHideLassoPoints?:()=>void;
+  onFrameLasso?: ()=>void;
+  dimLasso?: boolean;
+  onDimLasso?: (enabled:boolean)=>void;
+  exportingLasso?: boolean;
+  onExportLasso?: (format:'csv'|'geojson')=>void;
+  sceneLasso?: boolean;
+  onLassoSurface?: (scene:boolean)=>void;
+  onSceneLasso?: (mode:LassoOperation,done:()=>void,visibleOnly:boolean)=>void | (()=>void);
+  onRedoLasso?: ()=>void;
+  lassoRedoCount?: number;
+  onRestoreLasso?: (id:number)=>void;
+  outlineMode?: import('../features/point-cloud/lassoProjection').OutlineMode;
+  onOutlineMode?: (mode:import('../features/point-cloud/lassoProjection').OutlineMode)=>void;
+  onAllLassoVisibility?: (visible:boolean)=>void;
+  onUndoLasso?: ()=>void;
+  lassoHistory?: readonly import('../features/point-cloud/lassoProjection').LassoHistoryEntry[];
+  onLassoVisibility?: (id:number, visible:boolean)=>void;
+  lassoFeedback?: {mode:LassoOperation; before:number};
+  lassoOperation?: LassoOperation;
   lassoSelectionCount?: number;
-  lassoHeights?: { count:number; min:number; max:number; mean:number };
+  footprintView?: __esri.SceneView;
+  drawFootprint?: (view:__esri.SceneView, ring:[number,number][])=>void | (()=>void);
+  lassoHeights?: LassoHeightSummary;
   lassoDepthPicking?: boolean;
   onToggleLassoDepthPick?: () => void;
   onLassoDepthChange?: (range: LassoDepthRange) => void;
@@ -189,7 +214,9 @@ export interface InfoBoxProps {
   measurementRows?: [string, string][];
   measurePoints?: Array<any>;
   onToggleMeasureMode?: () => void;
-  measurementEdit?: { endpoint?: 0 | 1; canUndo: boolean; revision: number; distances?: string[] };
+  onMeasurementFile?: (action: 'save' | 'restore' | 'delete' | 'csv' | 'geojson') => void;
+  measurementEdit?: { endpoint?: 0 | 1; canUndo: boolean; revision: number; distances?: string[];
+    checkSupport?: () => Array<{close:number;total:number;nearest:number|null;source?:number} | null> };
   onMeasurementAction?: (action: 0 | 1 | 'undo' | 'keep' | {open: number} | {remove: number}) => void;
   onClearMeasurement?: () => void;
   // [4.5.0 Update] Lasso Selection Tool
@@ -229,7 +256,8 @@ export interface InfoBoxProps {
   onToggleCloudGround?: () => void;
   onToggleCloudColor?: () => void;
   cloudDisplay?: import('../features/point-cloud/pointCloudMapPolicy').CloudDisplay;
-  measurePhotoPoint?: InfoBoxProps['inspectPhotoPoint'];
+  measurePhotoPoint?: (x:number,y:number,width:number,height:number,radius:number,
+    assist?:{smart:boolean;preview?:(dx:number,dy:number,selected:boolean)=>void})=>void;
   inspectPhotoPoint?: (x:number, y:number, width:number, height:number, radius:number) => void;
   inspectPhotoHost?: HTMLElement | null;
   inspectPhotoImage?: string | null;
