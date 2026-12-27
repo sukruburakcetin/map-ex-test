@@ -85,7 +85,7 @@ export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ 
               </button>
 
               {isMeasureMode && (
-                <div style={cloudToolHelpStyle}>
+                <div className="mx-analysis" style={cloudToolHelpStyle}>
                   {measurementEdit?.endpoint !== undefined && (
                     <div role="status" style={cloudToolNextStepStyle}>
                       {owned(measurementEdit.endpoint === 0 ? 'Pick a new start point.' : 'Pick a new end point.')}
@@ -96,8 +96,35 @@ export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ 
                       {owned(pointCount === 0 ? 'Select the first cloud point.' : 'Select the second cloud point.')}
                     </div>
                   )}
+                  {!!measurementRows?.length && (
+                    <dl className="mx-reading" role="status" aria-atomic="true">
+                      {measurementRows.filter(([key]) => key === '3D distance' || key === 'Grade').map(([key,value]) =>
+                        <div key={key}><dt>{owned(key)}</dt><dd dir="ltr">{value}</dd></div>)}
+                    </dl>
+                  )}
+                  {measurementRows && (
+                    <details style={{ textAlign: 'start', fontVariantNumeric: 'tabular-nums' }}>
+                      <summary style={{ cursor: 'pointer' }}>{owned('Details')}</summary>
+                      <label style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
+                        {owned('Units')}
+                        <select value={measurementUnit} onChange={e => onMeasurementUnit?.(e.currentTarget.value === 'ft' ? 'ft' : 'm')}>
+                          <option value="m">m</option>
+                          <option value="ft">ft</option>
+                        </select>
+                      </label>
+                      <dl style={{ margin: '6px 0' }}>
+                        {measurementRows.map(([name, value]) => (
+                          <div key={name} style={{ display: 'flex', flexWrap: 'wrap', gap: '0 4px', justifyContent: 'space-between', marginBottom: 4 }}>
+                            <dt>{owned(name)}</dt>
+                            <dd dir="ltr" style={{ margin: 0, marginInlineStart: 'auto', fontWeight: 600 }}>{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <CopyMeasurement key={summary} text={summary} />
+                    </details>
+                  )}
                   {onMeasurementAction && (pointCount > 0 || measurementEdit?.canUndo) && (
-                    <div style={{ display: 'grid', gap: 4, marginBlock: 5 }}>
+                    <div className="mx-endpoints">
                       {([0, 1] as const).slice(0, pointCount).map(index => {
                         const active = measurementEdit?.endpoint === index;
                         return <button key={index} type="button" className="mly-text-action mly-coverage-action"
@@ -120,7 +147,7 @@ export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ 
                       <summary style={{ cursor: 'pointer' }}>{owned('Kept')} · {kept.length}/20</summary>
                       <small>{owned('Cleared when Measure closes.')}</small>
                       {pointCount === 1 && <small>{owned('Finish or clear the current pick to open a pair.')}</small>}
-                      <div style={{ maxHeight: 168, overflowY: 'auto' }}>
+                      <div className="mx-kept">
                         {kept.map((distance, index) => (
                           <div key={index} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2 }}>
                             <button type="button" className="mly-text-action mly-coverage-action"
@@ -156,31 +183,10 @@ export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ 
                       </div>
                     </details>
                   )}
-                  {measurementRows && (
-                    <details style={{ textAlign: 'start', fontVariantNumeric: 'tabular-nums' }}>
-                      <summary style={{ cursor: 'pointer' }}>{owned('Details')}</summary>
-                      <label style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' }}>
-                        {owned('Units')}
-                        <select value={measurementUnit} onChange={e => onMeasurementUnit?.(e.currentTarget.value === 'ft' ? 'ft' : 'm')}>
-                          <option value="m">m</option>
-                          <option value="ft">ft</option>
-                        </select>
-                      </label>
-                      <dl style={{ margin: '6px 0' }}>
-                        {measurementRows.map(([name, value]) => (
-                          <div key={name} style={{ display: 'flex', flexWrap: 'wrap', gap: '0 4px', justifyContent: 'space-between', marginBottom: 4 }}>
-                            <dt>{owned(name)}</dt>
-                            <dd dir="ltr" style={{ margin: 0, marginInlineStart: 'auto', fontWeight: 600 }}>{value}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                      <CopyMeasurement key={summary} text={summary} />
-                    </details>
-                  )}
                   {pointCount > 0 && (
                     <button className="mly-text-action"
                       onClick={onClearMeasurement}
-                      data-cloud-clear=""
+                      data-cloud-clear="" type="button"
                     style={cloudToolClearStyle}
                     >
                        {t('uiClear')} </button>
@@ -254,7 +260,7 @@ export type PointCloudSightToolsProps = Pick<InfoBoxProps, 'isSightMode' | 'sigh
 /** Show observer/target guidance and forward toggle/clear actions; ray calculations stay runtime-owned.
  * InfoBox retains the point-cloud visibility guard. No tool state or event subscriptions are owned here.
  */
-export const PointCloudSightTools: React.FC<PointCloudSightToolsProps> = ({ isSightMode, sightObserver, sightTargets, onToggleSightMode, onClearSight }) => { const { t, owned } = useWidgetLocale(); return (
+export const PointCloudSightTools: React.FC<PointCloudSightToolsProps> = ({ isSightMode, sightObserver, sightTargets, onToggleSightMode, onClearSight }) => { const { t, owned, presentation } = useWidgetLocale(); return (
 <div
               className="mly-cloud-tool-card"
               style={cloudSightPanelStyle(isSightMode)}
@@ -281,8 +287,11 @@ export const PointCloudSightTools: React.FC<PointCloudSightToolsProps> = ({ isSi
               </button>
 
               {isSightMode && (
-                <div style={cloudToolHelpStyle}>
+                <div className="mx-analysis" style={cloudToolHelpStyle}>
                   <div role="status" style={cloudToolNextStepStyle}>
+                    {!!sightTargets?.length && <strong className="mx-targets">
+                      {owned('Targets')} · <bdi>{presentation.number(sightTargets.length)}</bdi>
+                    </strong>}
                     {owned(!sightObserver ? 'Select a cloud point on the map for the observer.'
                       : sightTargets?.length ? 'Select another cloud point to add a target.'
                       : 'Select a cloud point on the map for the target.')}
@@ -290,7 +299,7 @@ export const PointCloudSightTools: React.FC<PointCloudSightToolsProps> = ({ isSi
                   {(sightObserver || (sightTargets && sightTargets.length > 0)) && (
                     <button className="mly-text-action"
                       onClick={onClearSight}
-                      data-cloud-clear=""
+                      data-cloud-clear="" type="button"
                     style={cloudToolClearStyle}
                     >
                        {t('uiClear')} </button>
@@ -332,10 +341,11 @@ export const PointCloudViewshedTools: React.FC<PointCloudViewshedToolsProps> = (
               </button>
 
               {isViewshedMode && (
-                <div style={cloudToolHelpStyle}>
-                   {t('uiClickCloudToCalculateBlindSpots')} <button className="mly-text-action"
+                <div className="mx-analysis" style={cloudToolHelpStyle}>
+                   <div role="status">{t('uiClickCloudToCalculateBlindSpots')}</div>
+                   <button className="mly-text-action"
                     onClick={onClearViewshed}
-                    data-cloud-clear=""
+                    data-cloud-clear="" type="button"
                     style={cloudToolClearStyle}
                   >
                      {t('uiClear')} </button>

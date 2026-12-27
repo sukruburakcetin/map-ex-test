@@ -32,7 +32,7 @@ import { PointCloudMeasureTools, PointCloudLassoTools, PointCloudSightTools, Poi
 import { RouteControls, RoutePointControls } from '../features/routing/RouteControls';
 import { SolarToolsSection } from '../features/solar/SolarToolsSection';
 
-import { infoPanelShellStyle, infoControlsViewportStyle, infoStatusCardStyle, infoPanelResponsiveCss, infoDetailsCss, infoTaskNavigationCss } from '../styles/infoBox';
+import { inspectorWorkspaceCss, infoPanelShellStyle, infoControlsViewportStyle, infoStatusCardStyle, infoPanelResponsiveCss, infoDetailsCss, infoTaskNavigationCss } from '../styles/infoBox';
 
 
 /** Extra-time presets are owned by features/routing/RouteControls.tsx. */
@@ -371,7 +371,7 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
   visible?:boolean;
   tools:InfoBoxProps; depth:React.ReactNode; canIsolate:boolean; selectionIsolated:boolean;
 }) {
-  const {owned,t,presentation}=React.useContext(WidgetLocaleContext);
+  const {owned,t,presentation,direction}=React.useContext(WidgetLocaleContext);
   const exitRef=React.useRef<HTMLButtonElement>(null);
   const [section,setSection]=React.useState('Select');
   const depthMode=tools.depthChoice?.mode ?? 'all';
@@ -409,11 +409,8 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
       <div className="mly-lasso-summary">
         <button type="button" className="mly-lasso-exit" ref={exitRef} data-cloud-tool-toggle=""
           title={t('uiToggleLassoPointSelection')} onClick={tools.onToggleLassoMode}>
-          ‹ {owned('Tools')}{count==null && ' · '+t('uiLasso')}
+          {count!=null || tools.hasLassoDrawing ? t('uiClear') : owned('Back')} <span aria-hidden="true">{direction==='rtl'?'←':'→'}</span> {owned('Tools')}
         </button>
-        {count!=null && <strong role="status" aria-atomic="true" title={owned('Selected')}>
-          <span className="mly-lasso-count-label">{t('uiLasso')} · </span>{presentation.number(count)}
-        </strong>}
       </div>
       {(tools.hasLassoDrawing || count!=null || tools.onUndoLasso || tools.onRedoLasso) &&
         <div className="mly-lasso-actions">
@@ -490,7 +487,9 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
           </button>}
         </React.Fragment>}
       {active==='Select' && <React.Fragment>
-        {count==null && !tools.sceneLasso && <small>{owned('Draw around points in the photo.')}</small>}
+        {count==null && !tools.sceneLasso && <small className="mx-draw-hint">
+          <strong>{owned('View photo')} · </strong>{owned('Draw around points in the photo.')}
+        </small>}
         {last && <div style={{borderInlineStart:'3px solid '+lassoModes[last.mode].color,paddingInlineStart:4}}>
           {owned(lassoModes[last.mode].label)} · {presentation.number(last.before)} → {presentation.number(count ?? 0)}
         </div>}
@@ -870,8 +869,10 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
  declare context: React.ContextType<typeof WidgetLocaleContext>;
 
   private taskBackRef = React.createRef<HTMLButtonElement>();
+  private routeParent: 'home'|'coverage' = 'coverage';
   private pageScroll: Partial<Record<InfoBoxPage, number>> = {};
   private showPage = (page: InfoBoxPage, returnTo?: InfoBoxPage, revealPanel = false) => {
+    if (page === 'route') this.routeParent = this.state.page === 'home' ? 'home' : 'coverage';
     if (this.state.page === 'cloud-sources' && page !== 'cloud-sources') this.props.onPreviewSourceHeight?.(true);
     if (this.state.page === 'cloud-tools' && page !== 'cloud-tools' && this.props.lassoDepthPicking) {
       this.props.onToggleLassoDepthPick?.();
@@ -1000,6 +1001,15 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       this.showPage('cloud', this.state.page);
       return;
     }
+    // These tasks live on the photo surface, which the short inspector replaces.
+    if (this.state.detailsOpen && (
+      (this.props.fieldNotesListOpen && !previous.fieldNotesListOpen) ||
+      (this.props.isAnnotationMode && !previous.isAnnotationMode) ||
+      (this.props.nearbyStripOpen && !previous.nearbyStripOpen)
+    )) {
+      this.setState({detailsOpen:false});
+      return;
+    }
     if (layoutChanged) this.updatePanelLayout();
     else this.checkOverflow();
     if (this.props.detectionToolsRequest && previous.detectionToolsRequest !== this.props.detectionToolsRequest) this.revealDetectionTools();
@@ -1041,13 +1051,13 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     const min=Math.min(depth.bounds[0],near),max=Math.max(depth.bounds[1],far);
     const { owned, presentation } = this.context;
     const peak = Math.max(1, ...bins);
-    const binWidth = (depth.bounds[1] - depth.bounds[0]) / bins.length;
+    const binWidth = (depth.bounds[1] - depth.bounds[0]) / Math.max(1,bins.length);
     const metres = (value: number) => owned("{value0} m", { value0: presentation.number(value) });
     const change = this.props.onLassoDepthChange;
     return (
       <div className="mly-cloud-depth">
 
-        <strong title={owned("Approximate distance from the photo camera")}>
+        <strong className="mx-depth-value">
           {owned(({auto:'Auto',surface:'Surface',manual:'Manual',all:'All'})[depth.mode ?? 'all'])} · {this.lassoDepthRangeLabel(depth.mode==='surface' && this.props.depthReport?.range || depth.range)}
         </strong>
         <span role="status">{owned("{value0} of {value1} lasso points", {
@@ -1058,14 +1068,21 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           {owned(this.props.lassoDepthPicking ? "Cancel" : "Pick Depth")}
         </button>
         {this.props.lassoDepthPicking && <span role="status">{owned("Click a point inside the photo lasso.")}</span>}
-        <div title={owned("Depth applies to the latest lasso.")}>
-          <div className="mly-cloud-depth">
-            <div aria-hidden="true" style={{ display: "flex", alignItems: "end", gap: 1, height: 22 }}>
-              {bins.map((size, index) => {
-                const start = depth.bounds[0] + index * binWidth;
-                const inRange = start <= far && start + binWidth >= near;
-                return <span key={index} style={{ flex: 1, height: size / peak * 100 + "%", background: inRange ? "var(--mly-theme-accent, #43e7d0)" : "var(--mly-theme-border, #839c98)" }} />;
+        <div className="mly-cloud-depth">
+            <div aria-hidden="true" className="mx-depth-chart">
+              {bins.map((size,index)=>{
+                const start=depth.bounds[0]+index*binWidth;
+                const selected=binWidth>0
+                  ? Math.max(0,Math.min(1,(far-start)/binWidth)-Math.max(0,(near-start)/binWidth))
+                  : Number(start>=near && start<=far);
+                const offset=binWidth>0 ? Math.max(0,(near-start)/binWidth) : 0;
+                return <span key={index} style={{height:size/peak*100+'%'}}>
+                  {selected>0 && <i style={{insetInlineStart:offset*100+'%',width:selected*100+'%'}}/>}
+                </span>;
               })}
+            </div>
+            <div className="mx-depth-axis" aria-hidden="true">
+              <bdi>{metres(depth.bounds[0])}</bdi><bdi>{metres(depth.bounds[1])}</bdi>
             </div>
             <CloudRange label={owned('Near')} min={min} max={max} step={0.1} value={near} display={metres(near)}
               change={n=>change?.([Math.min(n,far),far])}/>
@@ -1073,7 +1090,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               change={n=>change?.([near,Math.max(n,near)])}/>
             <button type="button" className="mly-text-action" disabled={near === min && far === max && (!depth.mode || depth.mode==='all')}
               aria-label={owned("Reset Depth Range")} onClick={() => change?.(depth.bounds)}>{owned("Reset")}</button>
-          </div>
+            <small className="mx-depth-help">{owned("Approximate distance from the photo camera")} · {owned("Depth applies to the latest lasso.")}</small>
         </div>
       </div>
     );
@@ -1192,7 +1209,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       Object.prototype.hasOwnProperty.call(imageInformationPageLabels, target);
     if (isImageInformationPage(page) && (hideInfoBox || !this.props.imageInformationHost)) page = hasDetails ? 'details' : 'home';
     const imageInformationPage = isImageInformationPage(page) ? page : null;
-    const parentPage = isCloudToolPage(page) ? 'cloud' : page === 'route' ? 'coverage' : page === 'image-info' ? 'details' : imageInformationPage ? 'image-info' : 'home';
+    const parentPage = isCloudToolPage(page) ? 'cloud' : page === 'route' ? this.routeParent : page === 'image-info' ? 'details' : imageInformationPage ? 'image-info' : 'home';
     const labels = {
       home: this.context.t('uiImageTools'),
       details: this.context.t('uiToolsDetails'),
@@ -1238,41 +1255,61 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       </button>
     );
 
+    const inCloud = page === 'cloud' || isCloudToolPage(page);
+    const opened = this.state.detailsOpen;
+    const resumeLasso = page === 'cloud-tools' && isLassoMode;
+    const dismissLabel = imageId ? this.context.owned('View photo') : this.context.t('uiClose');
+    const caption = resumeLasso && this.props.lassoSelectionCount != null
+      ? this.context.t('uiLasso') + ' · ' + this.context.presentation.number(this.props.lassoSelectionCount)
+      : inCloud ? activeCloudTool || labels.cloud :
+      !hideInfoBox && address ? address : labels.home;
+    const title = resumeLasso ? caption : page === 'cloud-tools' && activeCloudTool ? activeCloudTool : pageLabel(page);
+    const togglePanel = () => this.setState(previous => ({detailsOpen:!previous.detailsOpen}),
+      () => this.panelToggleRef.current?.focus({preventScroll:true}));
+    const back = () => this.showPage(parentPage, page);
     return (
-      <div
-        ref={this.panelRef}
-        className={`mly-info-panel${this.state.detailsOpen ? " is-open" : ""}${this.state.wide ? " is-wide" : ""}`}
+      <div ref={this.panelRef} data-inspector-page={page}
+        className={`mly-info-panel mx-inspector${opened ? " is-open" : ""}${this.state.wide ? " is-wide" : ""}`}
         onKeyDown={event => {
-          if (event.defaultPrevented || event.key !== "Escape" || !this.state.detailsOpen || !event.currentTarget.contains(event.target as Node)) return;
+          if (event.defaultPrevented || event.key !== "Escape" || !opened || !event.currentTarget.contains(event.target as Node)) return;
           event.stopPropagation();
-          if (page !== 'home') this.showPage(parentPage, page);
-          else this.setState({ detailsOpen: false }, () => this.panelToggleRef.current?.focus());
+          if (page !== 'home') back();
+          else togglePanel();
         }}
         dir={this.context.direction}
         style={infoPanelShellStyle(isOverflowing, this.context.direction)}
       >
-        <style>{infoPanelResponsiveCss}{infoDetailsCss}{imageInformationCss}{coverageActionCss}{infoTaskNavigationCss}</style>
+        <style>{infoPanelResponsiveCss}{infoDetailsCss}{imageInformationCss}{coverageActionCss}{infoTaskNavigationCss}{inspectorWorkspaceCss}</style>
         <div className="mly-info-header">
-        <button ref={this.panelToggleRef} type="button" className="mly-info-toggle"
-          aria-expanded={this.state.detailsOpen} aria-label={this.state.detailsOpen ? this.context.t('uiCloseImageDetailsAndTools') : this.context.t('uiOpenImageDetailsAndTools')}
-          onClick={() => this.setState(previous => ({ detailsOpen: !previous.detailsOpen }))}>
-          <span className="mly-info-location" title={!hideInfoBox && address ? address : this.context.t('uiImageTools')}>{!hideInfoBox && address ? address : this.context.t('uiImageTools')}</span>
-          <span aria-hidden="true">{this.state.detailsOpen ? "−" : "+"}</span>
-        </button>
-        <button type="button" className="mly-info-width-toggle" hidden={!this.state.detailsOpen}
-          aria-label={this.state.wide ? this.context.t('uiUseCompactPanelWidth') : this.context.t('uiWidenDetailsPanel')}
-          title={this.state.wide ? this.context.t('uiCompactWidth') : this.context.t('uiWiderView')} aria-pressed={this.state.wide}
-          onClick={() => this.setState(previous => ({ wide: !previous.wide }))}>
-          <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d={this.state.wide ? "M1 8h5m-2-2 2 2-2 2m11-2h-5m2-2-2 2 2 2" : "M6 8H1m2-2L1 8l2 2m7-2h5m-2-2 2 2-2 2"}/>
-          </svg>
-        </button>
+          {opened && page !== 'home' && <button ref={this.taskBackRef} type="button" className="mx-back"
+            aria-label={this.context.owned('Back')+' · '+pageLabel(parentPage)} title={pageLabel(parentPage)} onClick={back}>
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M13 4l-6 6 6 6"/></svg>
+          </button>}
+          {opened && <strong title={title} className={resumeLasso ? "mx-lasso-title" : undefined} role={resumeLasso ? 'status' : undefined} aria-atomic={resumeLasso}>{title}</strong>}
+          <button ref={this.panelToggleRef} type="button" className="mly-info-toggle"
+            aria-expanded={opened} title={opened ? this.context.t('uiCloseImageDetailsAndTools') : caption}
+            aria-label={opened ? dismissLabel : this.context.t('uiOpenImageDetailsAndTools')+' · '+caption}
+            onClick={togglePanel}>
+            <span className="mly-info-location">{opened ? dismissLabel : caption}</span>
+            {!opened && <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5"><path d="M2 8h12M8 2v12"/></svg>}
+          </button>
+          {!opened && resumeLasso && this.props.onUndoLasso &&
+            <button type="button" className="mx-undo" onClick={this.props.onUndoLasso}
+              title={this.context.owned('Undo')} aria-label={this.context.owned('Undo')}>
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7">
+                <path d="M7 4L3 8l4 4M3 8h9a5 5 0 0 1 5 5v3"/>
+              </svg>
+            </button>}
+          {opened && <button type="button" className="mly-info-width-toggle"
+            aria-label={this.state.wide ? this.context.t('uiUseCompactPanelWidth') : this.context.t('uiWidenDetailsPanel')}
+            title={this.state.wide ? this.context.t('uiCompactWidth') : this.context.t('uiWiderView')} aria-pressed={this.state.wide}
+            onClick={() => this.setState(previous => ({ wide: !previous.wide }))}>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <path d={this.state.wide ? "M1 8h5m-2-2 2 2-2 2m11-2h-5m2-2-2 2 2 2" : "M6 8H1m2-2L1 8l2 2m7-2h5m-2-2 2 2-2 2"}/>
+            </svg>
+          </button>}
         </div>
-        <div className="mly-info-body" hidden={!this.state.detailsOpen}>
-        {page !== 'home' && <button className="mly-task-back" ref={this.taskBackRef} type="button"
-          aria-label={`${this.context.owned('Back')} · ${pageLabel(parentPage)}`} onClick={() => this.showPage(parentPage, page)}>
-          <span className="mly-task-chevron" aria-hidden="true">‹</span><span>{pageLabel(isCloudToolPage(page) ? parentPage : page)}</span>
-        </button>}
+        <div className="mly-info-body" hidden={!opened}>
         <div
           ref={this.scrollContainerRef}
           className="mly-info-scroll"
@@ -1305,6 +1342,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           {page === 'home' && <nav className="mly-task-list mly-home-tasks" aria-label={labels.home}>
             {hasDetails && taskButton('details')}
             {hasCoverage && taskButton('coverage')}
+            {canPlanRoute && taskButton('route')}
             {hasCloud && taskButton('cloud', activeCloudTool)}
             {hasScene && taskButton('scene')}
           </nav>}
@@ -1473,7 +1511,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           </section>}
 
           {page === 'cloud-tools' && <section className="mly-task-content mly-info-point-cloud mly-cloud-tools-page" aria-label={labels['cloud-tools']}>
-            {!isLassoMode && <h3 className="mly-cloud-page-heading">{labels['cloud-tools']}</h3>}
+
             <div className="mly-cloud-tools mly-cloud-tool-list">
               {isLassoMode ? <LassoWorkspace tools={this.props} visible={this.state.detailsOpen} canIsolate={!!canIsolate}
                 selectionIsolated={selectionIsolated} depth={lassoDepth && this.renderLassoDepth(lassoDepth)}/> :
@@ -1491,7 +1529,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                     this.props.inspectPhotoHost && this.props.measurePhotoPoint &&
                     <PhotoPointTool measuring key={this.props.inspectPhotoImage} revision={this.props.measurementEdit?.revision}
                       host={this.props.inspectPhotoHost} pick={this.props.measurePhotoPoint}/>}
-                  {isMeasureMode && <div style={{ fontSize: 10 }}>{this.context.owned("Approximate measurements from reconstructed points.")}</div>}
+                  {isMeasureMode && <div className="mx-measure-note">{this.context.owned("Approximate measurements from reconstructed points.")}</div>}
                   <PointCloudSightTools isSightMode={isSightMode} sightObserver={sightObserver} sightTargets={sightTargets} onToggleSightMode={onToggleSightMode} onClearSight={onClearSight} />
                   <PointCloudViewshedTools isViewshedMode={isViewshedMode} onToggleViewshedMode={onToggleViewshedMode} onClearViewshed={onClearViewshed} />
                 </React.Fragment>}
@@ -1552,11 +1590,11 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               {page === 'cloud-coverage' && coverageShortcut}
               {pointCloudVisible && page === 'cloud' && <>
                 <nav className="mly-task-list mly-cloud-navigation" aria-label={labels.cloud}>
+                  {taskButton('cloud-tools', activeCloudTool)}
                   {this.props.pointCloudCatalog && !this.props.pointCloudPrevious && !this.props.pointCloudLoading && taskButton('cloud-sources')}
                   {this.props.changeCloudDisplay && taskButton('cloud-display')}
                   {taskButton('cloud-area',display.heightRange ? (display.heightRange[0] ?? '…') + ' – ' + (display.heightRange[1] ?? '…') + ' m' : undefined)}
                   {!!this.props.onFocusPointCloudScene && taskButton('cloud-focus')}
-                  {taskButton('cloud-tools', activeCloudTool)}
                   {taskButton('cloud-settings')}
                 </nav>
               </>}

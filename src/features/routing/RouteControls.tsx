@@ -5,8 +5,6 @@ import { RoutePreviewControls } from './RoutePreviewControls';
 import { OwnedMessage } from '../../i18n/WidgetLocale';
 import { useWidgetLocale, WidgetLocaleContext } from '../../i18n/WidgetLocale';
 import { React, jsx } from 'jimu-core';
-import ReactDOM from 'react-dom';
-import { widgetThemeStyles } from '../../styles/appearance';
 import type { InfoBoxProps } from '../../components/types';
 import { routeControlsStyle, routeFocusCss, routeHeadingStyle, routeChoiceRowStyle, routeChoiceLabelStyle, getRouteEngineSelectStyle, routeOptionStyle, routeModeGroupStyle, getRouteModeSelectStyle, routeDraftStyle, routePointButtonsStyle, getRouteStartButtonStyle, getRouteEndButtonStyle, routeClearPointsStyle, routeBudgetStyle, routeBudgetLabelStyle, getRouteProgressStyle, routeGenerateLabelStyle, routeResultStyle, routeResultHeaderStyle, routeResultDurationStyle, routeResultDistanceStyle, routeUsefulCoverageStyle, routeMetricLabelStyle, routeUsefulDistanceStyle, routeRealizationStyle, routeMutedLabelStyle, routeMetricValueStyle, routeBreakdownStyle, routeMissingStyle, routeMissingLabelStyle, routeBreakdownValueStyle, routeStaleStyle, routeStaleLabelStyle, routeExtraTimeStyle, routeExtraTimeLabelStyle, getRouteExtraTimeValueStyle, routeResultActionsStyle, routeGpxStyle, routeResetStyle, routePointsCardStyle, routePointsHeadingStyle, routePointsRowStyle, getRoutePointAStyle, getRoutePointBStyle, routePointsClearStyle } from '../../styles/routing';
 
@@ -23,62 +21,30 @@ class ExtraTimePicker extends React.PureComponent<ExtraTimePickerProps, { open: 
   state = { open: false };
   private trigger = React.createRef<HTMLButtonElement>();
   private menu = React.createRef<HTMLDivElement>();
-  private dismiss = (event: Event) => {
-    if (!this.state.open || this.menu.current?.contains(event.target as Node) || this.trigger.current?.contains(event.target as Node)) return;
-    this.setState({ open: false });
-  };
-  private escape = (event: KeyboardEvent) => {
-    if (event.key === "Escape" && this.state.open) { event.preventDefault(); this.close(true); }
-  };
-  private close = (focus = false) => this.setState({ open: false }, () => { if (focus) this.trigger.current?.focus(); });
-  private resize = () => this.close();
-  componentDidMount() {
-    document.addEventListener("pointerdown", this.dismiss);
-    document.addEventListener("focusin", this.dismiss);
-    document.addEventListener("keydown", this.escape);
-    document.addEventListener("scroll", this.dismiss, true);
-    window.addEventListener("resize", this.resize);
-  }
+  private close = (focus = false) => this.setState({open:false}, () => {
+    if (focus) this.trigger.current?.focus();
+  });
   componentDidUpdate(previous: ExtraTimePickerProps) {
     if (!previous.disabled && this.props.disabled && this.state.open) this.close();
   }
-  componentWillUnmount() {
-    document.removeEventListener("pointerdown", this.dismiss);
-    document.removeEventListener("focusin", this.dismiss);
-    document.removeEventListener("keydown", this.escape);
-    document.removeEventListener("scroll", this.dismiss, true);
-    window.removeEventListener("resize", this.resize);
-  }
-  /**
-   * Position the floating tool menu from its trigger bounds while keeping it inside the viewport.
-   */
-  private position(): React.CSSProperties {
-    const rect = this.trigger.current?.getBoundingClientRect();
-    if (!rect) return {};
-    const bounds = this.trigger.current?.closest(".mly-viewer-workspace")?.getBoundingClientRect();
-    const left = Math.max(8, bounds?.left ?? 0);
-    const right = Math.min(window.innerWidth - 8, bounds?.right ?? window.innerWidth);
-    const top = Math.max(8, bounds?.top ?? 0);
-    const bottom = Math.min(window.innerHeight - 8, bounds?.bottom ?? window.innerHeight);
-    const width = Math.min(192, Math.max(0, right - left));
-    const height = Math.min(142, Math.max(0, bottom - top));
-    const above = bottom - rect.bottom < height + 6 && rect.top - top > bottom - rect.bottom;
-    return { position: "fixed", left: Math.max(left, Math.min(rect.right - width, right - width)), top: Math.max(top, Math.min(above ? rect.top - height - 6 : rect.bottom + 6, bottom - height)), width, maxHeight: height, overflowY: "auto", zIndex: 2147483647, boxSizing: "border-box" };
-  }
   render() {
-    const { value, disabled, onChange } = this.props;
-    const theme = this.state.open && this.trigger.current ? getComputedStyle(this.trigger.current) : undefined;
-    const portalTheme = theme && Object.fromEntries(Object.keys(widgetThemeStyles.green).map(key => [key, theme.getPropertyValue(key)]));
-    return <div className="mly-route-timing">
+    const {value, disabled, onChange} = this.props;
+    return <div className="mly-route-timing" onKeyDown={event=>{
+      if (this.state.open && event.key==='Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.close(true);
+      }
+    }}>
       <div className="mly-route-timing-actions">
-        <button className="mly-text-action mly-compact-action mly-route-action mly-route-preset" type="button" ref={this.trigger} aria-haspopup="dialog" aria-expanded={this.state.open && !disabled} aria-label={this.context.t('uiExtraPreset',{minutes:value})} title={this.context.t('uiAddedTravelTimeBeyondTheDirectAB')} disabled={disabled}
+        <button className="mly-text-action mly-compact-action mly-route-action mly-route-preset" type="button" ref={this.trigger} aria-expanded={this.state.open && !disabled} aria-label={this.context.t('uiExtraPreset',{minutes:value})} title={this.context.t('uiAddedTravelTimeBeyondTheDirectAB')} disabled={disabled}
           onClick={() => this.setState({ open: !this.state.open }, () => { if (this.state.open) (this.menu.current?.querySelector<HTMLButtonElement>("button[aria-pressed='true']") || this.menu.current?.querySelector<HTMLButtonElement>("button[data-preset]"))?.focus(); })}
           >{this.context.presentation.number(value)} {this.context.t('uiMin')}</button>
         <button className="mly-route-action mly-route-step mly-route-step-decrease" type="button" aria-label={this.context.t('uiDecreaseExtraTimeBy5Minutes')} disabled={disabled || value <= 5} onClick={() => onChange?.(Math.max(5, value - 5))}>−</button>
         <button className="mly-route-action mly-route-step mly-route-step-increase" type="button" aria-label={this.context.t('uiIncreaseExtraTimeBy5Minutes')} disabled={disabled || value >= 120} onClick={() => onChange?.(Math.min(120, value + 5))}>+</button>
       </div>
-      {this.state.open && !disabled && ReactDOM.createPortal(
-        <div ref={this.menu} className="mly-route-extra-time-dialog" dir={this.context.direction} role="dialog" aria-label={this.context.t('uiChooseExtraRouteTime')} style={{ ...this.position(), ...portalTheme, background: "var(--mly-theme-panel, #10231c)", color: "var(--mly-theme-text, #effaf4)", border: "1px solid var(--mly-theme-border, #5d8871)", borderRadius: "8px", padding: "8px", boxShadow: "0 6px 24px rgba(0,0,0,0.45)", fontFamily: "'Segoe UI', system-ui, sans-serif" }}>
+      {this.state.open && !disabled && (
+        <div ref={this.menu} className="mly-route-extra-time-dialog" dir={this.context.direction} role="group" aria-label={this.context.t('uiChooseExtraRouteTime')}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "4px" }}>
             <span style={{ fontSize: "11px", fontWeight: 600 }}> {this.context.t('uiExtraTime')} {value}  {this.context.t('uiMin')} </span>
             <button type="button" aria-label={this.context.t('uiCloseExtraTimePresets')} onClick={() => this.close(true)} style={{ background: "none", border: "none", color: "var(--mly-theme-muted, #b5d7c6)", width: "28px", height: "28px", cursor: "pointer", fontSize: "18px" }}>×</button>
@@ -87,7 +53,7 @@ class ExtraTimePicker extends React.PureComponent<ExtraTimePickerProps, { open: 
             {[15, 30, 45, 60, 90, 120].map(minutes => <button className="mly-text-action" key={minutes} type="button" data-preset aria-pressed={value === minutes} disabled={disabled} onClick={() => { onChange?.(minutes); this.close(true); }}
               style={{ minHeight: "44px", padding: "4px", borderRadius: "5px", border: "1px solid var(--mly-theme-border, #5d8871)", background: value === minutes ? "var(--mly-theme-selected, #1b4936)" : "var(--mly-theme-control, #18382b)", color: "var(--mly-theme-text, #effaf4)", fontSize: "12px", fontWeight: value === minutes ? 700 : 500, cursor: "pointer" }}>{minutes}  {this.context.t('uiMin')} </button>)}
           </div>
-        </div>, document.fullscreenElement || document.body)}
+        </div>)}
     </div>;
   }
 }

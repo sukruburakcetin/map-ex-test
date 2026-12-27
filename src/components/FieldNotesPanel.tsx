@@ -176,15 +176,16 @@ export const FieldNotesPanel: React.FC<Props> = (props) => {
             {/* Notes list: bottom-sheet with fixed header and scrollable notes */}
             {(listOpen || workspaceVisited) && (
                 <div className="mly-notes-sheet" hidden={!listOpen||workspacePicking} style={{ ...notesSheetStyle, display: listOpen&&!workspacePicking ? 'flex' : 'none', ...(notesExpanded ? { height: '92%' } : {}) }}>
-                    <div style={notesSheetHeaderStyle}>
+                    <div className="mx-notes-heading" style={notesSheetHeaderStyle}>
+                    <strong>{t('uiNotes')}</strong>
                     {/* Native button supports touch, Enter and Space without stealing list scrolling. */}
-                    <button type="button" aria-expanded={notesExpanded} aria-label={owned(notesExpanded ? 'Collapse notes panel' : 'Expand notes panel')}
+                    <button className="mx-notes-expand" type="button" aria-expanded={notesExpanded} aria-label={owned(notesExpanded ? 'Collapse notes panel' : 'Expand notes panel')}
                       title={owned(notesExpanded ? 'Collapse notes panel' : 'Expand notes panel')} style={notesSheetHandleStyle}
                       onClick={event => { event.stopPropagation(); setNotesExpanded(value => !value); }}
                       onPointerDown={event => event.stopPropagation()}>
                       <span aria-hidden="true" style={notesSheetGripStyle} />
                     </button>
-                    <button type="button" aria-label={t('uiCloseNotesList')} title={t('uiCloseNotesList')} style={notesSheetCloseStyle}
+                    <button autoFocus type="button" aria-label={t('uiCloseNotesList')} title={t('uiCloseNotesList')} style={notesSheetCloseStyle}
                       onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onCloseList(); }}>
                       <svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
                     </button>

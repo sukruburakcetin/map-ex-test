@@ -25,30 +25,31 @@ export const NoteDraftForm: React.FC<NoteDraftFormProps> = props => {
 
   const { categories, category, noteText, share, setCategory, setNoteText, setShare, onSubmitNote, onCancelPending } = props;
   return (
-<div style={noteDraftDialogStyle}>
+<div className="mx-draft" role="dialog" aria-label={t('uiNewFieldNote')} style={noteDraftDialogStyle}>
                     <div style={noteDraftTitleStyle}> {t('uiNewFieldNote')} </div>
-                    {props.detectionTitle&&<div style={{fontSize:11,color:'#c7dfd0',overflowWrap:'anywhere'}}>{props.detectionTitle}<small style={{display:'block'}}>{props.sourceLabel||owned(props.detectionDestination==='enterprise'?'Enterprise publication also keeps a local copy.':'Local detection note')}</small></div>}
-                    <select
+                    {props.detectionTitle&&<div style={{fontSize:11,color:'var(--mly-theme-muted)',overflowWrap:'anywhere'}}>{props.detectionTitle}<small style={{display:'block'}}>{props.sourceLabel||owned(props.detectionDestination==='enterprise'?'Enterprise publication also keeps a local copy.':'Local detection note')}</small></div>}
+                    <label>{t('uiCategory')}
+                    <select autoFocus
                         value={category}
                         onChange={(e) => setCategory((e.target as HTMLSelectElement).value)}
                         style={noteDraftSelectStyle}
                     >
                         {categories.map(c => <option key={c} value={c}>{props.translateDefaultCategories ? owned(c) : c}</option>)}
-                    </select>
+                    </select></label>
+                    <label>{t('uiDescriptionOptional')}
                     <textarea dir="auto"
                         value={noteText}
                         onChange={(e) => setNoteText((e.target as HTMLTextAreaElement).value)}
-                        placeholder={t('uiDescriptionOptional')}
                         rows={3}
                         style={noteDraftTextStyle}
-                    />
+                    /></label>
                     {props.sharingEnabled && <label style={noteDraftShareStyle}><input type="checkbox" checked={share} onChange={event => setShare(event.target.checked)} /> {t('uiAlsoShareWithYourOrganization')} </label>}
                     <div style={noteDraftActionsStyle}>
-                        <button className="mly-text-action"
+                        <button type="button" className="mly-text-action"
                             onClick={onCancelPending}
                             style={noteDraftCancelStyle}
                         > {t('uiCancel')} </button>
-                        <button className="mly-text-action"
+                        <button type="button" className="mly-text-action"
                             onClick={() => onSubmitNote(category, noteText, props.sharingEnabled && share)}
                             style={noteDraftSaveStyle}
                         > {t('uiSave')} </button>

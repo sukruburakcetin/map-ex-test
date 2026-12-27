@@ -4,30 +4,107 @@ import { React, jsx } from "jimu-core";
 import { DetectionDisplayControls } from '../features/detections/DetectionDisplayControls';
 import { CategoryMultiSelect } from '../features/detections/CategoryMultiSelect';
 import { GlassSelect } from "../components/GlassSelect";
-import { GlassDatePicker } from "../components/GlassDatePicker";
-import { filterInputStyle, filterLabelStyle } from "../styles/filterBar";
-import { FilterScrollRegion } from "./FilterScrollRegion";
+
 import { FilterBarProps } from "./types";
 import { organizationFilterId } from "../utils/organizationFilter";
 
-/**
-    * FilterBar
-    * Collapsible glass-style filter panel shown above the control bar.
-    * Contains three independent filter groups:
-    *   - Turbo Mode filters (username, date range, pano toggle, colour-by-date)
-    *   - Traffic Signs filter (GlassSelect dropdown)
-    *   - Objects filter (GlassSelect dropdown)
-    * Each group is only rendered when its corresponding `show*FilterBox` flag is true.
-*/
-// Calendar filters represent civil days. UTC conversion shifts the selected day
-// east of Greenwich, and parsing a bare ISO date shifts it west of Greenwich.
-function calendarValue(day: Date | null): string {
-    if (!day) return "";
-    return [String(day.getFullYear()).padStart(4, "0"), String(day.getMonth()+1).padStart(2, "0"),
-        String(day.getDate()).padStart(2, "0")].join("-");
+type PanelProps = FilterBarProps & {onDismiss:()=>void};
+export const FilterBar: React.FC<PanelProps> = props => props.showTurboFilterBox
+    ? <CoverageFilters {...props}/> : <DetectionFilters {...props}/>;
+
+function CoverageFilters(p:FilterBarProps) {
+    const {t,owned} = useWidgetLocale();
+    const invalid = organizationFilterId(p.turboOrganization || p.turboFilterOrganization) === -1;
+    const from = p.turboFilterStartDate || '', to = p.turboFilterEndDate || '';
+    const textField = (organization:boolean) => {
+        const label = organization ? t('organizationId') : t('username');
+        const fixed = organization ? p.turboOrganization : p.turboCreator;
+        const value = fixed || (organization ? p.turboFilterOrganization : p.turboFilterUsername);
+        const clear = organization ? t('clearOrganization') : t('uiClear')+' · '+label;
+        return <div>
+          <span>{label}</span>
+          <div className="mx-entry">
+            <input type="text" aria-label={label} inputMode={organization?'numeric':'text'}
+              title={organization ? (fixed ? t('organizationFixed') : t('organizationHelp')) : label}
+              value={value} readOnly={!!fixed} aria-invalid={organization && invalid}
+              onChange={e=>(organization?p.onTurboOrganizationChange:p.onTurboUsernameChange)(e.currentTarget.value)}
+              onKeyDown={e=>{
+                if (!fixed && e.key==='Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  (organization?p.onTurboOrganizationEnter:p.onTurboUsernameEnter)();
+                }
+              }}/>
+            {!fixed && value && <button type="button" title={clear} aria-label={clear}
+              onClick={e=>{
+                e.currentTarget.parentElement?.querySelector('input')?.focus();
+                (organization?p.onTurboOrganizationClear:p.onTurboUsernameClear)();
+              }}>
+              <svg width="16" height="16" aria-hidden="true" viewBox="0 0 16 16"><path d="M3 3l10 10M3 13L13 3" stroke="currentColor" strokeWidth="1.6"/></svg>
+            </button>}
+          </div>
+          {fixed && <small>{organization?t('organizationFixed'):owned('Set by the app owner.')}</small>}
+          {organization && invalid && <small role="alert">{t('appEnterAValidOrganizationId')}</small>}
+        </div>;
+    };
+    return <div className="mx-fields">
+      <style>{coverageCss}</style>
+      {textField(false)}
+      {textField(true)}
+      <div className="mx-dates">
+        <label>{t('start')}<input type="date" value={from} max={to || undefined}
+          onChange={e=>p.onTurboStartDateChange(e.currentTarget.value)}/></label>
+        <label>{t('end')}<input type="date" value={to} min={from || undefined}
+          onChange={e=>p.onTurboEndDateChange(e.currentTarget.value)}/></label>
+      </div>
+      {from && to && from>to && <small role="alert">{owned('End date must be on or after start date.')}</small>}
+      <div role="group" aria-label={t('pano')}>
+        {t('pano')}
+        <div className="mx-pano">{[undefined,true,false].map((value,i)=>
+          <button key={i} type="button" aria-pressed={p.turboFilterIsPano===value}
+            onClick={()=>p.onTurboIsPanoChange(value)}>{[t('all'),'360°',t('flat')][i]}</button>)}</div>
+      </div>
+      <label>{t('travelMethod')}
+        <select title={t('travelHelp')} value={p.turboFilterOnFoot===undefined?'any':p.turboFilterOnFoot?'foot':'other'}
+          onChange={e=>p.onTurboTravelMethodChange?.(e.currentTarget.value==='any'?undefined:e.currentTarget.value==='foot')}>
+          <option value="any">{t('any')}</option><option value="foot">{t('onFoot')}</option><option value="other">{t('otherTravel')}</option>
+        </select>
+      </label>
+      <label className="mx-color"><input type="checkbox" checked={!!p.turboColorByDate}
+        onChange={e=>p.onTurboColorByDateChange(e.currentTarget.checked)}/>{t('dateColor')}</label>
+    </div>;
 }
 
-export const FilterBar: React.FC<FilterBarProps> = ({
+const coverageCss = `
+.mx-shell .mx-coverage {container:mx-filters / inline-size;overflow:hidden;display:flex;flex-direction:column;min-height:0}
+.mx-coverage header {flex:none;overflow-wrap:anywhere}
+.mx-fields {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:10px 14px;overflow:auto;overscroll-behavior:contain;font-size:.875rem;line-height:1.4;overflow-wrap:anywhere}
+.mx-fields label {display:block;margin:0;font:inherit;color:inherit;min-width:0}
+.mx-fields :is(input:not([type=checkbox]),select) {display:block;box-sizing:border-box;min-width:0;width:100%;min-height:var(--mx-target);margin-top:4px;padding:4px 7px;background:var(--mly-theme-input);color:inherit;border:1px solid var(--mx-line);border-radius:4px;font:inherit}
+.mx-fields input[type=date] {font-variant-numeric:tabular-nums}
+.mx-fields input[type=date]::-webkit-calendar-picker-indicator {background-color:transparent;padding:3px}
+.mx-fields input[readonly] {background:var(--mly-theme-control)}
+.mx-fields :is(input,select):focus-visible {outline:2px solid var(--mx-action);outline-offset:1px}
+.mx-fields .mx-entry,.mx-fields .mx-pano,.mx-fields .mx-color {display:flex;align-items:center;gap:4px}
+.mx-fields .mx-entry input {flex:1}
+.mx-fields .mx-entry button {margin-top:4px}
+.mx-fields .mx-pano {margin-top:4px;flex-wrap:wrap}
+.mx-shell .mx-fields .mx-pano button {flex:1 1 auto;min-inline-size:var(--mx-target);max-width:100%;white-space:normal;border:1px solid var(--mx-line)}
+.mx-shell .mx-fields .mx-pano button[aria-pressed=true] {border-color:var(--mx-action);font-weight:700;box-shadow:inset 0 0 0 1px var(--mx-action)}
+.mx-fields .mx-color {min-height:var(--mx-target);gap:8px;cursor:pointer}
+.mx-fields input[type=checkbox] {width:18px;height:18px;accent-color:var(--mly-theme-check)}
+.mx-fields small {display:block;margin-top:3px;font-size:.8125rem}
+.mx-dates {display:grid;gap:10px}
+.mx-fields {scrollbar-width:thin;scrollbar-color:var(--mly-theme-muted) transparent;scroll-padding-block:8px}
+@container mx (height < 420px) {
+  .mx-fields {padding:6px 10px;gap:8px}
+  .mx-dates {gap:8px}
+}
+@container mx-filters (min-width:340px) {.mx-dates {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container mx-filters (min-width:540px) {.mx-fields {grid-template-columns:repeat(2,minmax(0,1fr))}.mx-dates {grid-column:1/-1}}
+`;
+
+const DetectionFilters: React.FC<PanelProps> = ({
+    onDismiss,
     appearanceStyle,
     signSpriteScale = 1, objectSpriteScale = 1, onSpriteScaleChange,
     detectionLabelZoom, detectionAreaView, loadAreaDetectionCategories, loadDetectionThumbnails,
@@ -36,230 +113,64 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     signDisplayMode = 'selected', objectDisplayMode = 'selected', onDetectionDisplayModeChange,
     signOpacity = 1, objectOpacity = 1, onDetectionOpacityChange, onDetectionDisplayReset,
     trafficSignsSelectedCodes = null, objectsSelectedCodes = null, onTrafficSignCategoriesChange, onObjectCategoriesChange,
-    showTurboFilterBox,
     showTrafficSignsFilterBox,
     showObjectsFilterBox,
-    turboFilterUsername,
-    turboFilterOrganization,
-    turboFilterStartDate,
-    turboFilterEndDate,
-    turboFilterIsPano,
-    turboFilterOnFoot,
-    onTurboTravelMethodChange,
-    turboColorByDate,
-    turboCreator,
-    turboOrganization,
     trafficSignsFilterValue,
     trafficSignsOptions,
     objectsFilterValue,
     objectsOptions,
-    onTurboUsernameChange,
-    onTurboUsernameEnter,
-    onTurboUsernameClear,
-    onTurboOrganizationChange,
-    onTurboOrganizationEnter,
-    onTurboOrganizationClear,
-    onTurboStartDateChange,
-    onTurboEndDateChange,
-    onTurboIsPanoChange,
-    onTurboColorByDateChange,
     onTrafficSignsFilterChange,
     onObjectsFilterChange,
 }) => {
     const {t,owned} = useWidgetLocale();
+    const [display,setDisplay] = React.useState(false);
     const changeDisplayMode = (kind:'signs'|'objects',mode:'selected'|'highlight') => {
       try{if(sessionStorage.getItem('mlyDisplayDebug')==='1')console.info('[Mapillary display mode]',JSON.stringify({stage:'filter-bar',kind,requested:mode,hasCallback:typeof onDetectionDisplayModeChange==='function'}));}catch{}
       onDetectionDisplayModeChange?.(kind,mode);
     };
     const signOptions = React.useMemo(() => (trafficSignsOptions || []).map(option => option.label === 'All traffic signs' ? {...option,label:t('uiAllSigns')} : {...option,label:owned(option.label)}), [trafficSignsOptions,t,owned]);
     const pointOptions = React.useMemo(() => (objectsOptions || []).map(option => option.label === 'All points' ? {...option,label:t('uiAllPoints')} : {...option,label:owned(option.label)}), [objectsOptions,t,owned]);
-    if (!showTurboFilterBox && !showTrafficSignsFilterBox && !showObjectsFilterBox) {
+    if (!showTrafficSignsFilterBox && !showObjectsFilterBox) {
         return null;
     }
 
     return (
-        <FilterScrollRegion>
-            {/* COVERAGE FILTERS */}
-            {showTurboFilterBox && (
-                <div className="mly-filter-group" role="group" aria-label={t('coverageFilters')}>
-
-                    {/* Username input */}
-                    <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-                        <input
-                            type="text"
-                            aria-label={t('username')} placeholder={t('username')}
-                            disabled={!!turboCreator}
-                            value={turboFilterUsername}
-                            className="glass-input-placeholder"
-                            onChange={(e) => onTurboUsernameChange(e.target.value)}
-                            onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                    e.preventDefault();
-                                    onTurboUsernameEnter();
-                                }
-                            }}
-                            style={{
-                                ...filterInputStyle,
-                                width: "80px",
-                                minWidth: "60px",
-                                height: "18px",
-                                flexShrink: 1,
-                                opacity: turboCreator ? 0.6 : 1,
-                                cursor: turboCreator ? "not-allowed" : "text"
-                            }}
-                            autoFocus={!turboCreator}
-                        />
-                        {!turboCreator && turboFilterUsername && (
-                            <button
-                                type="button" aria-label={t('uiClear') + ' · ' + t('username')}
-                                onClick={onTurboUsernameClear}
-                                style={{
-                                    position: "absolute",
-                                    insetInlineEnd: 0,
-                                    background: "transparent",
-                                    border: "none",
-                                    color: "var(--mly-theme-muted, rgba(255,255,255,0.6))",
-                                    fontSize: "10px",
-                                    cursor: "pointer",
-                                    padding: 0,
-                                    display: "flex"
-                                }}
-                            >
-                                ✕
-                            </button>
-                        )}
-                    </div>
-
-                    {/* Organization input */}
-                    <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-                        <input type="text" inputMode="numeric" aria-label={t('organizationLabel')}
-                            placeholder={t('organizationId')} value={turboFilterOrganization} disabled={!!turboOrganization}
-                            aria-invalid={organizationFilterId(turboFilterOrganization) === -1}
-                            title={turboOrganization ? t('organizationFixed') : t('organizationHelp')}
-                            className="glass-input-placeholder"
-                            onChange={event => onTurboOrganizationChange(event.target.value)}
-                            onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); onTurboOrganizationEnter(); } }}
-                            style={{ ...filterInputStyle, width: 112, minWidth: 90, height: 18, paddingInlineEnd: 24,
-                                opacity: turboOrganization ? 0.6 : 1, cursor: turboOrganization ? "not-allowed" : "text",
-                                ...(organizationFilterId(turboFilterOrganization) === -1 ? { outline: "1px solid #ff8c8c" } : {}) }} />
-                        {!turboOrganization && turboFilterOrganization && <button type="button" aria-label={t('clearOrganization')}
-                            title={t('clearOrganization')} onClick={onTurboOrganizationClear}
-                            style={{ position: "absolute", insetInlineEnd: 0, background: "transparent", border: "none", color: "var(--mly-theme-muted, rgba(255,255,255,0.6))", fontSize: 10, cursor: "pointer", padding: 0 }}>✕</button>}
-                    </div>
-
-                    {/* Date range */}
-                    <div className="mly-filter-dates">
-                        <GlassDatePicker floatingMenu appearanceStyle={appearanceStyle}
-                            selected={turboFilterStartDate ? new Date(turboFilterStartDate + "T00:00:00") : null}
-                            onChange={(date) => onTurboStartDateChange(calendarValue(date))}
-                            isClearable
-                            placeholderText={t('start')}
-                        />
-                        <GlassDatePicker floatingMenu appearanceStyle={appearanceStyle}
-                            selected={turboFilterEndDate ? new Date(turboFilterEndDate + "T00:00:00") : null}
-                            onChange={(date) => onTurboEndDateChange(calendarValue(date))}
-                            isClearable
-                            placeholderText={t('end')}
-                        />
-                    </div>
-
-                    {/* Divider */}
-                    <div style={{ width: "1px", height: "16px", background: "var(--mly-theme-border, #456b58)", margin: "0 2px" }} />
-
-                    {/* Is Pano toggle */}
-                    <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-                        <span style={filterLabelStyle}>{t('pano')} </span>
-                        <div className="mly-filter-pano" style={{ display: "flex", gap: "2px" }}>
-                            {([
-                                { label: t('all'), value: undefined },
-                                { label: "360", value: true },
-                                { label: t('flat'), value: false }
-                            ] as { label: string; value: boolean | undefined }[]).map((opt) => {
-                                const isActive = turboFilterIsPano === opt.value;
-                                return (
-                                    <button className="mly-text-action"
-                                        type="button" aria-pressed={isActive} key={opt.label}
-                                        onClick={() => onTurboIsPanoChange(opt.value)}
-                                        style={{
-                                            padding: "1px 4px",
-                                            fontSize: "10px",
-                                            fontWeight: isActive ? 700 : 400,
-                                            background: isActive ? "var(--mly-theme-selected, #2b8054)" : "var(--mly-theme-control, #183f2c)",
-                                            border: isActive ? "1px solid var(--mly-theme-accent, #74c397)" : "1px solid var(--mly-theme-border, #456b58)",
-                                            borderRadius: "3px",
-                                            color: "var(--mly-theme-text, white)",
-                                            cursor: "pointer",
-                                            transition: "all 0.15s ease"
-                                        }}
-                                    >
-                                        {opt.label}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </div>
-
-                    <label className="mly-filter-travel" style={{ display: "flex", alignItems: "center", gap: 3, flexShrink: 0 }}>
-                        <span style={filterLabelStyle}>{t('travel')} </span>
-                        <select data-filtered={turboFilterOnFoot !== undefined} aria-label={t('travelMethod')} title={t('travelHelp')} value={turboFilterOnFoot === undefined ? "any" : turboFilterOnFoot ? "foot" : "other"} onChange={event => onTurboTravelMethodChange?.(event.target.value === "foot" ? true : event.target.value === "other" ? false : undefined)} style={{ height: 22, maxWidth: 96, padding: "0 3px", fontSize: 10, borderRadius: 4, border: "1px solid var(--mly-theme-border, #ffffff35)", background: "var(--mly-theme-control, #214d36)", color: "var(--mly-theme-text, white)" }}>
-                            <option value="any">{t('any')} </option><option value="foot">{t('onFoot')}</option><option value="other">{t('otherTravel')}</option>
-                        </select>
-                    </label>
-
-                    {/* Date colour toggle */}
-                    <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-                        <span style={filterLabelStyle}>{t('dateColor')} </span>
-                        <label className="mly-filter-date-toggle" style={{ position: "relative", display: "inline-block", width: "26px", height: "16px", marginBottom: 0, marginRight: "2px" }}>
-                            <input
-                                type="checkbox"
-                                aria-label={t('dateColor')}
-                                checked={turboColorByDate === true}
-                                onChange={(e) => onTurboColorByDateChange(e.target.checked)}
-                                style={{ opacity: 0, width: 0, height: 0 }}
-                            />
-                            <span style={{
-                                position: "absolute", cursor: "pointer", top: 0, left: 0, right: 0, bottom: 0,
-                                backgroundColor: turboColorByDate ? "var(--mly-theme-accent, #74c397)" : "var(--mly-theme-input, #122c22)",
-                                border: "1px solid var(--mly-theme-border, #648b73)",
-                                borderRadius: "34px", transition: "0.3s"
-                            }} />
-                            <span style={{
-                                position: "absolute", height: "12px", width: "12px",
-                                left: turboColorByDate ? "12px" : "2px", bottom: "2px",
-                                backgroundColor: turboColorByDate ? "var(--mly-theme-input, #122c22)" : "var(--mly-theme-text, #edf7f0)", transition: "0.3s", borderRadius: "50%"
-                            }} />
-                        </label>
-                    </div>
-                </div>
-            )}
-
+        <div className="mx-detection">
+          <div className="mx-switch" role="group" aria-label={showTrafficSignsFilterBox?t('signFilters'):t('objectFilters')}>
+            <button type="button" autoFocus aria-pressed={!display} onClick={()=>setDisplay(false)}>{owned('Categories')}</button>
+            {onSpriteScaleChange && <button type="button" aria-pressed={display} onClick={()=>setDisplay(true)}>{t('featureDisplay')}</button>}
+          </div>
             {/* TRAFFIC SIGN FILTERS */}
             {showTrafficSignsFilterBox && (
-                <div className="mly-filter-group mly-filter-group--features" role="group" aria-label={t('signFilters')}>
-                    {onTrafficSignCategoriesChange ? <CategoryMultiSelect kind="signs" areaView={detectionAreaView} loadAreaCategories={loadAreaDetectionCategories} loadThumbnails={loadDetectionThumbnails} appearanceStyle={appearanceStyle} label={t('signFilters')} allLabel={t('uiAllSigns')} options={signOptions} selected={trafficSignsSelectedCodes} onChange={onTrafficSignCategoriesChange}/> : <GlassSelect floatingMenu compact
+                <div className="mx-editor" role="group" aria-label={t('signFilters')}>
+                    <div hidden={display}>
+                    {onTrafficSignCategoriesChange ? <CategoryMultiSelect onDismiss={onDismiss} kind="signs" areaView={detectionAreaView} loadAreaCategories={loadAreaDetectionCategories} loadThumbnails={loadDetectionThumbnails} appearanceStyle={appearanceStyle} label={t('signFilters')} allLabel={t('uiAllSigns')} options={signOptions} selected={trafficSignsSelectedCodes} onChange={onTrafficSignCategoriesChange}/> : <GlassSelect floatingMenu compact
                         value={trafficSignsFilterValue}
                         onChange={onTrafficSignsFilterChange}
                         options={signOptions}
                         accentColor="#63c38e"
                         menuPlacement="top"
                     />}
-                    {onSpriteScaleChange && <DetectionDisplayControls mapView={detectionAreaView} appearanceStyle={appearanceStyle} zoom={detectionLabelZoom} label={t('sign')} scale={signSpriteScale} opacity={signOpacity} labels={signLabels} onLabels={enabled=>onDetectionLabelsChange?.('signs',enabled)} reduceOverlap={signReduceOverlap} onOverlap={reduce=>onDetectionOverlapChange?.('signs',reduce)} mode={signDisplayMode} onMode={mode=>changeDisplayMode('signs',mode)} onScale={value=>onSpriteScaleChange('signs',value)} onOpacity={value=>onDetectionOpacityChange?.('signs',value)} onReset={()=>onDetectionDisplayReset?.('signs')} />}
+                    </div>
+                    {display && onSpriteScaleChange && <DetectionDisplayControls onDismiss={()=>setDisplay(false)} mapView={detectionAreaView} appearanceStyle={appearanceStyle} zoom={detectionLabelZoom} label={t('sign')} scale={signSpriteScale} opacity={signOpacity} labels={signLabels} onLabels={enabled=>onDetectionLabelsChange?.('signs',enabled)} reduceOverlap={signReduceOverlap} onOverlap={reduce=>onDetectionOverlapChange?.('signs',reduce)} mode={signDisplayMode} onMode={mode=>changeDisplayMode('signs',mode)} onScale={value=>onSpriteScaleChange('signs',value)} onOpacity={value=>onDetectionOpacityChange?.('signs',value)} onReset={()=>onDetectionDisplayReset?.('signs')} />}
                 </div>
             )}
 
             {/* OBJECT FILTERS */}
             {showObjectsFilterBox && (
-                <div className="mly-filter-group mly-filter-group--features" role="group" aria-label={t('objectFilters')}>
-                    {onObjectCategoriesChange ? <CategoryMultiSelect kind="objects" areaView={detectionAreaView} loadAreaCategories={loadAreaDetectionCategories} loadThumbnails={loadDetectionThumbnails} appearanceStyle={appearanceStyle} label={t('objectFilters')} allLabel={t('featureAllObjects')} options={pointOptions} selected={objectsSelectedCodes} onChange={onObjectCategoriesChange}/> : <GlassSelect floatingMenu compact
+                <div className="mx-editor" role="group" aria-label={t('objectFilters')}>
+                    <div hidden={display}>
+                    {onObjectCategoriesChange ? <CategoryMultiSelect onDismiss={onDismiss} kind="objects" areaView={detectionAreaView} loadAreaCategories={loadAreaDetectionCategories} loadThumbnails={loadDetectionThumbnails} appearanceStyle={appearanceStyle} label={t('objectFilters')} allLabel={t('featureAllObjects')} options={pointOptions} selected={objectsSelectedCodes} onChange={onObjectCategoriesChange}/> : <GlassSelect floatingMenu compact
                         value={objectsFilterValue}
                         onChange={onObjectsFilterChange}
                         options={pointOptions}
                         accentColor="#63c38e"
                         menuPlacement="top"
                     />}
-                    {onSpriteScaleChange && <DetectionDisplayControls mapView={detectionAreaView} appearanceStyle={appearanceStyle} zoom={detectionLabelZoom} label={t('object')} scale={objectSpriteScale} opacity={objectOpacity} labels={objectLabels} onLabels={enabled=>onDetectionLabelsChange?.('objects',enabled)} reduceOverlap={objectReduceOverlap} onOverlap={reduce=>onDetectionOverlapChange?.('objects',reduce)} mode={objectDisplayMode} onMode={mode=>changeDisplayMode('objects',mode)} onScale={value=>onSpriteScaleChange('objects',value)} onOpacity={value=>onDetectionOpacityChange?.('objects',value)} onReset={()=>onDetectionDisplayReset?.('objects')} />}
+                    </div>
+                    {display && onSpriteScaleChange && <DetectionDisplayControls onDismiss={()=>setDisplay(false)} mapView={detectionAreaView} appearanceStyle={appearanceStyle} zoom={detectionLabelZoom} label={t('object')} scale={objectSpriteScale} opacity={objectOpacity} labels={objectLabels} onLabels={enabled=>onDetectionLabelsChange?.('objects',enabled)} reduceOverlap={objectReduceOverlap} onOverlap={reduce=>onDetectionOverlapChange?.('objects',reduce)} mode={objectDisplayMode} onMode={mode=>changeDisplayMode('objects',mode)} onScale={value=>onSpriteScaleChange('objects',value)} onOpacity={value=>onDetectionOpacityChange?.('objects',value)} onReset={()=>onDetectionDisplayReset?.('objects')} />}
                 </div>
             )}
-        </FilterScrollRegion>
+        </div>
     );
 };

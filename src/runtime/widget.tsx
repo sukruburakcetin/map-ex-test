@@ -2248,6 +2248,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     cancel: handle => clearTimeout(handle),
   };
 
+  private recordTransportIntent = () => {
+    // The toolbar lives outside the SDK pointerdown capture boundary.
+    const host = this._playbackBindingsHost;
+    host.recordInteraction(host.now());
+    host.setPaused(true);
+  };
+
   private _userPaused: boolean = true;
   private _lastInteractionTime: number = 0;
   private readonly CAPTURE_ROUTE_CONFIG = CAPTURE_ROUTE_CONFIG;
@@ -14549,8 +14556,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       : !this.lassoSelections.polygon(pointsForHistory) && visibility?.past.length ? this.undoHide : undefined;
     const redoEdit=selectionRedo ? ()=>this.undoLasso('redo') : visibility?.future.length ? this.redoHide : undefined;
     const lassoFeedback=this.lassoSelections.feedback(this._filteredPointCloudPoints);
+    const coveragePresentation = this.getCoverageBarPresentation();
     const viewerSurface = (
-      <ViewerSurface viewerRef={this.viewerContainer} measurementRef={this.measureLabelRef}
+      <ViewerSurface guidance={mapWidgetId && !this.state.imageId ? coveragePresentation : undefined}
+        onGuideAction={action => void this.handleTurboWarningAction(action)}
+        viewerRef={this.viewerContainer} measurementRef={this.measureLabelRef}
         t={this._t} imageId={this.state.imageId} isLoading={this.state.isLoading}
         turboLoading={this.state.turboLoading} featuresLoading={this.state.featuresLoading}
         noImageMessageVisible={this.state.noImageMessageVisible}
@@ -14665,11 +14675,115 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
      */
     const coverageNoticeVisible = !!this.state.zoomWarningMessage && this.shouldShowCoverageNotice();
     const coverageBarVisible = this.shouldShowCoverageBar();
-    const coveragePresentation = this.getCoverageBarPresentation();
     const coverageBarHint = this.getCoverageBarHint(false, coveragePresentation);
     const guideContext = this.getExplorerGuideContext();
     const coverageHelpId = `${this.props.id || "mapillary"}-coverage-help`;
 
+    const dismissDetection = () => this.setState({showTrafficSignsFilterBox:false,showObjectsFilterBox:false});
+    const filterView = (coverage: boolean, onDismiss=dismissDetection) => (
+          <FilterBar onDismiss={onDismiss}
+            appearanceStyle={appearanceStyle}
+            detectionLabelZoom={this.state.currentZoom}
+            detectionAreaView={this.state.jimuMapView?.view}
+            loadAreaDetectionCategories={this.loadAreaDetectionCategories}
+            loadDetectionThumbnails={this.loadDetectionThumbnails}
+            signSpriteScale={this.state.signSpriteScale || 1}
+            objectSpriteScale={this.state.objectSpriteScale || 1}
+            signLabels={this.state.signLabels === true} objectLabels={this.state.objectLabels === true}
+            onDetectionLabelsChange={this.changeDetectionLabels}
+            signReduceOverlap={this.state.signReduceOverlap === true} objectReduceOverlap={this.state.objectReduceOverlap === true}
+            onDetectionOverlapChange={this.changeDetectionOverlap}
+            signDisplayMode={this.state.signDisplayMode || 'selected'} objectDisplayMode={this.state.objectDisplayMode || 'selected'}
+            onDetectionDisplayModeChange={this.changeDetectionDisplayMode}
+            signOpacity={this.state.signOpacity ?? 1} objectOpacity={this.state.objectOpacity ?? 1}
+            onDetectionOpacityChange={this.changeDetectionOpacity} onDetectionDisplayReset={this.resetDetectionDisplay}
+            onSpriteScaleChange={this.changeMapFeatureSpriteScale}
+            showTurboFilterBox={coverage}
+            showTrafficSignsFilterBox={!coverage && this.state.showTrafficSignsFilterBox}
+            showObjectsFilterBox={!coverage && this.state.showObjectsFilterBox}
+            turboFilterUsername={this.state.turboFilterUsername}
+            turboFilterOrganization={this.state.turboFilterOrganization}
+            onTurboOrganizationChange={value => this.changeCoverageOrganization(value)}
+            onTurboOrganizationEnter={() => this.changeCoverageOrganization(this.state.turboFilterOrganization, true)}
+            onTurboOrganizationClear={() => this.changeCoverageOrganization("", true)}
+            turboFilterStartDate={this.state.turboFilterStartDate}
+            turboFilterEndDate={this.state.turboFilterEndDate}
+            turboFilterIsPano={this.state.turboFilterIsPano}
+            turboFilterOnFoot={this.state.turboFilterOnFoot}
+            onTurboTravelMethodChange={this.changeTravelMethod}
+            turboColorByDate={this.state.turboColorByDate}
+            turboModeActive={this.state.turboModeActive}
+            turboCreator={this.props.config.turboCreator}
+            turboOrganization={this.props.config.turboOrganization}
+            trafficSignsSelectedCodes={this.state.trafficSignsSelectedCodes}
+            objectsSelectedCodes={this.state.objectsSelectedCodes}
+            onTrafficSignCategoriesChange={this.onTrafficSignCategoriesChange}
+            onObjectCategoriesChange={this.onObjectCategoriesChange}
+            trafficSignsFilterValue={this.state.trafficSignsFilterValue}
+            trafficSignsOptions={this.state.trafficSignsOptions}
+            objectsFilterValue={this.state.objectsFilterValue}
+            objectsOptions={this.state.objectsOptions}
+            onTurboUsernameChange={(val) => this.setState({ turboFilterUsername: val }, () => this.debouncedTurboFilter())}
+            onTurboUsernameEnter={() => {
+              this.debouncedTurboFilter.cancel?.();
+              const val = this.state.turboFilterUsername.trim();
+              if (this.state.jimuMapView && this.state.turboModeActive) {
+                if (val) this.enableTurboCoverageLayer(val);
+                else this.enableTurboCoverageLayer();
+              }
+            }}
+            onTurboUsernameClear={() => this.setState({ turboFilterUsername: "" }, () => this.enableTurboCoverageLayer())}
+            onTurboStartDateChange={(dateString) => this.setState({ turboFilterStartDate: dateString }, () => this.debouncedTurboFilter())}
+            onTurboEndDateChange={(dateString) => this.setState({ turboFilterEndDate: dateString }, () => this.debouncedTurboFilter())}
+            onTurboIsPanoChange={(newVal) => {
+              this.setState({ turboFilterIsPano: newVal }, () => {
+                if (this.state.turboModeActive) { void this.enableTurboCoverageLayer(); return; }
+                const rebuild = async () => {
+                  let creatorId: number | undefined = undefined;
+                  const username = this.state.turboFilterUsername?.trim();
+                  if (username) creatorId = (await this.getUserIdFromUsername(username)) || undefined;
+                  this.rebuildCoverageLayer(
+                    creatorId,
+                    this.state.turboFilterStartDate || undefined,
+                    this.state.turboFilterEndDate || undefined,
+                    newVal,
+                    this.state.qualityViewActive,
+                    this.state.selectedQualityBand,
+                  );
+                  if (this.state.turboModeActive) await this.enableTurboCoverageLayer();
+                };
+                rebuild();
+              });
+            }}
+            onTurboColorByDateChange={(val) => this.setState({ turboColorByDate: val }, () => this.debouncedTurboFilter())}
+            onTrafficSignsFilterChange={async (selected: FilterOption) => {
+              this.setState({ trafficSignsFilterValue: selected }, async () => {
+                if (!this.state.jimuMapView) return;
+                const newName = selected.value;
+                let filterCode = newName;
+                if (newName !== DEFAULT_FILTER_LABELS.TRAFFIC_SIGNS) {
+                  const spriteData = await loadSpriteMetadata(`${this.spriteUrls.TRAFFIC_SIGNS}.json`);
+                  const code = Object.keys(spriteData).find((c) => formatTrafficSignName(c) === newName);
+                  filterCode = code || newName;
+                }
+                this.filterTrafficSignsVTLayer(filterCode);
+              });
+            }}
+            onObjectsFilterChange={async (selected: FilterOption) => {
+              this.setState({ objectsFilterValue: selected }, async () => {
+                if (!this.state.jimuMapView) return;
+                const newName = selected.value;
+                let filterCode = newName;
+                if (newName !== DEFAULT_FILTER_LABELS.OBJECTS) {
+                  const spriteData = await loadSpriteMetadata(`${this.spriteUrls.OBJECTS}.json`);
+                  const code = Object.keys(spriteData).find((c) => (objectNameMap[c] || c) === newName);
+                  filterCode = code || newName;
+                }
+                this.filterObjectsVTLayer(filterCode);
+              });
+            }}
+          />
+    );
     const normalMode = (
       <div
         dir={this._runtimeLocale?.direction || "ltr"} lang={this._runtimeLocale?.formatLocale || "en-US"} className={`widget-mapillary jimu-widget ${this.state.showAiTags ? "" : "hide-mly-tags"}`}
@@ -14711,6 +14825,49 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
         {/* Empty React-owned host: the SDK profile reserves its own space above imagery on mobile. */}
         <div ref={this.setProfileFlowHost} className="mly-profile-flow-dock" style={widgetLayout.profileFlowDock} />
+        <div className="mx-frame">
+        <div className="mx-shell">
+          {/* Control Bar */}
+          <ControlBar
+            detectionPanel={done=>filterView(false,done)}
+            onDismissDetection={dismissDetection}
+            coveragePanel={this.state.showTurboFilterBox ? filterView(true) : null}
+            sequenceHost={this.viewerContainer}
+            hasFrame={!!this.state.imageId}
+            onTransportIntent={this.recordTransportIntent}
+            signSpritesStatus={this.state.signSpritesStatus} objectSpritesStatus={this.state.objectSpritesStatus}
+            hideTurboFilter={this.props.config.hideTurboFilter}
+            enablePlaces={this.props.config.enablePlaces === true || !!this._placesVectorLayer}
+            placesAvailable={!!this._placesVectorLayer || !!placesSourceKey(this.props.config)}
+            placesActive={this.state.placesActive} placesPanelOpen={this.state.placesPanelOpen}
+            onTogglePlaces={this.togglePlaces} onTogglePlacesPanel={() => this.setState(previous => ({ placesPanelOpen: !previous.placesPanelOpen }))}
+            enableTrafficSigns={this.props.config.enableTrafficSigns}
+            enableMapillaryObjects={this.props.config.enableMapillaryObjects}
+            isFullscreen={this.state.isFullscreen}
+            tilesActive={this.state.tilesActive}
+            turboModeActive={this.state.turboModeActive}
+            showTurboFilterBox={this.state.showTurboFilterBox}
+            trafficSignsActive={this.state.trafficSignsActive}
+            showTrafficSignsFilterBox={this.state.showTrafficSignsFilterBox}
+            objectsActive={this.state.objectsActive}
+            showObjectsFilterBox={this.state.showObjectsFilterBox}
+            jimuMapView={this.state.jimuMapView}
+            onToggleFullscreen={this.toggleFullscreen}
+            onToggleTurboFilter={() => {
+              if (!this.state.turboModeActive) return;
+              this.setState((prev) => ({ showTurboFilterBox: !prev.showTurboFilterBox, showObjectsFilterBox:false, showTrafficSignsFilterBox:false }));
+            }}
+            onToggleTrafficSigns={this.toggleMapillaryTrafficSigns}
+            onToggleTrafficSignsFilter={() => {
+              if (!this.state.trafficSignsActive) return;
+              this.setState((prev) => ({ showTrafficSignsFilterBox: !prev.showTrafficSignsFilterBox, showObjectsFilterBox:false, showTurboFilterBox:false }));
+            }}
+            onToggleObjects={this.toggleMapillaryObjects}
+            onToggleObjectsFilter={() => {
+              if (!this.state.objectsActive) return;
+              this.setState((prev) => ({ showObjectsFilterBox: !prev.showObjectsFilterBox, showTrafficSignsFilterBox:false, showTurboFilterBox:false }));
+            }}
+          />
         <div className="mly-viewer-workspace" style={widgetLayout.viewerWorkspace}>
           {viewerArea}
 
@@ -14753,6 +14910,33 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             }}
           />
 
+          {this.state.placesActive && <PlacesOverlay
+            panelOpen={this.state.placesPanelOpen} selection={this.getPlacesOverlaySelection()}
+            tileLayer={this._placesVectorLayer} tileFamily={this.state.placesTileCategory}
+            getLocalOrigin={() => this.placesListOrigin()}
+            panel={{
+              status: this.state.placesStatus, places: this.state.placesList,
+              hoveredId: this.state.placesHoveredId, revealRequest: this.state.placesRevealRequest,
+              autoUpdate: this.state.placesAutoUpdate, tileLoading: this.state.placesSourceLoading,
+              onShowOnMap: this.showListedPlaceOnMap, onGoToArea: this.goToPlacesArea,
+              onTileQuality: this.setPlacesTileQuality, onTileFamily: this.setPlacesTileCategory,
+              onAutoUpdate: this.setPlacesAutoUpdate,
+              onAreaSearch: text => this._places?.controller.setSearchText(text),
+              onLoadMore: () => this._places?.controller.loadMore(),
+              onPreviousResults: () => this._places?.controller.previousPage(),
+              onSearch: () => this._places?.controller.searchArea(),
+              onHover: id => this._places?.setHover(id),
+              onSelect: id => this._places?.open([], id, false, 'list'),
+              onRetry: () => this._places?.controller.retry(),
+              onClose: () => this.setState({ placesPanelOpen: false }),
+            }}
+          />}
+
+          {/* Splash Screen */}
+          <SplashScreen folderUrl={this.props.context?.folderUrl} showIntro={this.state.showIntro} filtersLoaded={this.state.filtersLoaded} onDismiss={this.dismissIntro} />
+
+
+        </div>
           {/* INFO BOX */}
           {!this.state.isFullscreen && <InfoBox
             playbackActive={!this._userPaused}
@@ -15049,171 +15233,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             isElevationProfileActive={this.state.isElevationProfileActive}
             onToggleElevationProfile={this.toggleElevationProfile}
           />}
-
-          {/* UNIFIED FILTER BAR */}
-          <FilterBar
-            appearanceStyle={appearanceStyle}
-            detectionLabelZoom={this.state.currentZoom}
-            detectionAreaView={this.state.jimuMapView?.view}
-            loadAreaDetectionCategories={this.loadAreaDetectionCategories}
-            loadDetectionThumbnails={this.loadDetectionThumbnails}
-            signSpriteScale={this.state.signSpriteScale || 1}
-            objectSpriteScale={this.state.objectSpriteScale || 1}
-            signLabels={this.state.signLabels === true} objectLabels={this.state.objectLabels === true}
-            onDetectionLabelsChange={this.changeDetectionLabels}
-            signReduceOverlap={this.state.signReduceOverlap === true} objectReduceOverlap={this.state.objectReduceOverlap === true}
-            onDetectionOverlapChange={this.changeDetectionOverlap}
-            signDisplayMode={this.state.signDisplayMode || 'selected'} objectDisplayMode={this.state.objectDisplayMode || 'selected'}
-            onDetectionDisplayModeChange={this.changeDetectionDisplayMode}
-            signOpacity={this.state.signOpacity ?? 1} objectOpacity={this.state.objectOpacity ?? 1}
-            onDetectionOpacityChange={this.changeDetectionOpacity} onDetectionDisplayReset={this.resetDetectionDisplay}
-            onSpriteScaleChange={this.changeMapFeatureSpriteScale}
-            showTurboFilterBox={this.state.showTurboFilterBox}
-            showTrafficSignsFilterBox={this.state.showTrafficSignsFilterBox}
-            showObjectsFilterBox={this.state.showObjectsFilterBox}
-            turboFilterUsername={this.state.turboFilterUsername}
-            turboFilterOrganization={this.state.turboFilterOrganization}
-            onTurboOrganizationChange={value => this.changeCoverageOrganization(value)}
-            onTurboOrganizationEnter={() => this.changeCoverageOrganization(this.state.turboFilterOrganization, true)}
-            onTurboOrganizationClear={() => this.changeCoverageOrganization("", true)}
-            turboFilterStartDate={this.state.turboFilterStartDate}
-            turboFilterEndDate={this.state.turboFilterEndDate}
-            turboFilterIsPano={this.state.turboFilterIsPano}
-            turboFilterOnFoot={this.state.turboFilterOnFoot}
-            onTurboTravelMethodChange={this.changeTravelMethod}
-            turboColorByDate={this.state.turboColorByDate}
-            turboModeActive={this.state.turboModeActive}
-            turboCreator={this.props.config.turboCreator}
-            turboOrganization={this.props.config.turboOrganization}
-            trafficSignsSelectedCodes={this.state.trafficSignsSelectedCodes}
-            objectsSelectedCodes={this.state.objectsSelectedCodes}
-            onTrafficSignCategoriesChange={this.onTrafficSignCategoriesChange}
-            onObjectCategoriesChange={this.onObjectCategoriesChange}
-            trafficSignsFilterValue={this.state.trafficSignsFilterValue}
-            trafficSignsOptions={this.state.trafficSignsOptions}
-            objectsFilterValue={this.state.objectsFilterValue}
-            objectsOptions={this.state.objectsOptions}
-            onTurboUsernameChange={(val) => this.setState({ turboFilterUsername: val }, () => this.debouncedTurboFilter())}
-            onTurboUsernameEnter={() => {
-              this.debouncedTurboFilter.cancel?.();
-              const val = this.state.turboFilterUsername.trim();
-              if (this.state.jimuMapView && this.state.turboModeActive) {
-                if (val) this.enableTurboCoverageLayer(val);
-                else this.enableTurboCoverageLayer();
-              }
-            }}
-            onTurboUsernameClear={() => this.setState({ turboFilterUsername: "" }, () => this.enableTurboCoverageLayer())}
-            onTurboStartDateChange={(dateString) => this.setState({ turboFilterStartDate: dateString }, () => this.debouncedTurboFilter())}
-            onTurboEndDateChange={(dateString) => this.setState({ turboFilterEndDate: dateString }, () => this.debouncedTurboFilter())}
-            onTurboIsPanoChange={(newVal) => {
-              this.setState({ turboFilterIsPano: newVal }, () => {
-                if (this.state.turboModeActive) { void this.enableTurboCoverageLayer(); return; }
-                const rebuild = async () => {
-                  let creatorId: number | undefined = undefined;
-                  const username = this.state.turboFilterUsername?.trim();
-                  if (username) creatorId = (await this.getUserIdFromUsername(username)) || undefined;
-                  this.rebuildCoverageLayer(
-                    creatorId,
-                    this.state.turboFilterStartDate || undefined,
-                    this.state.turboFilterEndDate || undefined,
-                    newVal,
-                    this.state.qualityViewActive,
-                    this.state.selectedQualityBand,
-                  );
-                  if (this.state.turboModeActive) await this.enableTurboCoverageLayer();
-                };
-                rebuild();
-              });
-            }}
-            onTurboColorByDateChange={(val) => this.setState({ turboColorByDate: val }, () => this.debouncedTurboFilter())}
-            onTrafficSignsFilterChange={async (selected: FilterOption) => {
-              this.setState({ trafficSignsFilterValue: selected }, async () => {
-                if (!this.state.jimuMapView) return;
-                const newName = selected.value;
-                let filterCode = newName;
-                if (newName !== DEFAULT_FILTER_LABELS.TRAFFIC_SIGNS) {
-                  const spriteData = await loadSpriteMetadata(`${this.spriteUrls.TRAFFIC_SIGNS}.json`);
-                  const code = Object.keys(spriteData).find((c) => formatTrafficSignName(c) === newName);
-                  filterCode = code || newName;
-                }
-                this.filterTrafficSignsVTLayer(filterCode);
-              });
-            }}
-            onObjectsFilterChange={async (selected: FilterOption) => {
-              this.setState({ objectsFilterValue: selected }, async () => {
-                if (!this.state.jimuMapView) return;
-                const newName = selected.value;
-                let filterCode = newName;
-                if (newName !== DEFAULT_FILTER_LABELS.OBJECTS) {
-                  const spriteData = await loadSpriteMetadata(`${this.spriteUrls.OBJECTS}.json`);
-                  const code = Object.keys(spriteData).find((c) => (objectNameMap[c] || c) === newName);
-                  filterCode = code || newName;
-                }
-                this.filterObjectsVTLayer(filterCode);
-              });
-            }}
-          />
-
-          {this.state.placesActive && <PlacesOverlay
-            panelOpen={this.state.placesPanelOpen} selection={this.getPlacesOverlaySelection()}
-            tileLayer={this._placesVectorLayer} tileFamily={this.state.placesTileCategory}
-            getLocalOrigin={() => this.placesListOrigin()}
-            panel={{
-              status: this.state.placesStatus, places: this.state.placesList,
-              hoveredId: this.state.placesHoveredId, revealRequest: this.state.placesRevealRequest,
-              autoUpdate: this.state.placesAutoUpdate, tileLoading: this.state.placesSourceLoading,
-              onShowOnMap: this.showListedPlaceOnMap, onGoToArea: this.goToPlacesArea,
-              onTileQuality: this.setPlacesTileQuality, onTileFamily: this.setPlacesTileCategory,
-              onAutoUpdate: this.setPlacesAutoUpdate,
-              onAreaSearch: text => this._places?.controller.setSearchText(text),
-              onLoadMore: () => this._places?.controller.loadMore(),
-              onPreviousResults: () => this._places?.controller.previousPage(),
-              onSearch: () => this._places?.controller.searchArea(),
-              onHover: id => this._places?.setHover(id),
-              onSelect: id => this._places?.open([], id, false, 'list'),
-              onRetry: () => this._places?.controller.retry(),
-              onClose: () => this.setState({ placesPanelOpen: false }),
-            }}
-          />}
-
-          {/* Splash Screen */}
-          <SplashScreen folderUrl={this.props.context?.folderUrl} showIntro={this.state.showIntro} filtersLoaded={this.state.filtersLoaded} onDismiss={this.dismissIntro} />
-
-          {/* Control Bar */}
-          <ControlBar
-            signSpritesStatus={this.state.signSpritesStatus} objectSpritesStatus={this.state.objectSpritesStatus}
-            hideTurboFilter={this.props.config.hideTurboFilter}
-            enablePlaces={this.props.config.enablePlaces === true || !!this._placesVectorLayer}
-            placesAvailable={!!this._placesVectorLayer || !!placesSourceKey(this.props.config)}
-            placesActive={this.state.placesActive} placesPanelOpen={this.state.placesPanelOpen}
-            onTogglePlaces={this.togglePlaces} onTogglePlacesPanel={() => this.setState(previous => ({ placesPanelOpen: !previous.placesPanelOpen }))}
-            enableTrafficSigns={this.props.config.enableTrafficSigns}
-            enableMapillaryObjects={this.props.config.enableMapillaryObjects}
-            isFullscreen={this.state.isFullscreen}
-            tilesActive={this.state.tilesActive}
-            turboModeActive={this.state.turboModeActive}
-            showTurboFilterBox={this.state.showTurboFilterBox}
-            trafficSignsActive={this.state.trafficSignsActive}
-            showTrafficSignsFilterBox={this.state.showTrafficSignsFilterBox}
-            objectsActive={this.state.objectsActive}
-            showObjectsFilterBox={this.state.showObjectsFilterBox}
-            jimuMapView={this.state.jimuMapView}
-            onToggleFullscreen={this.toggleFullscreen}
-            onToggleTurboFilter={() => {
-              if (!this.state.turboModeActive) return;
-              this.setState((prev) => ({ showTurboFilterBox: !prev.showTurboFilterBox }));
-            }}
-            onToggleTrafficSigns={this.toggleMapillaryTrafficSigns}
-            onToggleTrafficSignsFilter={() => {
-              if (!this.state.trafficSignsActive) return;
-              this.setState((prev) => ({ showTrafficSignsFilterBox: !prev.showTrafficSignsFilterBox }));
-            }}
-            onToggleObjects={this.toggleMapillaryObjects}
-            onToggleObjectsFilter={() => {
-              if (!this.state.objectsActive) return;
-              this.setState((prev) => ({ showObjectsFilterBox: !prev.showObjectsFilterBox }));
-            }}
-          />
+        </div>
         </div>
         <CoverageGuide
           t={this._t} visible={coverageBarVisible} version={this.props.manifest?.version} status={coveragePresentation}

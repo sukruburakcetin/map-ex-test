@@ -62,4 +62,37 @@ export const notesScrollCss = `
 .mly-notes-sheet .mly-notes-search-row .mly-notes-sort { flex:0 1 auto; }
 .mly-notes-sr-label { position:absolute !important; width:1px !important; height:1px !important; padding:0 !important; margin:-1px !important; overflow:hidden !important; clip-path:inset(50%) !important; white-space:nowrap !important; border:0 !important; }
 @media (prefers-reduced-motion: reduce) { .mly-notes-sheet { transition:none !important; animation:none !important; } }
+.mx-notes-heading {display:flex;align-items:center;gap:8px;padding-inline-end:46px}
+.mx-notes-heading strong {font-size:.9375rem;overflow-wrap:anywhere}
+.mx-notes-heading .mx-notes-expand {flex:1 1 auto!important;min-width:44px;width:auto!important;padding:4px!important}
+.mx-shell .mly-notes-sheet {
+  --mly-notes-text-size:.8125rem; --mly-notes-heading-size:.9375rem; --mly-notes-meta-size:.75rem;
+  background:var(--mly-theme-panel)!important;border-radius:0!important;backdrop-filter:none!important;
+  overflow-y:auto!important;overscroll-behavior:contain;transition:none;
+}
+.mx-shell .mly-notes-sheet .mly-notes-tabs {align-self:stretch;border:0;background:transparent;padding:0;gap:4px}
+.mx-shell .mly-notes-tabs .mly-notes-source-tab {flex:1 1 auto;min-block-size:var(--mx-target);border-radius:4px}
+.mx-shell .mly-notes-sheet .mx-notes-heading {min-height:var(--mx-target)!important}
+.mx-shell .mly-notes-sheet .mx-notes-heading button {min-height:var(--mx-target)!important;min-width:var(--mx-target)!important}
+.mx-shell .mly-notes-sheet > :is([role=tabpanel],div:has(>.mly-workspace)) {min-height:100px!important}
+.mx-shell .mx-draft {
+  box-sizing:border-box; max-height:100%;overflow:auto;overscroll-behavior:contain;
+  width:min(380px,100%)!important;background:var(--mly-theme-panel)!important;
+  color:var(--mly-theme-text)!important;box-shadow:none!important;border-radius:4px!important;
+  border:1px solid var(--mx-line);font-size:.875rem;
+}
+.mx-draft > * {flex-shrink:0;min-width:0;overflow-wrap:anywhere}
+.mx-draft > div:last-child {flex-wrap:wrap}
+.mx-draft :is(select,textarea) {display:block;width:100%;min-width:0;box-sizing:border-box;margin-top:4px}
+.mx-shell .mx-draft :is(button,select,textarea,label) {font-size:.875rem!important;min-height:var(--mx-target)}
+.mx-shell :is(.mly-notes-sheet,.mx-draft) :is(button,select,input,textarea):focus-visible {outline:2px solid var(--mx-action);outline-offset:-2px}
+.mx-shell>.mly-viewer-workspace:has(.mly-notes-sheet:not([hidden]),.mx-draft) ~ .mx-inspector {display:none!important}
+@container mly-viewer-pane (max-height:380px) {
+  .mx-shell .mly-notes-sheet {height:100%!important}
+  .mx-shell .mx-notes-heading .mx-notes-expand {display:none!important}
+  .mx-shell .mx-draft {padding:10px!important}
+}
+@media(any-pointer:coarse) {
+  .mx-shell .mly-notes-sheet :is(button,select,input:not([type=checkbox])) {min-block-size:44px!important;min-inline-size:44px}
+}
 `;

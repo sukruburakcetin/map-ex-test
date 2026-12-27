@@ -5,6 +5,8 @@ import { ImageryLoading } from "./ImageryLoading";
 import * as Icons from "./Icons";
 import type { LocaleValue } from "../i18n/WidgetLocale";
 export interface ViewerSurfaceProps {
+  guidance?: import('../features/coverage/CoverageGuide').CoverageGuideStatus;
+  onGuideAction?: (action: NonNullable<import('../features/coverage/CoverageGuide').CoverageGuideStatus['action']>) => void;
   children: React.ReactNode;
   viewerRef: React.Ref<HTMLDivElement>;
   measurementRef: React.Ref<HTMLDivElement>;
@@ -34,7 +36,7 @@ export interface ViewerSurfaceProps {
 /** Keep React overlays outside the SDK-owned viewer node; refs and interaction owners remain external. */
 export function ViewerSurface({
   children,
-  viewerRef,
+  guidance, onGuideAction, viewerRef,
   measurementRef,
   t,
   imageId,
@@ -91,18 +93,15 @@ export function ViewerSurface({
       {/* Loading feedback preserves the previous image while the selection opens. */}
       <ImageryLoading {...loading} />
       {!imageId && !isLoading && !turboLoading && !noImageMessageVisible && (
-        <div style={styles.initialStateContainer}>
-          <div
-            className="initial-state-card"
-            style={styles.initialStateCard}
-          >
-            <span style={styles.initialHeading}>
-              {t("appClickAPointToViewImagery")}{" "}
-            </span>
-            <span style={styles.initialStateTextSecondary}>
-              {" "}
-              {t("appMapillaryImageryWillAppearHere")}{" "}
-            </span>
+        <div style={{...styles.initialStateContainer, background:"var(--mly-theme-panel)", backdropFilter:"none", WebkitBackdropFilter:"none",transition:"none",overflowY:"auto",justifyContent:"flex-start"}}>
+          <div style={{margin:"auto",padding:"12px 18px",maxWidth:"100%",textAlign:"center",overflowWrap:"anywhere",color:"var(--mly-theme-text)"}}>
+            <div style={{fontSize:"1rem",fontWeight:600,lineHeight:1.35}}>
+              {guidance?.text || t("appClickAPointToViewImagery")}
+            </div>
+            {guidance?.action && guidance.label && !guidance.busy &&
+              <button type="button" className="mx-find" onClick={()=>{
+                if (guidance.action) onGuideAction?.(guidance.action);
+              }}>{guidance.label}</button>}
           </div>
         </div>
       )}

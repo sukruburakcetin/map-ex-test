@@ -1,8 +1,5 @@
 /** @jsx jsx */
 import { React, jsx } from 'jimu-core';
-import ReactDOM from 'react-dom';
-import { DetectionPanelHeader } from './DetectionPanelHeader';
-import { isMapInteraction } from './mapPanelEvents';
 import { useWidgetLocale } from '../../i18n/WidgetLocale';
 import type { SpriteThumbnail } from '../../utils/spriteUtils';
 import type { FilterOption } from '../../components/types';
@@ -24,7 +21,7 @@ const CATEGORY_POPUP_WIDTH = 280;
 const SELECTED_COLUMNS = 4;
 const SELECTED_ROW_HEIGHT = 28;
 const SELECTED_VIEWPORT_ROWS = 3;
-interface Props { appearanceStyle?: React.CSSProperties; label: string; allLabel: string; kind: 'signs' | 'objects'; options: readonly FilterOption[]; selected: CategorySelection; onChange(value: CategorySelection): void;
+interface Props { onDismiss: () => void; appearanceStyle?: React.CSSProperties; label: string; allLabel: string; kind: 'signs' | 'objects'; options: readonly FilterOption[]; selected: CategorySelection; onChange(value: CategorySelection): void;
   loadThumbnails?: (kind: 'signs' | 'objects', codes: readonly string[], signal: AbortSignal) => Promise<ReadonlyMap<string, SpriteThumbnail>>;
   areaView?: __esri.MapView | __esri.SceneView;
   loadAreaCategories?: (kind: 'signs' | 'objects', signal: AbortSignal) => Promise<ReadonlySet<string> | null>;
@@ -32,14 +29,14 @@ interface Props { appearanceStyle?: React.CSSProperties; label: string; allLabel
 /** Local draft + explicit Apply: checkbox/search/page changes never touch map layers.
  * Search covers the full catalog; only 40 rows/images are mounted per page.
  */
-export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ appearanceStyle, label, allLabel, kind, options, selected, onChange, areaView, loadAreaCategories, loadThumbnails }: Props) {
+export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ onDismiss, label, allLabel, kind, options, selected, onChange, areaView, loadAreaCategories, loadThumbnails }: Props) {
   const { t, owned, formatLocale, direction } = useWidgetLocale();
-  const trigger = React.useRef<HTMLButtonElement>(null), menu = React.useRef<HTMLDivElement>(null), search = React.useRef<HTMLInputElement>(null);
+  const menu = React.useRef<HTMLDivElement>(null), search = React.useRef<HTMLInputElement>(null);
   const id = React.useId();
   const selectedStackId = `${id}-selected-stack`;
-  const [open, setOpen] = React.useState(false), [query, setQuery] = React.useState(''), [page, setPage] = React.useState(0);
-  const [draft, setDraft] = React.useState<ReadonlySet<string> | null>(null);
-  const [position, setPosition] = React.useState<React.CSSProperties>({});
+  const [query, setQuery] = React.useState(''), [page, setPage] = React.useState(0);
+  const [draft, setDraft] = React.useState<ReadonlySet<string> | null>(()=>selected===null ? null : new Set(selected));
+
   const [areaRetry, setAreaRetry] = React.useState(0);
   const [thumbnailRetry, setThumbnailRetry] = React.useState(0);
   const [thumbnailError, setThumbnailError] = React.useState(false);
@@ -50,7 +47,7 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
   const pendingAreaDraft = React.useRef(false);
   const [areaResult, setAreaResult] = React.useState<ReadonlySet<string> | 'loading' | 'closer' | 'error'>('loading');
   React.useEffect(() => {
-    if (!open || !inArea || !areaView || !loadAreaCategories) return;
+    if (!inArea || !areaView || !loadAreaCategories) return;
     let request: AbortController | undefined;
     const refresh = () => {
       request?.abort();
@@ -66,7 +63,7 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
     const watcher = areaView.watch('stationary', refresh);
     refresh();
     return () => { watcher.remove(); request?.abort(); };
-  }, [open, inArea, areaView, loadAreaCategories, kind, areaRetry]);
+  }, [inArea, areaView, loadAreaCategories, kind, areaRetry]);
   const rows = React.useMemo(() => {
     const catalog = options.filter(option => !!option.code), labels = new Map<string,number>();
     catalog.forEach(option => labels.set(option.label,(labels.get(option.label)||0)+1));
@@ -77,23 +74,23 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
     ? (typeof areaResult === 'string' ? [] : rows.filter(row => areaResult.has(row.code)))
     : rows, [areaEnabled, areaResult, rows]);
   React.useEffect(() => {
-    if (!open || !areaEnabled || !pendingAreaDraft.current || typeof areaResult === 'string' || !rows.length) return;
+    if (!areaEnabled || !pendingAreaDraft.current || typeof areaResult === 'string' || !rows.length) return;
     // Seed the draft once. Later scans only update the list the user can browse.
     pendingAreaDraft.current = false;
     if (areaRows.length) setDraft(previous => previous ?? new Set(areaRows.map(row => row.code)));
-  }, [open, areaEnabled, areaResult, areaRows, rows.length]);
+  }, [areaEnabled, areaResult, areaRows, rows.length]);
   const allAreaSelected = areaEnabled && draft !== null && areaRows.every(row => draft.has(row.code));
   const [group, setGroup] = React.useState('');
   const groups = React.useMemo(() => {
     const buckets = new Map<string, typeof areaRows>();
-    if (open) for (const row of areaRows) {
+    for (const row of areaRows) {
       const key = row.code.split('--', 1)[0];
       const bucket = buckets.get(key);
       if (bucket) bucket.push(row);
       else buckets.set(key, [row]);
     }
     return buckets;
-  }, [open, areaRows]);
+  }, [areaRows]);
   const groupNames: Record<string,string> = {
     regulatory:t('featureGroupRegulatory'), warning:t('featureGroupWarning'),
     information:t('featureGroupInformation'), complementary:t('featureGroupComplementary'),
@@ -130,61 +127,16 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
   const thumbnailCodes = React.useMemo(() => [...new Set([...visibleRows, ...selectedIcons]
     .filter(row => !row.option.iconUrl).map(row => row.code))], [visibleRows, selectedIcons]);
   React.useEffect(() => {
-    if (!open || !loadThumbnails || !thumbnailCodes.length) return;
+    if (!loadThumbnails || !thumbnailCodes.length) return;
     const request = new AbortController();
     setThumbnailError(false);
     void loadThumbnails(kind, thumbnailCodes, request.signal)
       .then(icons => { if (!request.signal.aborted) setThumbnails(icons); })
       .catch(() => { if (!request.signal.aborted) setThumbnailError(true); });
     return () => request.abort();
-  }, [open, loadThumbnails, kind, thumbnailCodes, thumbnailRetry]);
+  }, [loadThumbnails, kind, thumbnailCodes, thumbnailRetry]);
   const selection: CategorySelection = draft === null ? null : [...draft];
   const dirty = !sameCategorySelection(selected, selection);
-  const categoryLabel = t(kind === 'signs' ? 'uiTrafficSigns' : 'uiObjects');
-  const summary = selected === null ? allLabel : `${categoryLabel} · ${selected.length === 0
-    ? t('featureNoneSelected') : t('featureSelectedCount', {count: numbers.format(selected.length)})}`;
-  const singleCategory = selected?.length === 1 ? rows.find(row=>row.code===selected[0])?.option.label ?? selected[0] : '';
-  const triggerLabel = singleCategory ? `${summary} (${singleCategory})` : summary;
-  const close = React.useCallback((focus = false) => { setOpen(false); if (focus) trigger.current?.focus({preventScroll:true}); }, []);
-  const place = React.useCallback(() => {
-    const anchor = trigger.current; if (!anchor) return;
-    const win = anchor.ownerDocument.defaultView || window, viewport = win.visualViewport;
-    const leftBound = viewport?.offsetLeft || 0, topBound = viewport?.offsetTop || 0, width = viewport?.width || win.innerWidth, height = viewport?.height || win.innerHeight;
-    const rect = (anchor.closest('.mly-filter-group--features') || anchor).getBoundingClientRect();
-    if (win.innerWidth <= 600) {
-      const bottomEdge = rect.top-topBound >= 276 ? Math.min(topBound+height-8,rect.top-8) : topBound+height-8;
-      const sheetHeight = Math.min(480, bottomEdge-topBound-8, Math.max(260, height * .64));
-      setPosition({position:'fixed',left:leftBound+8,top:bottomEdge-sheetHeight,width:width-16,height:sheetHeight,maxHeight:height-16});
-      return;
-    }
-    const above = rect.top - topBound - 16, below = topBound + height - rect.bottom - 16;
-    const available = Math.max(above, below), opensAbove = above >= below;
-    const vertical: React.CSSProperties = available >= 220
-      ? opensAbove ? {bottom:win.innerHeight-rect.top+8} : {top:rect.bottom+8}
-      : {top:topBound+8};
-    const popupWidth = Math.min(CATEGORY_POPUP_WIDTH, width - 16);
-    const anchorEdge = direction === 'rtl' ? rect.right - popupWidth : rect.left;
-    const popupLeft = Math.max(leftBound + 8, Math.min(anchorEdge, leftBound + width - popupWidth - 8));
-    setPosition({position:'fixed',left:popupLeft,...vertical,width:popupWidth,maxHeight:Math.max(80,Math.min(420,available>=220?available:height-16))});
-  }, [direction]);
-  const show = () => { pendingAreaDraft.current = inArea && selected === null; setDraft(selected === null ? null : new Set(selected)); setSelectedExpanded(false); setQuery(''); setGroup(''); setPage(0); setAreaResult('loading'); setSelectedScrollRow(0); setThumbnailError(false); place(); setOpen(true); };
-  React.useEffect(() => {
-    if (!open) return;
-    const doc = trigger.current?.ownerDocument || document, win = doc.defaultView || window;
-    const contains = (target: EventTarget | null) => target instanceof Node && (menu.current?.contains(target) || trigger.current?.contains(target));
-    const outside = (event: Event) => { if (!contains(event.target) && !isMapInteraction(event, areaView)) close(); };
-    const scrolled = (event: Event) => {
-      if (isMapInteraction(event, areaView) || (event.target instanceof Node && menu.current?.contains(event.target))) return;
-      // Native focus/RTL scrolling can move the trigger strip while opening.
-      // Keep the portal anchored instead of dismissing the new dialog.
-      if (event.target instanceof Node && trigger.current && event.target.contains(trigger.current)) place();
-      else close();
-    };
-    const key = (event: KeyboardEvent) => { if (event.key==='Escape') { event.preventDefault(); event.stopPropagation(); close(true); } };
-    doc.addEventListener('pointerdown',outside,true); doc.addEventListener('focusin',outside); doc.addEventListener('scroll',scrolled,true); doc.addEventListener('keydown',key,true);
-    win.addEventListener('resize',place); win.visualViewport?.addEventListener('resize',place); win.visualViewport?.addEventListener('scroll',place); if(win.innerWidth>600) search.current?.focus();
-    return () => { doc.removeEventListener('pointerdown',outside,true);doc.removeEventListener('focusin',outside);doc.removeEventListener('scroll',scrolled,true);doc.removeEventListener('keydown',key,true);win.removeEventListener('resize',place);win.visualViewport?.removeEventListener('resize',place);win.visualViewport?.removeEventListener('scroll',place); };
-  }, [open,close,place,areaView]);
   const toggle = (code: string) => setDraft(previous => {
     // The first edit to All starts from the area catalog, independent of search and paging.
     const next = new Set(previous ?? areaRows.map(row => row.code));
@@ -193,18 +145,8 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
     return next.size === rows.length ? null : next;
   });
   const action: React.CSSProperties = {font:'inherit',padding:'4px 7px',border:'1px solid var(--mly-theme-border, #648b7366)',borderRadius:4,background:'var(--mly-theme-control, #244633)',color:'var(--mly-theme-text, #e0eee5)',cursor:'pointer'};
-  return <div dir={direction} className="mly-category-select" style={{minWidth:0,flexShrink:0}} onClick={event=>event.stopPropagation()} onPointerDown={event=>event.stopPropagation()} onKeyDown={event=>event.stopPropagation()}>
-    <button ref={trigger} className="mly-text-action mly-category-trigger" data-filtered={selected!==null} type="button" aria-label={`${label}: ${triggerLabel}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={open?id:undefined} title={`${label}: ${triggerLabel}`}
-      onClick={()=>open?close(true):show()} onKeyDown={event=>{if(!open&&['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();show();}}}>
-      <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
-        <path d="M2 3h12L9.5 8v4l-3 1V8z"/>
-      </svg>
-      <span className="mly-category-summary">{summary}</span>
-      <svg aria-hidden="true" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-        <path d="m3 4.5 3 3 3-3"/>
-      </svg>
-    </button>
-    {open && ReactDOM.createPortal(<div ref={menu} id={id} dir={direction} lang={formatLocale} role="dialog" aria-label={label} className={`mly-category-menu${Number(position.height)<260?' mly-category-menu--short':''}`} style={{...appearanceStyle,...position,zIndex:2147483647,boxSizing:'border-box',background:'var(--mly-theme-panel, #162b22)',color:'var(--mly-theme-text, #e0eee5)',border:'1px solid var(--mly-theme-border, #648b73)',borderRadius:8,boxShadow:'0 4px 16px #0003',padding:8,display:'flex',flexDirection:'column',gap:6,overflowY:'auto',font:'12px/1.35 "Segoe UI",sans-serif'}} onClick={event=>event.stopPropagation()} onPointerDown={event=>event.stopPropagation()} onKeyDown={event=>event.stopPropagation()}>
+  return <div ref={menu} id={id} dir={direction} lang={formatLocale} role="group" aria-label={label}
+    className="mly-category-menu mx-catalog">
       <style>{`
 .mly-category-menu *{box-sizing:border-box}
 .mly-category-menu .mly-category-menu-title{font-size:12px;flex-wrap:wrap}
@@ -235,8 +177,8 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
 .mly-category-menu .mly-category-option{display:grid;grid-template-columns:16px 24px minmax(0,1fr);align-items:center;gap:8px;margin:0;padding:5px 0;min-height:32px;border-bottom:1px solid var(--mly-theme-border, #ffffff12);cursor:pointer;overflow-wrap:anywhere}
 .mly-category-menu .mly-category-icon{display:flex;align-items:center;justify-content:center;width:24px;height:20px}
 .mly-category-menu .mly-category-icon img{object-fit:contain}
-@media(max-width:600px){
-.mly-category-menu{font:13px/1.3 "Segoe UI",sans-serif!important;-webkit-text-size-adjust:100%;text-size-adjust:100%;padding:8px!important;border-radius:12px!important;overflow-y:auto!important;gap:4px!important}
+@media(any-pointer:coarse){
+.mly-category-menu{font:13px/1.3 "Segoe UI",sans-serif!important;-webkit-text-size-adjust:100%;text-size-adjust:100%;padding:8px!important;border-radius:0!important;overflow-y:auto!important;gap:4px!important}
 .mly-category-menu button{font:13px/1.25 "Segoe UI",sans-serif!important;min-height:44px!important;padding:4px 6px!important}
 .mly-category-menu input[type=search]{min-height:44px!important;height:44px!important;line-height:1.25!important;padding:6px!important}
 .mly-category-menu .mly-category-selection-bar{margin-top:6px; margin-bottom:2px}
@@ -247,7 +189,7 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
 .mly-category-menu .mly-category-option{min-height:44px;padding:4px 0;box-sizing:border-box}
 .mly-category-menu .mly-category-options{min-height:44px!important;max-height:none!important}
 }
-@media(max-width:600px){
+@media(any-pointer:coarse){
 .mly-category-menu--short{font-size:12px!important;padding:6px!important;gap:3px!important;overflow-y:auto!important}
 .mly-category-menu--short button,.mly-category-menu--short input[type=search]{min-height:36px!important}
 }
@@ -281,14 +223,14 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
   :is(.mly-category-menu,.mly-category-options,.mly-selected-stack)::-webkit-scrollbar-thumb{background:ButtonText}
 }
 `}</style>
-      <DetectionPanelHeader inset={8} onClose={()=>close(true)}>
+
         <div className="mly-category-menu-title" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,flexShrink:0}}>
-          <strong>{label}</strong>
+
           {areaEnabled && !areaMessage && <span role="status">{t('featureAreaCount',{count:numbers.format(areaRows.length)})}</span>}
           {selected!==null&&<button type="button" className="mly-text-action" style={action}
             disabled={draft===null} onClick={()=>setDraft(null)}>{t('featureClearFilters')}</button>}
         </div>
-      </DetectionPanelHeader>
+
       {areaView && loadAreaCategories && <div className="mly-category-scope" role="group" aria-label={label}>
         {[false,true].map(local=><button className="mly-text-action mly-compact-action" key={String(local)} type="button" style={action}
           aria-pressed={inArea===local} onClick={()=>{
@@ -381,9 +323,8 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ app
         <button type="button" className="mly-text-action" style={action} disabled={offset+PAGE_SIZE>=matches.length} onClick={()=>{setPage(currentPage+1);if(menu.current)menu.current.querySelector('.mly-category-options')!.scrollTop=0;}}>{t('featureNextPage')}</button>
       </div>}
       <div className="mly-category-actions" style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:6,paddingTop:6,borderTop:'1px solid var(--mly-theme-border, #ffffff18)',flexShrink:0}}>
-        <button type="button" className="mly-text-action" style={action} onClick={()=>close(true)}>{t('uiCancel')}</button>
-        <button type="button" className="mly-text-action" style={{...action,background:'var(--mly-theme-selected, #286744)',opacity:dirty?1:.65}} aria-label={t('featureApplySelection')} disabled={!dirty} onClick={()=>onChange(selection===null?null:Object.freeze([...selection]))}>{t('featureApplySelection')}{draft && ' ('+numbers.format(draft.size)+')'}</button>
+        <button type="button" className="mly-text-action" style={action} onClick={onDismiss}>{t('uiCancel')}</button>
+        <button type="button" className="mly-text-action" style={{...action,background:'var(--mly-theme-selected, #286744)',opacity:dirty?1:.65}} aria-label={t('featureApplySelection')} disabled={!dirty} onClick={()=>{onChange(selection===null?null:Object.freeze([...selection]));onDismiss();}}>{t('featureApplySelection')}{draft && ' ('+numbers.format(draft.size)+')'}</button>
       </div>
-    </div>,trigger.current?.ownerDocument.fullscreenElement || trigger.current?.ownerDocument.body || document.body)}
   </div>;
 });
