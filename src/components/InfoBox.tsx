@@ -37,8 +37,8 @@ import { infoPanelShellStyle, infoControlsViewportStyle, infoStatusCardStyle, in
 
 /** Extra-time presets are owned by features/routing/RouteControls.tsx. */
 
-function MotionCheck({sample,cloudAuto,cloudGpu:gpu,changeCloudGpu}: Pick<InfoBoxProps,'cloudAuto'|'cloudGpu'|'changeCloudGpu'> & {sample:NonNullable<InfoBoxProps['sampleCloudMotion']>}) {
-  const {t} = React.useContext(WidgetLocaleContext);
+function MotionCheck({sample,rendererHealth:health,cloudAuto,cloudGpu:gpu,changeCloudGpu}: Pick<InfoBoxProps,'rendererHealth'|'cloudAuto'|'cloudGpu'|'changeCloudGpu'> & {sample:NonNullable<InfoBoxProps['sampleCloudMotion']>}) {
+  const {t,owned,presentation} = React.useContext(WidgetLocaleContext);
   const [hidden,setHidden] = React.useState(false);
   const [report,setReport] = React.useState<string | null>('');
   const cancel = React.useRef<(() => void) | undefined>(undefined);
@@ -54,6 +54,19 @@ function MotionCheck({sample,cloudAuto,cloudGpu:gpu,changeCloudGpu}: Pick<InfoBo
       <option value="auto">{t('uiPoiAutoShort')} · {gpu?'GPU':'FeatureLayer'}</option>
       <option value="layer">FeatureLayer</option><option value="gpu">GPU · β</option>
     </select>
+    {health && <div style={{fontSize:'0.9em',overflowWrap:'anywhere',lineHeight:1.35,marginBlock:4}}>
+      <div role="status">
+        <strong>{owned(health.status)}</strong>
+        <div>{presentation.number(health.points)} {owned('points')}</div>
+        {health.resident && <div>{owned('GPU buffers resident')}</div>}
+        {health.reason && <div>{owned(health.reason)}</div>}
+        {health.blocker && <div>{owned(health.blocker)}</div>}
+      </div>
+      {health.retry && <button type="button" className="mly-text-action" disabled={report===null}
+        style={{width:'100%',height:'auto',whiteSpace:'normal'}} onClick={()=>{setReport('');health.retry?.();}}>
+        {owned('Retry GPU')}
+      </button>}
+    </div>}
     <label style={{display:'block',fontSize:'0.8em'}}>
       <input type="checkbox" checked={hidden} disabled={report===null}
         onChange={e=>{setHidden(e.target.checked);setReport('');}}/> {t('cloudGpuTrial')}
@@ -111,7 +124,7 @@ function CloudHeightFilter({range,change,ground}: {
   </details></div>;
 }
 
-function SceneDraw({start,mode,visibleOnly,setVisibleOnly}: {visibleOnly:boolean;setVisibleOnly:(value:boolean)=>void;start:NonNullable<InfoBoxProps['onSceneLasso']>;
+function SceneDraw({start,mode,visibleOnly}: {visibleOnly:boolean;start:NonNullable<InfoBoxProps['onSceneLasso']>;
     mode:NonNullable<InfoBoxProps['lassoOperation']>}) {
   const {owned}=React.useContext(WidgetLocaleContext);
   const [armed,setArmed]=React.useState(false);
@@ -119,15 +132,238 @@ function SceneDraw({start,mode,visibleOnly,setVisibleOnly}: {visibleOnly:boolean
     if (armed) return start(mode,()=>setArmed(false),visibleOnly);
   },[armed,start,mode,visibleOnly]);
   return <React.Fragment>
-    <select aria-label={owned('Scene depth')} disabled={armed} value={visibleOnly?'visible':'through'}
-      onChange={e=>setVisibleOnly(e.currentTarget.value==='visible')}>
-      <option value="through">{owned('Through')}</option>
-      <option value="visible">{owned('Visible')}</option>
-    </select>
     <button type="button" aria-pressed={armed} onClick={()=>setArmed(!armed)}
       style={{borderInlineStart:'3px solid '+lassoModes[mode].color}}>
       {owned(armed?'Cancel':'Draw in 3D')}
     </button>
+  </React.Fragment>;
+}
+
+function CloudRange({label,min,max,value,step,display,change,disabled=false}:{
+  label:string;min:number;max:number;value:number;step:number;display:string;change:(n:number)=>void;disabled?:boolean;
+}) {
+  const slide=(event:React.PointerEvent<HTMLInputElement>)=>{
+    const input=event.currentTarget, rect=input.getBoundingClientRect();
+    if (!input.hasPointerCapture(event.pointerId) || rect.width<=16) return;
+    const x=(event.clientX-rect.left-8)/(rect.width-16);
+    const ratio=getComputedStyle(input).direction==='rtl' ? 1-x : x;
+    const n=Number((min+Math.round((max-min)*Math.max(0,Math.min(1,ratio))/step)*step).toFixed(1));
+    if (n!==value) change(Math.max(min,Math.min(max,n)));
+  };
+  return <label className="mly-cloud-range">
+    <span>{label}</span><bdi>{display}</bdi>
+    <input type="range" min={min} max={max} step={step} value={value} disabled={disabled}
+      aria-label={label} aria-valuetext={display}
+      onPointerDown={e=>{
+        if (e.button!==0 || !e.isPrimary) return;
+        e.preventDefault();e.stopPropagation();
+        e.currentTarget.focus({preventScroll:true});
+        e.currentTarget.setPointerCapture(e.pointerId);
+        slide(e);
+      }} onPointerMove={slide}
+      onChange={e=>change(e.currentTarget.valueAsNumber)}/>
+  </label>;
+}
+
+function CloudBrush({start,scene,restore=false,operation,changeOperation}:{start:NonNullable<InfoBoxProps['onRestoreArea']>;
+    scene:boolean;restore?:boolean;operation?:NonNullable<InfoBoxProps['lassoOperation']>;changeOperation?:InfoBoxProps['onLassoOperation']}) {
+  const {owned}=React.useContext(WidgetLocaleContext);
+  const [stroke,setStroke]=React.useState(0);
+  const armed=stroke>0;
+  const [mode,setMode]=React.useState(restore?'area':'select');
+  const [radius,setRadius]=React.useState(16);
+  const action=restore?'restore':mode==='hide'?'hide':'select';
+  const size=mode==='area'?0:radius;
+  React.useEffect(()=>{
+    if (!stroke) return;
+    // Rebind after React commits the new selection and hidden-row mask.
+    const release=start(scene,repeat=>setStroke(repeat ? stroke+1 : 0),size,action,!!size);
+    const stop=()=>setStroke(0);
+    const key=(event:KeyboardEvent)=>{if (event.key==='Escape') stop();};
+    window.addEventListener('keydown',key,true);
+    window.addEventListener('blur',stop);
+    return ()=>{
+      window.removeEventListener('keydown',key,true);
+      window.removeEventListener('blur',stop);
+      if (release) release();
+    };
+  },[stroke,start,scene,size,action]);
+  return <React.Fragment>
+    <select aria-label={owned('Action')} disabled={armed}
+      value={mode==='select' && changeOperation ? operation : mode}
+      onChange={e=>{
+        const value=e.currentTarget.value;
+        if (changeOperation && Object.prototype.hasOwnProperty.call(lassoModes,value)) {
+          changeOperation(value as keyof typeof lassoModes);
+          setMode('select');
+        } else setMode(value);
+      }}>
+      {restore ? <option value="area">{owned('Restore area')}</option> : changeOperation ?
+        <optgroup label={owned('Select')}>
+          {(['replace','add','subtract','intersect'] as const).map(key=>
+            <option key={key} value={key}>{lassoModes[key].symbol} {owned(lassoModes[key].label)}</option>)}
+        </optgroup> : <option value="select">{owned('Select')} · {owned('Replace')}</option>}
+      {restore ? <option value="restore">{owned('Restore brush')}</option> : <option value="hide">{owned('Hide')}</option>}
+    </select>
+    {!!size && <CloudRange label={owned('Radius')} min={4} max={64} step={1} value={radius}
+      display={radius+' px'} change={setRadius} disabled={armed}/>}
+    <button type="button" aria-pressed={armed} onClick={()=>setStroke(armed?0:1)}
+      style={{borderInlineStart:'3px solid '+(restore?'#ff86be':action==='hide'?'#ff806c':'#ffe344')}}>
+      {owned(armed?'Cancel':size?'Brush':'Restore area')} · {owned(scene?'Scene':'Photo')}
+    </button>
+
+  </React.Fragment>;
+}
+
+type NoiseScan=NonNullable<InfoBoxProps['onScanNoise']>;
+type GroupMeasure=NonNullable<NonNullable<Awaited<ReturnType<NoiseScan>>>['stats']>;
+
+function GroupStats({measure,chosen}:{measure:GroupMeasure;chosen?:readonly number[]}) {
+  const {owned,formatLocale}=React.useContext(WidgetLocaleContext);
+  const [open,setOpen]=React.useState(false);
+  const [oriented,setOriented]=React.useState(false);
+  const [report,setReport]=React.useState<{oriented:boolean;measure:GroupMeasure;chosen?:readonly number[];values:Awaited<ReturnType<GroupMeasure>>}>();
+  const current=report?.measure===measure && report.chosen===chosen && report.oriented===oriented ? report : undefined;
+  React.useEffect(()=>{
+    if (!open || current) return;
+    let stopped=false;
+    const timer=setTimeout(async ()=>{
+      const values=await measure(chosen,()=>stopped,oriented).catch(()=>undefined);
+      if (!stopped) setReport({measure,chosen,values,oriented});
+    },100);
+    return ()=>{stopped=true;clearTimeout(timer);};
+  },[open,current,measure,chosen,oriented]);
+  const v=current?.values;
+  const row=(label:string,value?:number,unit=' m')=>(
+    <div className="mly-stat-row" style={{paddingBlock:1}}>
+      <span>{owned(label)}</span>
+      <bdi style={{marginInlineStart:'auto'}}>{value===undefined?'—':value.toLocaleString(formatLocale,{maximumFractionDigits:2})+unit}</bdi>
+    </div>
+  );
+  return <details className="mly-cloud-stats" onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary>{owned('Group stats')}</summary>
+    {open && <div aria-live="polite" aria-busy={!current}>
+      <label style={{display:'flex',alignItems:'center',gap:4,margin:0}}>
+        <input type="checkbox" checked={oriented} style={{margin:0}} onChange={e=>setOriented(e.currentTarget.checked)}/>
+        {owned('Oriented')}
+      </label>
+      {v ? <React.Fragment>
+        {row('Mean height',v.mean)}
+        {v.box ? <React.Fragment>
+          {row('Length',v.box.length)}
+          {row('Width',v.box.width)}
+          {row('Bearing',v.box.bearing,'°')}
+        </React.Fragment> : <React.Fragment>
+          {row('East–west',v.width)}
+          {row('North–south',v.depth)}
+        </React.Fragment>}
+        {row('Elevation range',v.range)}
+      </React.Fragment> : current ? owned('Unavailable') : '…'}
+    </div>}
+  </details>;
+}
+
+function NoiseReview({scan,selection,review,pick,sceneOnly}:{pick:InfoBoxProps['onPickLassoSeed'];sceneOnly:boolean;scan:NonNullable<InfoBoxProps['onScanNoise']>;
+    selection:InfoBoxProps['lassoHeights'];review:()=>void}) {
+  const {owned,presentation}=React.useContext(WidgetLocaleContext);
+  const [mode,setMode]=React.useState('isolated');
+  const connected=mode!=='isolated',seeded=mode==='seed';
+  const [armed,setArmed]=React.useState<boolean|undefined>();
+  const [radius,setRadius]=React.useState(0.5);
+  const [minimum,setMinimum]=React.useState(1);
+  const [busy,setBusy]=React.useState(false);
+  const [error,setError]=React.useState(false);
+  const [result,setResult]=React.useState<Awaited<ReturnType<typeof scan>>>();
+  const [index,setIndex]=React.useState(0);
+  const [pinned,setPinned]=React.useState<number[]>([]);
+  const [isolate,setIsolate]=React.useState(false);
+  const sizes=result?.sizes;
+  const chosen=React.useMemo(()=>sizes ? (pinned.includes(index) ? pinned : [...pinned,index]) : undefined,
+    [sizes,pinned,index]);
+  const kept=sizes && chosen ? chosen.reduce((sum,i)=>sum+sizes[i],0) : result?.count;
+  const revision=React.useRef(0);
+  React.useEffect(()=>{
+    setResult(undefined);setError(false);setBusy(false);setArmed(undefined);
+    return ()=>{revision.current++;};
+  },[selection,scan,radius,minimum,mode,sceneOnly]);
+  const run=async(seed?:number)=>{
+    const token=++revision.current;
+    if (busy) {setBusy(false);return;}
+    setIndex(0);setPinned([]);setError(false);setResult(undefined);setBusy(true);
+    try {
+      const value=await scan(radius,minimum,()=>token!==revision.current,connected,seed);
+      if (token===revision.current) {setResult(value);setError(!value);}
+    } catch {
+      if (token===revision.current) setError(true);
+    } finally {if (token===revision.current) setBusy(false);}
+  };
+  React.useEffect(()=>{
+    if (armed===undefined || !pick) return;
+    const token=revision.current;
+    return pick(armed,row=>{
+      if (token!==revision.current) return;
+      setArmed(undefined);
+      if (row!==undefined) void run(row);
+    });
+  },[armed,pick]);
+  React.useEffect(()=>{if (!result) setIsolate(false);},[result]);
+  React.useEffect(()=>result?.preview?.(chosen,isolate),[result,chosen,isolate]);
+  const waiting=armed!==undefined;
+  return <React.Fragment>
+    <select aria-label={owned('Action')} value={mode} disabled={busy || waiting}
+      onChange={e=>setMode(e.currentTarget.value)}>
+      <option value="isolated">{owned('Isolated')}</option>
+      <option value="connected">{owned('Connected')}</option>
+      {pick && <option value="seed">{owned('Pick point')}</option>}
+    </select>
+    {!sizes && <small>{owned(seeded?'Pick a yellow point to find its group.':connected?'Find the largest group linked in 3D.':'Flag points below the minimum neighbour count.')}</small>}
+    <CloudRange label={owned('Radius')} min={0.1} max={2} step={0.1} value={radius}
+      change={setRadius} display={presentation.number(radius)+' m'} disabled={busy || waiting}/>
+    {!connected && <CloudRange label={owned('Min. neighbours')} min={1} max={8} step={1} value={minimum}
+      change={setMinimum} display={String(minimum)} disabled={busy || waiting}/>}
+    {sizes ? null : seeded && !busy && !waiting ?
+      <div style={{display:'grid',gridTemplateColumns:sceneOnly?'1fr':'repeat(2,minmax(0,1fr))',gap:2}}>
+        {(sceneOnly?[true]:[false,true]).map(scene=><button key={String(scene)} type="button"
+          onClick={()=>{setResult(undefined);setError(false);setArmed(scene);}}>{owned(scene?'Scene':'Photo')}</button>)}
+      </div> :
+      <button type="button" onClick={()=>waiting?setArmed(undefined):void run()}>{owned(busy || waiting?'Cancel':'Scan selection')}</button>}
+    {error && <small role="alert">{owned('Unavailable')}</small>}
+    {result && <React.Fragment>
+      {sizes ? <React.Fragment>
+        <div style={{display:'grid',gridTemplateColumns:'26px minmax(0,1fr) 26px',alignItems:'center',gap:2}}>
+          <button type="button" aria-label={owned('Previous group')}
+            onClick={()=>setIndex((index+sizes.length-1)%sizes.length)}>‹</button>
+          <strong role="status" style={{textAlign:'center',fontVariantNumeric:'tabular-nums'}}>
+            {index+1} / {sizes.length}
+          </strong>
+          <button type="button" aria-label={owned('Next group')}
+            onClick={()=>setIndex((index+1)%sizes.length)}>›</button>
+        </div>
+        <label style={{display:'flex',gap:4,alignItems:'center',margin:0}}>
+          <input type="checkbox" style={{margin:0}} checked={pinned.includes(index)}
+            onChange={e=>setPinned(e.currentTarget.checked ? [...pinned,index] : pinned.filter(i=>i!==index))}/>
+          {owned('Pin')} · {presentation.number(sizes[index])}
+        </label>
+        <strong role="status">{owned('Keep')} · {presentation.number(kept!)} / {presentation.number(result.total)}</strong>
+      </React.Fragment> :
+      <strong role="status">{owned(seeded?'Picked group':connected?'Largest group':'Isolated')} · {presentation.number(result.count)} / {presentation.number(result.total)}</strong>}
+      {result.stats && <GroupStats measure={result.stats} chosen={chosen}/>}
+      {result.preview && <label style={{display:'flex',alignItems:'center',gap:4,margin:0}}>
+        <input type="checkbox" checked={isolate} style={{margin:0}} onChange={e=>setIsolate(e.currentTarget.checked)}/>
+        {owned('Isolate in 3D')}
+      </label>}
+      {result.preview && (!isolate || !sceneOnly) && <div style={{display:'flex',flexWrap:'wrap',gap:4,fontSize:11}}>
+        <span><b style={{color:'#00ffff'}}>●</b> {owned('Keep')}</span>
+        <span><b style={{color:'#ffe600'}}>●</b> {owned('Deselect')}</span>
+      </div>}
+      {connected && !result.count && <small>{owned('No linked points. Increase the radius.')}</small>}
+      {!connected && result.count>0 && <small>{owned('Check wires and edges before hiding.')}</small>}
+      {kept===result.total ? <small>{owned('All selected points match.')}</small> :
+        result.count>0 && <button type="button" onClick={()=>{
+          if (result.select(chosen)) review(); else {setResult(undefined);setError(true);}
+        }}>{owned(chosen && chosen.length>1?'Keep groups':connected?'Keep group':'Select isolated')}</button>}
+      {result.preview && <button type="button" onClick={()=>setResult(undefined)}>{owned('Cancel')}</button>}
+    </React.Fragment>}
   </React.Fragment>;
 }
 
@@ -138,38 +374,55 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
   const {owned,t,presentation}=React.useContext(WidgetLocaleContext);
   const exitRef=React.useRef<HTMLButtonElement>(null);
   const [section,setSection]=React.useState('Select');
-  const [visibleOnly,setVisibleOnly]=React.useState(false);
+  const depthMode=tools.depthChoice?.mode ?? 'all';
+  const visibleOnly=depthMode==='surface';
+  const report=tools.depthReport;
+  const depthLabels={all:'All',auto:'Auto',surface:'Surface',manual:'Manual'};
+  const depthColors={all:'var(--mly-theme-muted,#b9d4c4)',auto:'#51cb91',surface:'#64b8ff',manual:'#ffbb58'};
   const count=tools.lassoSelectionCount;
   const sections=['Select'];
-  if (depth) sections.push('Depth');
-  if (tools.onRestoreHiddenPoints || tools.onHideLassoPoints || selectionIsolated || canIsolate || (count && tools.onDimLasso) ||
+  if (tools.onRestoreArea) sections.push('Brush');
+  if (depth || report) sections.push('Depth');
+  if (tools.onRedoHide || tools.onUndoHide || tools.onRestoreHiddenPoints || tools.onHideLassoPoints || selectionIsolated || canIsolate || (count && tools.onDimLasso) ||
       (tools.pointCloudLassoCount && tools.onFrameLasso)) sections.push('View');
   if (count && tools.lassoHeights) sections.push('Inspect');
+  if (count && tools.onScanNoise) sections.push('Noise');
   if (tools.lassoHistory?.length && tools.onLassoVisibility) sections.push('History');
-  if (count && tools.onExportLasso) sections.push('Export');
+  if (tools.onEditSession) sections.push('Session');
+  if ((count && tools.onExportLasso) || tools.onExportCleanCrop) sections.push('Export');
   const active=sections.includes(section) ? section : 'Select';
   React.useEffect(()=>{
     if (section!==active) setSection(active);
   },[active,section]);
+  React.useEffect(()=>{
+    if (visible && active==='View' && tools.previewHidden) {
+      const stop=tools.onPreviewHidden;
+      return ()=>stop?.(false);
+    }
+  },[visible,active,tools.previewHidden,tools.onPreviewHidden]);
   const mode=count==null ? 'replace' : tools.lassoOperation ?? 'replace';
   const next=lassoModes[mode];
   const last=tools.lassoFeedback;
   const redo=owned('Redo')+(tools.lassoRedoCount ? ' · '+tools.lassoRedoCount : '');
   return <div className="mly-lasso-workspace">
     <div className="mly-lasso-header" role="group" aria-label={t('uiLasso')}>
-      <button type="button" className="mly-lasso-exit" ref={exitRef} data-cloud-tool-toggle=""
-        title={t('uiToggleLassoPointSelection')} onClick={tools.onToggleLassoMode}>
-        ‹ {owned('Tools')}{count==null && ' · '+t('uiLasso')}
-      </button>
-      {count!=null && <strong role="status" aria-atomic="true" title={owned('Selected')}>
-        {t('uiLasso')} · {presentation.number(count)}
-      </strong>}
-      {(tools.hasLassoDrawing || count!=null || tools.onRedoLasso) &&
+      <div className="mly-lasso-summary">
+        <button type="button" className="mly-lasso-exit" ref={exitRef} data-cloud-tool-toggle=""
+          title={t('uiToggleLassoPointSelection')} onClick={tools.onToggleLassoMode}>
+          ‹ {owned('Tools')}{count==null && ' · '+t('uiLasso')}
+        </button>
+        {count!=null && <strong role="status" aria-atomic="true" title={owned('Selected')}>
+          <span className="mly-lasso-count-label">{t('uiLasso')} · </span>{presentation.number(count)}
+        </strong>}
+      </div>
+      {(tools.hasLassoDrawing || count!=null || tools.onUndoLasso || tools.onRedoLasso) &&
         <div className="mly-lasso-actions">
           <button type="button" aria-label={owned('Undo')} title={owned('Undo')}
             disabled={!tools.onUndoLasso} onClick={tools.onUndoLasso}>↶</button>
           <button type="button" aria-label={redo} title={redo}
-            disabled={!tools.onRedoLasso} onClick={tools.onRedoLasso}>↷</button>
+            disabled={!tools.onRedoLasso} onClick={tools.onRedoLasso}>↷
+            {!!tools.lassoRedoCount && <small aria-hidden="true">{tools.lassoRedoCount}</small>}
+          </button>
           <button type="button" aria-label={t('uiClear')} title={t('uiClear')}
             disabled={!tools.onClearLasso} data-cloud-clear="" onClick={event=>{
               if (!event.detail) exitRef.current?.focus({preventScroll:true});
@@ -189,16 +442,54 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
       </select>}
     </div>
     <div className="mly-lasso-body" key={active}>
-      {active==='Select' && <React.Fragment>
-        {tools.onSceneLasso && tools.cloudDisplay?.target!=='scene' &&
+        {(active==='Select' || active==='Brush') && tools.onSceneLasso && tools.cloudDisplay?.target!=='scene' &&
           <div role="group" aria-label={owned('Draw on')} style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:2}}>
             {[false,true].map(scene=><button key={String(scene)} type="button"
-              aria-pressed={scene===!!tools.sceneLasso} onClick={()=>tools.onLassoSurface?.(scene)}
+              aria-pressed={scene===!!tools.sceneLasso} onClick={()=>{if (scene!==!!tools.sceneLasso) tools.onLassoSurface?.(scene);}}
               style={{paddingInline:1,background:scene===!!tools.sceneLasso?'#087451':undefined,
                 color:scene===!!tools.sceneLasso?'white':undefined}}>
               {owned(scene?'Scene':'Photo')}
             </button>)}
           </div>}
+      {tools.onDepthChoice && (active==='Select' || active==='Brush' || (active==='View' && tools.previewHidden)) &&
+        <React.Fragment>
+          <label className="mly-depth-choice">
+            {owned('Depth')}
+            <select aria-label={owned('Depth')} value={depthMode}
+              style={{borderInlineStart:'3px solid '+depthColors[depthMode]}}
+              onChange={e=>{
+                const mode=e.currentTarget.value as keyof typeof depthLabels;
+                const apply=active==='Select' && !tools.sceneLasso;
+                tools.onDepthChoice?.(mode==='manual' ? {mode,range:apply && tools.lassoDepth ? tools.lassoDepth.range : [0,100]} : {mode},apply);
+              }}>
+              {(['all','auto','surface','manual'] as const).map(m=><option key={m} value={m}>{owned(depthLabels[m])}</option>)}
+            </select>
+          </label>
+          {tools.depthChoice?.mode==='manual' && <div className="mly-depth-limits">
+            {(['Near','Far'] as const).map((label,i)=>{
+              const choice=tools.depthChoice;
+              if (choice?.mode!=='manual') return null;
+              const [lo,hi]=choice.range;
+              return <label key={label}>{owned(label)} (m)
+                <input key={choice.range[i]} type="number" min={0} step={0.1} defaultValue={choice.range[i]}
+                  onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}}
+                  onBlur={e=>{
+                    const value=e.currentTarget.valueAsNumber;
+                    if (!Number.isFinite(value) || value<0 || (i ? value<lo : value>hi)) {
+                      e.currentTarget.value=String(choice.range[i]);return;
+                    }
+                    if (value!==choice.range[i]) tools.onDepthChoice?.({mode:'manual',range:i?[lo,value]:[value,hi]},active==='Select' && !tools.sceneLasso);
+                  }}/>
+              </label>;
+            })}
+          </div>}
+          {report && active!=='View' && <button type="button" className="mly-depth-report"
+            onClick={()=>setSection('Depth')} title={owned('Latest stroke')}>
+            {owned(depthLabels[report.mode])} · {presentation.number(report.count)} / {presentation.number(report.total)}
+            {report.range && <bdi>{presentation.number(report.range[0])}–{presentation.number(report.range[1])} m</bdi>}
+          </button>}
+        </React.Fragment>}
+      {active==='Select' && <React.Fragment>
         {count==null && !tools.sceneLasso && <small>{owned('Draw around points in the photo.')}</small>}
         {last && <div style={{borderInlineStart:'3px solid '+lassoModes[last.mode].color,paddingInlineStart:4}}>
           {owned(lassoModes[last.mode].label)} · {presentation.number(last.before)} → {presentation.number(count ?? 0)}
@@ -218,20 +509,36 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
           </div>
         </div>}
         {tools.sceneLasso && tools.onSceneLasso && visible &&
-          <SceneDraw key={mode} start={tools.onSceneLasso} mode={mode} visibleOnly={visibleOnly} setVisibleOnly={setVisibleOnly}/>}
+          <SceneDraw key={mode+JSON.stringify(tools.depthChoice)} start={tools.onSceneLasso} mode={mode} visibleOnly={visibleOnly}/>}
         {tools.lassoSelectionCount === 0 &&
           <span role="status" style={{ fontSize: 10 }}>{owned("No points selected.")}</span>}
         {!!tools.lassoSelectionCount && !tools.pointCloudLassoCount &&
           <span role="status" style={{ fontSize: 10 }}>{owned("Photo points selected. Scene points are unavailable.")}</span>}
       </React.Fragment>}
+      {active==='Brush' && visible && tools.onRestoreArea &&
+        <CloudBrush key={JSON.stringify([tools.sceneLasso,tools.depthChoice])} start={tools.onRestoreArea} scene={!!tools.sceneLasso} operation={mode} changeOperation={count!=null ? tools.onLassoOperation : undefined}/>}
       {active==='View' && <React.Fragment>
         {tools.onHideLassoPoints && <button type="button" className="mly-text-action"
           style={{whiteSpace:'normal',height:'auto',minHeight:30}} onClick={tools.onHideLassoPoints}>
           {owned('Hide selected')}
         </button>}
+        {(tools.onUndoHide || tools.onRedoHide) &&
+          <div className="mly-lasso-modes" role="group" aria-label={owned('Hidden points')}
+            style={{gridTemplateColumns:'repeat(2,minmax(0,1fr))'}}>
+            <label style={{gridColumn:'1 / -1',display:'flex',gap:3,alignItems:'center',margin:0}}>
+              {!!tools.hiddenPointCount && tools.onPreviewHidden &&
+                <input type="checkbox" checked={!!tools.previewHidden} style={{margin:0,flexShrink:0}}
+                  aria-label={owned('Preview hidden points')} onChange={e=>tools.onPreviewHidden?.(e.currentTarget.checked)}/>}
+              <span style={{minWidth:0,overflowWrap:'anywhere',color:tools.previewHidden?'#ff86be':undefined}}>
+                {owned(tools.hiddenPointCount?'Preview hidden':'Hidden')} · {presentation.number(tools.hiddenPointCount ?? 0)}
+              </span>
+            </label>
+          </div>}
+        {visible && tools.previewHidden && tools.onRestoreArea &&
+          <CloudBrush key={JSON.stringify([tools.sceneLasso,tools.depthChoice])} restore start={tools.onRestoreArea} scene={!!tools.sceneLasso}/>}
         {tools.onRestoreHiddenPoints && <button type="button" className="mly-text-action"
           style={{whiteSpace:'normal',height:'auto',minHeight:30}} onClick={tools.onRestoreHiddenPoints}>
-          {owned('Restore hidden')} · {presentation.number(tools.hiddenPointCount ?? 0)}
+          {owned('Restore all')}
         </button>}
         {!!tools.lassoSelectionCount && tools.onDimLasso &&
           <label style={{display:'flex',alignItems:'center',gap:4,margin:0}}>
@@ -250,10 +557,17 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
             {owned(selectionIsolated ? "Clear Scene Focus" : "Isolate Selection")}
           </button>}
       </React.Fragment>}
-      {active==='Depth' && depth}
+      {active==='Depth' && (depth || (report && <React.Fragment>
+        <strong>{owned('Latest stroke')} · {owned(depthLabels[report.mode])}</strong>
+        <span>{presentation.number(report.count)} / {presentation.number(report.total)}</span>
+        {report.range && <bdi>{presentation.number(report.range[0])}–{presentation.number(report.range[1])} m</bdi>}
+        <small>{owned('Change depth before the next stroke.')}</small>
+      </React.Fragment>))}
+      {active==='Noise' && visible && tools.onScanNoise &&
+        <NoiseReview pick={tools.onPickLassoSeed} sceneOnly={tools.cloudDisplay?.target==='scene'} selection={tools.lassoHeights} scan={tools.onScanNoise} review={()=>setSection('View')}/>}
       {active==='Inspect' && tools.lassoHeights && <React.Fragment>
-        <LassoSpatial stats={tools.lassoHeights} footprintView={tools.footprintView} drawFootprint={tools.drawFootprint}/>
         <LassoHeights stats={tools.lassoHeights}/>
+        <LassoSpatial stats={tools.lassoHeights} footprintView={tools.footprintView} drawFootprint={tools.drawFootprint}/>
       </React.Fragment>}
       {active==='History' && tools.lassoHistory && <React.Fragment>
         <strong>{owned('History')} · {presentation.number(tools.lassoHistory.length)}</strong>
@@ -297,17 +611,40 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
         </div>
         <small>{owned('Checkboxes control outlines. Restore changes the selection.')}</small>
       </React.Fragment>}
+      {active==='Session' && tools.onEditSession && <React.Fragment>
+        <strong>{owned('This browser')}</strong>
+        <small>{owned('Selected')} · {presentation.number(count ?? 0)}<br/>
+          {owned('Hidden')} · {presentation.number(tools.hiddenPointCount ?? 0)}</small>
+        <button type="button" disabled={!count && !tools.hiddenPointCount}
+          onClick={()=>tools.onEditSession?.('save')}>{owned('Save edits')}</button>
+        <button type="button" onClick={()=>tools.onEditSession?.('restore')}>{owned('Restore edits')}</button>
+        <button type="button" onClick={()=>tools.onEditSession?.('delete')}>{owned('Delete saved edits')}</button>
+        <small>{owned('Restore on the same image and crop.')}</small>
+      </React.Fragment>}
       {active==='Export' && <React.Fragment>
-        <strong>{owned('Export selection')}</strong>
-        <div style={{display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:3}} aria-busy={!!tools.exportingLasso}>
-          {(['csv','geojson'] as const).map(format=>
-            <button key={format} type="button" disabled={tools.exportingLasso}
-              style={{font:'inherit',minHeight:28,padding:3,whiteSpace:'normal'}}
-              onClick={()=>tools.onExportLasso?.(format)}>
-              {format==='csv'?'CSV':'GeoJSON'}
-            </button>)}
-          {tools.exportingLasso && <span role="status">{owned('Exporting…')}</span>}
-        </div>
+        {tools.onExportCleanCrop && <React.Fragment>
+          <strong>{owned('Cleaned crop')} · {presentation.number(tools.cleanCropCount ?? 0)}</strong>
+          <small>{owned('Hidden')} · {presentation.number(tools.hiddenPointCount ?? 0)}</small>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(58px,100%),1fr))",gap:3}} role="group" aria-label={owned('Cleaned crop')}>
+            {(['las','ply','csv','geojson'] as const).map(format=>
+              <button key={format} type="button" disabled={!tools.cleanCropCount || tools.pointCloudExportLoading}
+                onClick={()=>tools.onExportCleanCrop?.(format)}>
+                {format==='geojson'?'GeoJSON':format.toUpperCase()}
+              </button>)}
+          </div>
+          {!tools.cleanCropCount && <small>{owned('All points are hidden.')}</small>}
+        </React.Fragment>}
+        {!!count && tools.onExportLasso && <React.Fragment>
+          <strong>{owned('Export selection')} · {presentation.number(count)}</strong>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(58px,100%),1fr))",gap:3}} role="group" aria-label={owned('Export selection')}>
+            {(['csv','geojson'] as const).map(format=>
+              <button key={format} type="button" disabled={tools.pointCloudExportLoading}
+                onClick={()=>tools.onExportLasso?.(format)}>
+                {format==='csv'?'CSV':'GeoJSON'}
+              </button>)}
+          </div>
+        </React.Fragment>}
+        {tools.exportingLasso && <span role="status">{owned('Exporting…')}</span>}
       </React.Fragment>}
     </div>
   </div>;
@@ -338,14 +675,14 @@ function LassoSpatial({stats,footprintView,drawFootprint}: Pick<InfoBoxProps,'fo
   },[open,showFootprint,footprintView,drawFootprint,v]);
   const number=(n:number)=>n.toLocaleString(formatLocale,{maximumFractionDigits:2});
   const row=(label:string,value:number|undefined,unit:string)=>(
-    <div style={{display:'flex',flexWrap:'wrap',justifyContent:'space-between',gap:2,paddingBlock:2}}>
+    <div className="mly-stat-row">
       <span>{owned(label)}</span>
       <bdi style={{marginInlineStart:'auto',fontVariantNumeric:'tabular-nums'}}>
         {value===undefined ? '—' : (value>0 && value<0.01 ? '< '+number(0.01) : number(value))+' '+unit}
       </bdi>
     </div>
   );
-  return <details style={{fontSize:11,paddingBlock:3,minWidth:0,overflowWrap:'anywhere'}}
+  return <details className="mly-cloud-stats"
       onToggle={e=>setOpen(e.currentTarget.open)}>
     <summary style={{cursor:'pointer'}}>{owned('Spatial statistics')}</summary>
     <div aria-busy={open && !current}>
@@ -380,19 +717,20 @@ function LassoHeights({stats}: {stats: NonNullable<InfoBoxProps['lassoHeights']>
     return ()=>clearTimeout(timer);
   },[open,stats,values]);
   const row = (name:string, value:number) => (
-    <div key={name} style={{display:'flex',justifyContent:'space-between',flexWrap:'wrap',gap:2,paddingBlock:2}}>
+    <div key={name} className="mly-stat-row">
       <span>{name}</span><bdi style={{fontVariantNumeric:'tabular-nums',marginInlineStart:'auto'}}>
         {value.toLocaleString(formatLocale,{maximumFractionDigits:2})}
       </bdi>
     </div>
   );
-  return <details style={{fontSize:11,paddingBlock:3,overflowWrap:'anywhere'}} onToggle={e=>setOpen(e.currentTarget.open)}>
-    <summary style={{cursor:'pointer'}}>{t('cloudStats')} · {stats.count.toLocaleString(formatLocale)}</summary>
-    <small>{t('cloudRelativeHeight')}</small>
+  return <div className="mly-cloud-stats">
+    <strong>{t('cloudRelativeHeight')}</strong>
     {row(t('cloudLower'),stats.min)}
     {row(t('cloudAverage'),stats.mean)}
     {row(t('cloudUpper'),stats.max)}
-    <div style={{marginTop:4,paddingTop:4,borderTop:'1px solid currentColor'}} aria-busy={!values}>
+    <details onToggle={e=>setOpen(e.currentTarget.open)}>
+      <summary>{owned('Distribution')}</summary>
+      <div aria-busy={!values}>
       {values ? <React.Fragment>
         {row('P5',values.p05)}
         {row(owned('Median'),values.median)}
@@ -401,8 +739,9 @@ function LassoHeights({stats}: {stats: NonNullable<InfoBoxProps['lassoHeights']>
         {row(owned('Std. dev.'),values.deviation)}
         <small>{owned('P5 to P95 describes the middle 90% of heights.')}</small>
       </React.Fragment> : '…'}
-    </div>
-  </details>;
+      </div>
+    </details>
+  </div>;
 }
 
 function PhotoPointTool({host, pick, measuring, revision}: {revision?:number; measuring?: boolean; host: HTMLElement; pick: NonNullable<InfoBoxProps['measurePhotoPoint']>}) {
@@ -698,16 +1037,19 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
   }
 
   private renderLassoDepth(depth: NonNullable<InfoBoxProps["lassoDepth"]>) {
-    const { bounds: [min, max], range: [near, far], bins, count, total } = depth;
+    const { range: [near, far], bins, count, total } = depth;
+    const min=Math.min(depth.bounds[0],near),max=Math.max(depth.bounds[1],far);
     const { owned, presentation } = this.context;
     const peak = Math.max(1, ...bins);
-    const binWidth = (max - min) / bins.length;
+    const binWidth = (depth.bounds[1] - depth.bounds[0]) / bins.length;
     const metres = (value: number) => owned("{value0} m", { value0: presentation.number(value) });
     const change = this.props.onLassoDepthChange;
     return (
       <div className="mly-cloud-depth">
-        <small>{owned('Depth applies to the latest lasso.')}</small>
-        <strong title={owned("Approximate distance from the photo camera")}>{this.lassoDepthRangeLabel(depth.range)}</strong>
+
+        <strong title={owned("Approximate distance from the photo camera")}>
+          {owned(({auto:'Auto',surface:'Surface',manual:'Manual',all:'All'})[depth.mode ?? 'all'])} · {this.lassoDepthRangeLabel(depth.mode==='surface' && this.props.depthReport?.range || depth.range)}
+        </strong>
         <span role="status">{owned("{value0} of {value1} lasso points", {
           value0: presentation.number(count), value1: presentation.number(total),
         })}</span>
@@ -716,30 +1058,23 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           {owned(this.props.lassoDepthPicking ? "Cancel" : "Pick Depth")}
         </button>
         {this.props.lassoDepthPicking && <span role="status">{owned("Click a point inside the photo lasso.")}</span>}
-        <details onToggle={this.checkOverflow}>
-          <summary>{owned("Refine Range")}</summary>
+        <div title={owned("Depth applies to the latest lasso.")}>
           <div className="mly-cloud-depth">
             <div aria-hidden="true" style={{ display: "flex", alignItems: "end", gap: 1, height: 22 }}>
               {bins.map((size, index) => {
-                const start = min + index * binWidth;
+                const start = depth.bounds[0] + index * binWidth;
                 const inRange = start <= far && start + binWidth >= near;
                 return <span key={index} style={{ flex: 1, height: size / peak * 100 + "%", background: inRange ? "var(--mly-theme-accent, #43e7d0)" : "var(--mly-theme-border, #839c98)" }} />;
               })}
             </div>
-            <label>
-              {owned("Near")} {metres(near)}
-              <input type="range" min={min} max={max} step={0.1} value={near}
-                onChange={event => change?.([Math.min(event.currentTarget.valueAsNumber, far), far])} />
-            </label>
-            <label>
-              {owned("Far")} {metres(far)}
-              <input type="range" min={min} max={max} step={0.1} value={far}
-                onChange={event => change?.([near, Math.max(event.currentTarget.valueAsNumber, near)])} />
-            </label>
-            <button type="button" className="mly-text-action" disabled={near === min && far === max}
+            <CloudRange label={owned('Near')} min={min} max={max} step={0.1} value={near} display={metres(near)}
+              change={n=>change?.([Math.min(n,far),far])}/>
+            <CloudRange label={owned('Far')} min={min} max={max} step={0.1} value={far} display={metres(far)}
+              change={n=>change?.([near,Math.max(n,near)])}/>
+            <button type="button" className="mly-text-action" disabled={near === min && far === max && (!depth.mode || depth.mode==='all')}
               aria-label={owned("Reset Depth Range")} onClick={() => change?.(depth.bounds)}>{owned("Reset")}</button>
           </div>
-        </details>
+        </div>
       </div>
     );
   }
@@ -1076,7 +1411,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                 {this.context.t('cloudReset')}
               </button>
               {this.props.sampleCloudMotion && display.target!=='photo' && !display.comparing &&
-                <MotionCheck cloudAuto={this.props.cloudAuto} cloudGpu={this.props.cloudGpu} changeCloudGpu={this.props.changeCloudGpu} key={this.props.inspectPhotoImage} sample={this.props.sampleCloudMotion}/>}
+                <MotionCheck rendererHealth={this.props.rendererHealth} cloudAuto={this.props.cloudAuto} cloudGpu={this.props.cloudGpu} changeCloudGpu={this.props.changeCloudGpu} key={this.props.inspectPhotoImage} sample={this.props.sampleCloudMotion}/>}
             </div>
           </section>}
 

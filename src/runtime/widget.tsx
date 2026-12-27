@@ -213,7 +213,7 @@ import { PointCloudViewshed } from '../features/point-cloud/PointCloudViewshed';
 import { PointCloudSight } from '../features/point-cloud/PointCloudSight';
 import { PointCloudLasso } from '../features/point-cloud/PointCloudLasso';
 import { pointCloudFocusExpression } from '../features/point-cloud/pointCloudSceneFocus';
-import { sceneOutlineLayer, drawSceneStroke, lassoModes, LassoSelections, lassoSpatialStats, lassoHeightDistribution, selectLassoIndices, suggestLassoDepthRange, pickLassoDepth, type LassoDepthCandidate, type LassoDepthRange } from '../features/point-cloud/lassoProjection';
+import { cloudEditSnapshot, bindCloudDrawing, isolatedCloudRows, filterStrokeDepth, type DepthChoice, brushProbe, workerPhotoLasso, lassoCrossings, sceneStrokeMoved, sceneOutlineLayer, drawSceneStroke, lassoModes, LassoSelections, groupStats, lassoSpatialStats, lassoHeightDistribution, selectLassoIndices, pickLassoDepth, type LassoDepthCandidate, type LassoDepthRange } from '../features/point-cloud/lassoProjection';
 import { PointCloudMeasurement, measurementDetails, parseMeasurements, measurementFile } from '../features/point-cloud/PointCloudMeasurement';
 import { PointCloudAcquisition } from '../features/point-cloud/PointCloudAcquisition';
 import type { PointCloudLoadSession, PointCloudScope } from '../features/point-cloud/PointCloudAcquisition';
@@ -8980,7 +8980,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (this._pointCloudViewerRenderer?.setPhotoFocus(undefined)) this.redrawPhoto();
       if (gpu.indexedFocus) {
         gpu.node?.setPhotoIndices();
+        gpu.previewHidden=false;
         gpu.hiddenRows=undefined;
+        gpu.hideHistory=undefined;
         gpu.indexedFocus=undefined;
       }
       gpu.sourceNumber=sourceIndex+1;
@@ -9071,7 +9073,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   };
 
   private redrawPhoto = () => {
-    this._lassoDepthSnapshot = undefined;
+    // A committed depth range and its candidates belong to the same photo stroke.
+    // Appearance refreshes (including dimming) must not leave inert controls.
+    this.lassoJob?.abort?.(); this.lassoJob=undefined;
+    if (!this.state?.lassoDepth || this._lassoDepthSnapshot?.polygon!==this.state.lassoPolygon ||
+        this._lassoDepthSnapshot?.points!==this._filteredPointCloudPoints) this._lassoDepthSnapshot=undefined;
     if (this.mapillaryViewer?.triggerRerender) this.mapillaryViewer.triggerRerender();
     else this.mapillaryViewer?.resize?.();
   };
@@ -9229,7 +9235,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
                 const restore = renderer.previewPhoto(index,shift);
                 if (!restore) return;
                 const redraw = () => {
-                  this._lassoDepthSnapshot = undefined;
+                  this.lassoJob?.abort?.(); this.lassoJob=undefined; this._lassoDepthSnapshot = undefined;
                   if (this.mapillaryViewer?.triggerRerender) this.mapillaryViewer.triggerRerender();
                   else this.mapillaryViewer?.resize?.();
                 };
@@ -9411,7 +9417,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.gpuSession.node?.setPhotoIndices();
       if (this.gpuSession.indexedFocus==='selection' && this.state.isLassoMode)
         this.gpuSession.node?.setSelection(this.state.lassoSelectedObjectIds);
+      this.gpuSession.previewHidden=false;
       this.gpuSession.hiddenRows=undefined;
+      this.gpuSession.hideHistory=undefined;
       this.gpuSession.indexedFocus=undefined;
     }
     if (this._pointCloudViewerRenderer?.setPhotoFocus(undefined)) this.redrawPhoto();
@@ -9473,7 +9481,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (this.sourceHeightPreview?.gpu) this.restoreSourceHeight();
       gpu.sourceNumber=undefined;
       gpu.node.setSource();
+      gpu.previewHidden=false;
       gpu.hiddenRows=undefined;
+      gpu.hideHistory=undefined;
       gpu.indexedFocus='selection';
       this._pointCloudFocusExpression=undefined;
       if (renderer?.setPhotoFocus(undefined)) this.redrawPhoto();
@@ -9503,7 +9513,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (this.sourceHeightPreview?.gpu) this.restoreSourceHeight();
         gpu.sourceNumber=undefined;
         gpu.node.setSource();
+        gpu.previewHidden=false;
         gpu.hiddenRows=undefined;
+        gpu.hideHistory=undefined;
         gpu.indexedFocus='photo';
         this._pointCloudFocusExpression=undefined;
         if (renderer.setPhotoFocus(new Set(indices.map(i=>this._filteredPointCloudPoints[i])))) this.redrawPhoto();
@@ -9672,10 +9684,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       onClear: () => this.stopGpu?.(),
       onSummary: (result, count) => { const imageId = result.imageId; this._localizedCloudSummary = () => this._pointCloudAcquisition.result?.imageId === imageId ? summarizePointCloud(this._pointCloudAcquisition.result, count, this._presentation) : ""; this.setState({ pointCloudSummary: this._localizedCloudSummary() }); },
       onLayerReady: () => {
+        this.syncLassoPopup?.();
         this.applyCloudAppearance?.(false, false);
         this.updatePointCloudDisplay();
       },
       onSettled: () => {
+        this.forceUpdate?.();
         if (this.cloudTiming) this.cloudTiming.queueMs = Math.round(performance.now()-this.cloudTiming.prepared);
         if (this.state.isLassoMode && this.state.lassoPolygon?.length >= 3) this.calculateLassoSelection();
         else if (this.state.lassoSelectedObjectIds?.length) this.highlightLassoInArcGIS();
@@ -9695,7 +9709,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (!(forceLayer && this.state.pointCloudSceneFocus?.mode==='cluster' &&
         this._pointCloudFocusExpression?.startsWith('cloudSource = '))) this.clearPointCloudSceneFocus?.();
     // Resolve once per build. A fallback must never relaunch the failed renderer.
-    const useGpu = !forceLayer && (this.state.cloudAuto || this.state.cloudGpu) && this.gpuSupported();
+    const useGpu = !forceLayer && (this.state.cloudAuto || this.state.cloudGpu) &&
+      !this.gpuFailedResult?.has(this._pointCloudAcquisition.result) && this.gpuSupported();
     if (this.state.cloudInspection) this.dismissCloudPoint();
     const layerRequest = useGpu ? undefined : owner.beginUpdate();
     const result: PointCloudResult = this._pointCloudAcquisition.result;
@@ -9865,7 +9880,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (rangeChanged) {
         if (this.state.cloudInspection) this.dismissCloudPoint();
         this._pointCloudViewerRenderer?.setHighlight(-1);
-        this._lassoDepthSnapshot = undefined;
+        this.lassoJob?.abort?.(); this.lassoJob=undefined; this._lassoDepthSnapshot = undefined;
         this.updatePointCloudDisplay();
       }
       this.applyCloudAppearance(recolor || previous.cloudDisplay.size !== this.state.cloudDisplay.size, recolor || rangeChanged, recolor && !rangeChanged);
@@ -9902,12 +9917,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     resident?: import('../features/point-cloud/CloudGpuTrial').ResidentCloud;
     cropChanged?: boolean;
     preparation?: AbortController;
+    recovering?:boolean;
     preparationWorker?: boolean;
     layerReleased?: boolean;
     offset?: number;
     sourceNumber?: number;
     indexedFocus?: 'photo'|'selection'|'hide';
+    previewHidden?:boolean;
     hiddenRows?:Set<number>;
+    hideHistory?:{points:readonly unknown[];past:Uint32Array[];future:Uint32Array[]};
     view: __esri.SceneView;
     node?: ReturnType<typeof startTrial>;
     unbindPhoto?: ()=>void;
@@ -9927,6 +9945,65 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     return expression===expected;
   };
 
+  private gpuFailure?:string;
+  private gpuRetryTimer?:ReturnType<typeof setTimeout>;
+  private gpuRetried=new WeakSet<PointCloudResult>();
+
+  private rendererHealth = () => {
+    const s=this.state, view=s.jimuMapView?.view, session=this.gpuSession;
+    const owner=this._pointCloudMapLayer, layer=owner?.layer, result=this._pointCloudAcquisition?.result;
+    const failed=!!result && !!this.gpuFailedResult?.has(result);
+    const points=this._filteredPointCloudPoints?.length ?? 0;
+    const healthy=!!session?.node && session.preparationMs!==undefined && !session.recovering;
+    let reason='';
+    if (!view || view.type!=='3d' || view.destroyed) reason='Requires a 3D scene';
+    else if (view.map?.ground?.layers?.length!==0) reason='Requires flat ground';
+    else if (s.pointCloudLoading || s.pointCloudPrevious || !result) reason='Loading cloud';
+    else if (!this.gpuSupported()) reason=s.pointCloudSceneFocus || this._pointCloudFocusExpression ?
+      'Clear scene isolation' : s.isMeasureMode || s.isSightMode || s.isViewshedMode ?
+      'Close the analysis tool' : 'Check crop dimensions and tool settings';
+    else if (!s.cloudGpu) {
+      if (owner?.updating) reason='Preparing layer';
+      else if (!layer || layer.destroyed || owner?.view!==view || !layer.visible || !this.cloudTiming?.points)
+        reason='Waiting for a visible layer';
+      else if (layer.elevationInfo?.mode!=='relative-to-ground') reason='Unsupported elevation mode';
+      else if (!this.gpuExpressionSupported(layer.definitionExpression)) reason='Unsupported layer filter';
+    }
+    const status=session?.recovering ? 'Recovering WebGL' : healthy ? 'Ready' :
+      s.cloudGpu ? 'Preparing GPU' : this.gpuRetryTimer!==undefined ? 'Retry scheduled' :
+      failed || s.cloudAuto ? 'Fallback' : 'Manual';
+    return {points,status,resident:healthy && !!session?.resident,
+      reason:failed ? this.gpuFailure : undefined, blocker:reason,
+      retry:!s.cloudGpu && !session && !reason && (failed || s.cloudAuto) ? this.retryCloudGpu : undefined};
+  };
+
+  private retryCloudGpu = () => {
+    if (this._startupDisposed || !this.rendererHealth().retry) return;
+    clearTimeout(this.gpuRetryTimer);
+    this.gpuRetryTimer=undefined;
+    this.gpuFailedResult=undefined;
+    this.changeCloudGpu(true);
+  };
+
+  private scheduleGpuRetry = (result:PointCloudResult) => {
+    const view=this.state.jimuMapView?.view, owner=this._pointCloudMapLayer;
+    if (!this.state.cloudAuto || this.gpuRetried.has(result) || !this.gpuFailedResult?.has(result) ||
+        this._pointCloudAcquisition.result!==result || !this.rendererHealth().retry) return;
+    this.gpuRetried.add(result);
+    const timer=this.gpuRetryTimer=setTimeout(()=>{
+      if (this.gpuRetryTimer!==timer) return;
+      this.gpuRetryTimer=undefined;
+      if (this._startupDisposed) return;
+      if (this.state.cloudAuto && this.state.pointCloudVisible && !this.state.cloudDisplay.comparing &&
+          this.state.cloudDisplay.target!=='photo' && this.gpuFailedResult?.has(result) &&
+          this._pointCloudAcquisition.result===result && this.state.jimuMapView?.view===view &&
+          this._pointCloudMapLayer===owner) this.retryCloudGpu();
+      this.forceUpdate();
+    },2000);
+    this.forceUpdate();
+  };
+
+  private gpuFailedResult?:WeakSet<PointCloudResult>;
   private gpuSupported = () => {
     const s=this.state, view=s.jimuMapView?.view;
     // GPU cutoff keys are exact for the whole-metre UI. Keep the CPU path
@@ -9940,7 +10017,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         this._pointCloudFocusExpression==='cloudSource = '+this.gpuSession.sourceNumber)) &&
       !(s.isViewshedMode && (s.isMeasureMode || s.isSightMode)) &&
       !((s.isMeasureMode || s.isSightMode || s.isViewshedMode) && this.sourceHeightPreview?.gpu) &&
-      ((!s.isLassoMode && !s.isMeasureMode && !s.isSightMode && !s.isViewshedMode) || (!!this.gpuSession?.resident && !!this.gpuSession.node &&
+      ((!s.isMeasureMode && !s.isSightMode && !s.isViewshedMode &&
+        (!s.isLassoMode || (!!s.cloudArea && !!this._pointCloudAcquisition?.result?.points?.length &&
+          (!this.gpuSession || this.gpuSession.resident?.result===this._pointCloudAcquisition.result)))) ||
+        (!!this.gpuSession?.resident && !!this.gpuSession.node &&
         this.gpuSession.resident.result===this._pointCloudAcquisition.result));
   };
 
@@ -10048,6 +10128,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   };
 
   private stopGpu = () => {
+    clearTimeout(this.gpuRetryTimer);
+    this.gpuRetryTimer=undefined;
     const session=this.gpuSession;
     this.gpuSession=undefined;
     if (!session) return;
@@ -10069,6 +10151,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private resumeCloudGpu = () => {
     const s = this.state, owner = this._pointCloudMapLayer, layer = owner?.layer;
     if (this._startupDisposed || !s.cloudAuto || s.cloudGpu || this.gpuSession ||
+        (this._pointCloudAcquisition?.result && this.gpuFailedResult?.has(this._pointCloudAcquisition.result)) ||
         !s.pointCloudVisible || s.pointCloudPrevious || s.pointCloudLoading || !this.gpuSupported() ||
         !owner || owner.updating || owner.view !== s.jimuMapView?.view || !layer?.visible ||
         layer.destroyed || !this.cloudTiming?.points || layer.elevationInfo?.mode !== 'relative-to-ground' ||
@@ -10077,6 +10160,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   };
 
   private selectCloudRenderer = (mode:'auto'|'layer'|'gpu') => {
+    clearTimeout(this.gpuRetryTimer);
+    this.gpuRetryTimer=undefined;
+    this.gpuFailedResult=undefined;
     const auto=mode==='auto';
     const enable=mode==='gpu' || (auto && this.gpuSupported());
     if (enable===!!this.state.cloudGpu) {
@@ -10136,17 +10222,25 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     this._pointCloudAdaptiveDisplay?.dispose();
     this.gpuSession=session;
     const current=()=>this.gpuSession===session && !this._startupDisposed;
-    const fail=()=>{
+    let stage='GPU module loading failed';
+    const fail=(reason=stage)=>{
       if (!current()) return;
-      this.changeCloudGpu(false,undefined,false);
+      this.gpuFailure=reason;
+      // Suppress retry loops for this acquisition without disabling Auto for future clouds.
+      if (result) this.gpuFailedResult=new WeakSet([result]);
+      const retry=result && this.state.cloudAuto &&
+        this.gpuSupported() && !this.gpuRetried?.has(result)
+        ? ()=>this.scheduleGpuRetry?.(result) : undefined;
+      this.changeCloudGpu(false,retry,!!this.state.cloudAuto);
       this.showToast(this._t('cloudGpuUnavailable'),4000);
     };
     const launch=async()=>{
-      session.terrain=view.map?.ground?.layers?.on('change',()=>{if (!this.gpuSupported()) fail();});
+      session.terrain=view.map?.ground?.layers?.on('change',()=>{if (!this.gpuSupported()) fail('Terrain changed');});
       const [RenderNode,webgl,SpatialReference]=await loadArcGISJSAPIModules([
         'esri/views/3d/webgl/RenderNode','esri/views/3d/webgl','esri/geometry/SpatialReference']);
       if (!current()) return;
-      if (!this.gpuSupported() || view!==this.state.jimuMapView?.view) return fail();
+      if (!this.gpuSupported() || view!==this.state.jimuMapView?.view) return fail('Scene changed');
+      stage='Point preparation failed';
       const count=session.resident?.result.points.length ?? this.cloudTiming!.points;
       const convert=(src:Float64Array,dest:Float64Array)=>
         webgl.toRenderCoordinates(view,src,0,SpatialReference.WGS84,dest,0,src.length/3);
@@ -10154,17 +10248,32 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (session.resident && count>=50000 && typeof AbortController!=='undefined') {
         session.preparation=new AbortController();
         const prepared=await prepareResident(session.resident,offset,convert,session.preparation.signal);
-        if (!prepared || !current()) return;
+        if (!current()) return;
+        if (!prepared) return fail();
         if (session.resident.result!==this._pointCloudAcquisition.result ||
-            view!==this.state.jimuMapView?.view || !this.gpuSupported()) return fail();
+            view!==this.state.jimuMapView?.view || !this.gpuSupported()) return fail('Scene or cloud changed');
         session.preparationWorker=prepared.worker;
         data=prepared.data;
       } else data=trialBuffers(points,count,offset,convert,session.resident);
+      stage='GPU initialization failed';
       session.node=startTrial(RenderNode,view,data,this.state.cloudDisplay.size,()=>{
         if (!current()) return;
         clearTimeout(session.timeout);
         session.unbindPhoto=this.bindGpuPhotoHover?.();
         session.preparationMs=Math.round(performance.now()-session.started);
+        stage='GPU drawing failed';
+        this.gpuFailedResult=undefined;
+        this.gpuFailure=undefined;
+        this.forceUpdate?.();
+        if (this.state.isLassoMode) {
+          this._lasso?.clearHighlight();
+          const rows=this.lassoSelections?.exportIndices(this._filteredPointCloudPoints,this.state.lassoPolygon);
+          if (rows) {
+            const ids=this.pointCloudObjectIds(rows);
+            session.node?.setSelection(ids);
+            this.setState({lassoSelectedObjectIds:ids});
+          }
+        }
         const owner=this._pointCloudMapLayer, layer=previousLayer;
         previousLayer=null;
         if (layer && owner?.layer===layer && !layer.destroyed && view===this.state.jimuMapView?.view) {
@@ -10176,7 +10285,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (session.resident && !owner?.layer) this.cloudPalette=[];
         const display=this.state.cloudDisplay;
         session.node?.setVisible(!display.comparing && display.target!=='photo');
-      },fail,session.resident ? async()=>{
+      },()=>fail(session.recovering ? 'WebGL recovery failed' : stage),session.resident ? async()=>{
         const cloud=session.resident;
         if (!current() || !cloud || cloud.result!==this._pointCloudAcquisition.result ||
             view!==this.state.jimuMapView?.view || !this.gpuSupported()) return;
@@ -10185,7 +10294,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         const fresh=await prepareResident(cloud,offset,convert,session.preparation.signal);
         if (current() && cloud.result===this._pointCloudAcquisition.result &&
             view===this.state.jimuMapView?.view && this.gpuSupported()) return fresh?.data;
-      } : undefined);
+      } : undefined,recovering=>{
+        if (!current()) return;
+        session.recovering=recovering;
+        this.forceUpdate?.();
+      });
       if (session.resident && this.state.cloudArea) {
         const visible=session.node.setArea(this.state.cloudArea,this.state.pointCloudLength,this.state.pointCloudWidth);
         this._pointCloudMapLayer?.summarize(session.resident.result,visible);
@@ -10197,7 +10310,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       else session.node.setAppearance?.(this.state.pointCloudColorMode, this.state.cloudDisplay.opacity);
       session.node.setAdaptive?.(!!this.state.pointCloudAdaptive && !this.state.isLassoMode && !this.state.isMeasureMode && !this.state.isSightMode && !this.state.isViewshedMode);
     };
-    session.timeout=setTimeout(fail,8000);
+    session.timeout=setTimeout(()=>fail('GPU startup timed out after 30 s'),30000);
     void launch().catch(error=>{if (current()) { console.warn('GPU renderer unavailable',error); fail(); }});
   };
 
@@ -10316,14 +10429,14 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     return cancel;
   };
 
-  private frameCloud = async (ids?:readonly number[]) => {
+  private frameCloud = async (ids?:readonly number[],previewCurrent?:()=>boolean) => {
     if (ids && (!ids.length || !this.state.cloudGpu || !this.gpuSession?.resident)) return;
     const session=this.gpuSession;
     if (this.state.cloudGpu && session?.resident) {
       const {resident,view,node}=session;
       const ticket=++this.frameRequest;
       const current=()=>ticket===this.frameRequest &&
-        (!ids || (this.state.isLassoMode && this.state.lassoSelectedObjectIds===ids)) && !this._startupDisposed && this.gpuSession===session &&
+        (!ids || (this.state.isLassoMode && (previewCurrent ? previewCurrent() : this.state.lassoSelectedObjectIds===ids))) && !this._startupDisposed && this.gpuSession===session &&
         this.state.cloudGpu && !view.destroyed && this.state.jimuMapView?.view===view &&
         this._pointCloudAcquisition.result===resident.result && !this.state.pointCloudPrevious &&
         !this.state.pointCloudLoading && this.state.pointCloudVisible &&
@@ -10445,6 +10558,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private addViewerPointCloudRenderer(result: PointCloudResult, _imageId: string) {
     if (!this.mapillaryViewer) return;
     const owner = this._pointCloudViewerRenderer ?? new PointCloudViewerRenderer({
+      projectionChanged:()=>{ this.depthPickToken=undefined; this.photoOutlineWatch?.schedule(); },
       readResident: () => {
         const session=this.gpuSession;
         if (session?.resident && session.node && session.resident.result===this._pointCloudAcquisition.result)
@@ -10611,37 +10725,30 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   };
 
   // [4.5.0 Update] LASSO SELECTION LOGIC
-  private readonly lassoSelections = new LassoSelections();
+  private readonly lassoSelections = new LassoSelections(()=>{
+    const history=this.gpuSession?.hideHistory;
+    if (history?.points===this._filteredPointCloudPoints) history.future.length=0;
+  });
 
   private photoOutlineRef=React.createRef<SVGSVGElement>();
-  private photoOutlineWatch?:{svg:SVGSVGElement;key:string;remove:()=>void};
+  private photoOutlineWatch?:{svg:SVGSVGElement;key:string;schedule:()=>void;remove:()=>void};
 
   private syncPhotoOutlines() {
     const svg=this.photoOutlineRef.current, points=this._filteredPointCloudPoints;
-    const history=svg ? this.lassoSelections.displayHistory(points,'photo') : [];
-    const key=history.map(e=>e.id+'-'+Number(e.visible)).join(',');
+    const history=svg ? this.lassoSelections.history(points) : [];
+    const key=[this.lassoSelections.contourRevision,this.lassoSelections.outlineMode,...history.map(e=>e.id+'-'+Number(e.visible))].join(',');
     if (this.photoOutlineWatch?.svg===svg && svg && this.photoOutlineWatch?.key===key) return;
     this.photoOutlineWatch?.remove();
     this.photoOutlineWatch=undefined;
-    if (!svg || !history.some(e=>e.scene && e.visible)) return;
+    if (!svg || !history.length) return;
 
-    // Wait for two matching samples before projecting. No per-frame cloud scans.
-    let last:unknown[]=[], generation=0, pending=false;
+    let generation=0,timer:ReturnType<typeof setTimeout>|undefined;
+    const clear=()=>{if (svg.firstChild) svg.replaceChildren();};
     const sample=()=>{
       const projection=this._pointCloudViewerRenderer?.getProjection();
       const canvas=this.viewerContainer.current?.querySelector('canvas');
       const width=canvas?.clientWidth,height=canvas?.clientHeight;
-      if (!projection || !width || !height) {
-        generation++; last=[]; pending=false; svg.replaceChildren(); return;
-      }
-      const {reference,offset,heightMask,excluded,focus,photoSource}=projection;
-      const signature=[width,height,reference.lng,reference.lat,reference.alt,offset?.shift,
-        heightMask,excluded,focus,photoSource,...Array.from(projection.viewMatrix),...Array.from(projection.projectionMatrix)];
-      if (signature.some((v,i)=>v!==last[i])) {
-        last=signature; generation++; pending=true; svg.replaceChildren(); return;
-      }
-      if (!pending) return;
-      pending=false;
+      if (!projection || !width || !height) return;
       const token=generation;
       const current=()=>generation===token && points===this._filteredPointCloudPoints && svg===this.photoOutlineRef.current;
       void this.lassoSelections.photoContours(points,projection,width,height,geodeticToEnu,current).then(paths=>{
@@ -10660,20 +10767,42 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         }));
       }).catch(error=>{if (current()) console.warn('Photo outlines unavailable',error);});
     };
-    const timer=setInterval(sample,100);
-    this.photoOutlineWatch={svg,key,remove:()=>{generation++;clearInterval(timer);svg.replaceChildren();}};
-    sample();
+    let lastFrame:number[]|undefined;
+    const schedule=()=>{
+      if (this.photoOutlineWatch?.schedule!==schedule) return;
+      const projection=this._pointCloudViewerRenderer?.getProjection();
+      if (projection) {
+        const frame=[svg.clientWidth,svg.clientHeight,...Array.from(projection.viewMatrix),...Array.from(projection.projectionMatrix)];
+        const changed=lastFrame && frame.some((v,i)=>v!==lastFrame?.[i]);
+        lastFrame=frame;
+        if (changed) {
+          if (this._lassoDepthSnapshot) this._lassoDepthSnapshot.zoomed=true;
+          if (this.lassoSelections.zoomPhoto()) this.forceUpdate();
+        }
+      }
+      generation++;
+      clear();
+      clearTimeout(timer);
+      if (this.lassoSelections.outlineMode!=='hidden' && history.some(e=>e.visible)) timer=setTimeout(sample,100);
+    };
+    const resize=typeof ResizeObserver==='undefined' ? undefined : new ResizeObserver(schedule);
+    this.photoOutlineWatch={svg,key,schedule,remove:()=>{
+      generation++;clearTimeout(timer);resize?.disconnect();clear();
+    }};
+    resize?.observe(svg);
+    schedule();
   }
 
   private sceneOutlines?:{host:HTMLElement;key:string;node:unknown;cloud:unknown;display:unknown;focus:unknown;remove:()=>void};
 
   private syncSceneOutlines() {
     const view=this.gpuSession?.view, host=view?.container;
-    const entries=this.state.isLassoMode && this.state.pointCloudVisible && this.sceneLassoAvailable() &&
+    const entries=!this.gpuSession?.node?.groupIsolated && this.state.isLassoMode && this.state.pointCloudVisible && this.sceneLassoAvailable() &&
       view===this.state.jimuMapView?.view ? this.lassoSelections.displayHistory(this._filteredPointCloudPoints,'scene') : [];
     const points=this._filteredPointCloudPoints, node=this.gpuSession?.node, cloud=this.gpuSession?.resident;
     const display=this.state.cloudDisplay, focus=this.state.pointCloudSceneFocus;
-    const key=[this.lassoSelections.contourRevision,this.gpuSession?.offset,this.gpuSession?.sourceNumber,
+    const key=[this.lassoSelections.contourRevision,this.lassoSelections.outlineMode,this.gpuSession?.offset,this.gpuSession?.sourceNumber,
+      this._groundMode,this.gpuSession?.recovering,
       this.state.imageId].join('/')+':'+entries.map(e=>e.id+'-'+Number(e.visible)).join(',');
     if (this.sceneOutlines && this.sceneOutlines.host===host && this.sceneOutlines.key===key &&
         this.sceneOutlines.node===node && this.sceneOutlines.cloud===cloud &&
@@ -10684,6 +10813,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const layer=sceneOutlineLayer(host,entries);
     let handle:{remove():void}|undefined;
     let generation=0, timer:ReturnType<typeof setTimeout>|undefined;
+    let lastPose:[string,number,number]|null|undefined;
     const cancel=()=>{generation++;clearTimeout(timer);};
     const active=this.sceneOutlines={host,key,node,cloud,focus,display,
       remove:()=>{cancel();handle?.remove();layer.remove();}};
@@ -10692,19 +10822,24 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       handle=reactive.watch(()=>view.destroyed || !view.stationary ? null :
         [JSON.stringify(view.camera.toJSON()),view.width,view.height],
         (pose:[string,number,number]|null)=>{
-          if (this.sceneOutlines!==active) return;
+          if (this.sceneOutlines!==active || (pose && lastPose && pose.every((v,i)=>v===lastPose?.[i]))) return;
+          lastPose=pose;
           cancel();
           if (!pose) return layer.remove();
           layer.update(...pose,view.uid);
-          if (!entries.some(e=>e.path && e.visible)) return;
+          const moved=(entry:typeof entries[number])=>sceneStrokeMoved(entry,...pose,view.uid);
+          if (this.lassoSelections.outlineMode==='original' ||
+              !entries.some(e=>e.visible && (e.path || moved(e)))) return;
           const token=generation;
           const current=()=>this.sceneOutlines===active && generation===token && !view.destroyed &&
             view.stationary && this.gpuSession?.node===node && this.gpuSession?.resident===cloud &&
             this._filteredPointCloudPoints===points && this.sceneLassoAvailable();
           timer=setTimeout(()=>{
             if (!current()) return;
+            const camera=node.contourCamera?.();
+            const signature=camera && [pose[0],cloud.east,cloud.north,cloud.up,cloud.base,cloud.lat,...camera];
             void this.lassoSelections.projectContours(points,pose[1],pose[2],false,current,
-              (rows,add)=>node.sceneHits(cloud,rows,[],add)!==undefined).then(paths=>{
+              (rows,add)=>node.sceneHits(cloud,rows,[],add)!==undefined,signature,moved).then(paths=>{
                 if (current()) layer.update(...pose,view.uid,paths);
               }).catch(error=>{if (current()) console.warn('Scene contours unavailable',error);});
           },100);
@@ -10724,7 +10859,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private startSceneLasso = (mode:keyof typeof lassoModes,done:()=>void,visibleOnly=false) => {
     const session=this.gpuSession, view=session?.view, node=session?.node, cloud=session?.resident;
     const points=this._filteredPointCloudPoints, owner=this.lassoSelections;
-    const previous=this.state.lassoPolygon;
+    const previous=this.state.lassoPolygon, choice=this.state.depthChoice;
+    const filtered=choice && choice.mode!=='all';
+    visibleOnly=visibleOnly || choice?.mode==='surface';
     const selected=owner.exportIndices(points,previous);
     const display=this.state.cloudDisplay,focus=this.state.pointCloudSceneFocus;
     let cancelled=false;
@@ -10735,8 +10872,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       done(); return;
     }
     const {width,height}=view;
-    const camera=JSON.stringify(view.camera.toJSON());
-    const current=()=>!cancelled && previous===this.state.lassoPolygon && display===this.state.cloudDisplay &&
+    let camera=JSON.stringify(view.camera.toJSON());
+    const current=()=>!cancelled && choice===this.state.depthChoice && previous===this.state.lassoPolygon && display===this.state.cloudDisplay &&
       focus===this.state.pointCloudSceneFocus && !this.sourceHeightPreview &&
       !this._startupDisposed && this.gpuSession===session && session.node===node &&
       session.resident===cloud && cloud.result===this._pointCloudAcquisition.result &&
@@ -10755,12 +10892,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           return;
         }
         const spatialRows=mode==='replace' || mode==='add' ? node.sceneRows(polygon) : undefined;
-        const hits=await owner.sceneCandidates(points,mode,selected,
+        const samples:LassoDepthCandidate[]=[];
+        const capture=filtered ? (index:number,distance:number,x:number,y:number)=>samples.push({index,distance,x,y}) : undefined;
+        let hits=await owner.sceneCandidates(points,mode,selected,
           rows=>{
-            const candidates=visible ? rows.filter(row=>visible[row]) : rows;
-            return candidates.length ? node.sceneHits(cloud,candidates,polygon) : [];
+            const candidates=visible && !filtered ? rows.filter(row=>visible[row]) : rows;
+            return candidates.length ? node.sceneHits(cloud,candidates,polygon,undefined,false,undefined,capture) : [];
           },current,this._pointCloudViewerRenderer?.getProjection(false),spatialRows);
         if (!hits || !current()) return;
+        const result=filtered ? filterStrokeDepth(samples,polygon,choice,visible) : undefined;
+        if (result) hits=result.indices;
         if (!hits.length) {
           this.showToast(this._owned('No matching points inside the outline.'),2500);
           return;
@@ -10768,7 +10909,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (!current()) return;
         owner.refineScene(points,polygon,hits,mode,{camera,width,height,uid:view.uid});
         this._lassoDepthSnapshot=undefined;
-        this.setState({lassoPolygon:polygon,lassoDepth:undefined,lassoDepthPicking:false},()=>{
+        this.setState({depthReport:result?.report,lassoPolygon:polygon,lassoDepth:undefined,lassoDepthPicking:false},()=>{
           if (this.state.lassoPolygon===polygon) this.calculateLassoSelection();
         });
       } catch (error) {
@@ -10777,6 +10918,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       } finally {
         if (!cancelled) done();
       }
+    },0,()=>{
+      camera=JSON.stringify(view.camera.toJSON());
+      return current();
     });
     return ()=>{cancelled=true;release();};
   };
@@ -10796,33 +10940,128 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     return ()=>{ if (!view.destroyed) view.graphics.remove(graphic); };
   };
 
+  private editSessionBusy=false;
+  private editSession = async (action:'save'|'restore'|'delete') => {
+    if (this.editSessionBusy) return;
+    const image=this.state.imageId,points=this._filteredPointCloudPoints,polygon=this.state.lassoPolygon;
+    const session=this.gpuSession,node=session?.node,result=session?.resident?.result;
+    const renderer=this._pointCloudViewerRenderer,hidden=session?.hiddenRows;
+    const selected=this.lassoSelections.exportIndices(points,polygon);
+    const notice=(message:string)=>{if (!this._startupDisposed) this.showToast(this._owned(message),3500);};
+    if (!image || !session || !node || !result || !renderer?.ready) return notice('Wait for the current cloud to load.');
+    const current=()=>!this._startupDisposed && !!this.state.isLassoMode && this.sceneLassoAvailable() &&
+      this.gpuSession===session && session.node===node && renderer===this._pointCloudViewerRenderer && renderer.ready &&
+      this.state.imageId===image && result.imageId===image && result===this._pointCloudAcquisition.result &&
+      session.resident?.result===result && !session.sourceNumber && !this.state.pointCloudSceneFocus &&
+      session.view===this.state.jimuMapView?.view && !this.lassoJob && !this._lasso?.drawing &&
+      session.hiddenRows===hidden && (!hidden?.size || session.hideHistory?.points===points) &&
+      this._filteredPointCloudPoints===points && this.state.lassoPolygon===polygon &&
+      this.lassoSelections.exportIndices(points,polygon)===selected;
+    if (!current()) return notice('Wait for the current cloud to load.');
+    const key='mapillary.edits.v1.'+JSON.stringify([window.location.pathname,this.props.id,image]);
+    this.editSessionBusy=true;
+    try {
+      const storage=window.localStorage,stored=storage.getItem(key);
+      if (action!=='save' && !stored) return notice('No edits saved for this image in this browser.');
+      if (action==='delete') {
+        if (window.confirm(this._owned('Delete the saved edits for this image?'))) {
+          storage.removeItem(key);notice('Saved edits deleted.');
+        }
+        return;
+      }
+      if (action==='save' && !hidden?.size && !selected?.length) return notice('Select or hide points first.');
+      const snapshot=await cloudEditSnapshot(image,points,row=>{
+        const id=node.originalIndex(row);
+        return result.points[id]===points[row] ? id : -1;
+      },current,action==='save'?{hidden,selected}:stored!);
+      if (!current() || stored!==storage.getItem(key)) return notice('Edits changed. Try again.');
+      if (!snapshot) return notice('Saved edits do not match this reconstruction and crop.');
+      if (action==='save') {
+        if (stored && !window.confirm(this._owned('Replace the saved edits for this image?'))) return;
+        storage.setItem(key,snapshot.text);
+        return notice('Edits saved in this browser.');
+      }
+      if ((hidden?.size || selected?.length || session.hideHistory || this.state.lassoPolygon.length) &&
+          !window.confirm(this._owned('Replace the current selection, hidden points and undo history?'))) return;
+      const mask=snapshot.hidden,excluded=new Set<PointCloudPoint>();
+      for (const row of mask) excluded.add(points[row]);
+      if (!(mask.size ? node.hideRows(mask) : node.setPhotoIndices())) return notice('Wait for the current cloud to load.');
+      this.cancelFocusWait();
+      session.indexedFocus=mask.size?'hide':undefined;
+      session.hiddenRows=mask.size?mask:undefined;
+      session.hideHistory=mask.size?{points,past:[Uint32Array.from(mask)],future:[]}:undefined;
+      session.previewHidden=false;
+      renderer.setPhotoFocus(mask.size ? {has:p=>!excluded.has(p)} : undefined);
+      if (this.state.cloudInspection) this.dismissCloudPoint();
+      this.clearLasso();
+      this.redrawPhoto();
+      // A saved mask has no camera-specific outline. Reuse the frozen brush result path.
+      const stroke:State['lassoPolygon']=snapshot.selected.length ? [[0,0],[0,0],[0,0]] : [];
+      if (stroke.length) this.lassoSelections.refineScene(points,stroke,snapshot.selected,'replace');
+      this.setState({lassoPolygon:stroke,depthChoice:undefined,depthReport:undefined},()=>{
+        if (stroke.length && this.state.lassoPolygon===stroke) this.calculateLassoSelection();
+      });
+      notice('Edits restored.');
+    } catch {notice('Cannot read or save edits in this browser.');}
+    finally {this.editSessionBusy=false;}
+  };
+
   private exportingSelection=false;
 
-  private exportLasso = async (format:'csv'|'geojson') => {
+  private exportCleanCrop = (format:'csv'|'geojson'|'las'|'ply') => this.exportLasso(format,true);
+
+  private exportLasso = async (format:'csv'|'geojson'|'las'|'ply',clean=false) => {
     if (this.exportingSelection) return;
     const points=this._filteredPointCloudPoints;
-    const indices=this.lassoSelections.exportIndices(points,this.state.lassoPolygon);
+    const session=this.gpuSession,node=session?.node,hidden=session?.hiddenRows;
+    const selected=clean ? undefined : this.lassoSelections.exportIndices(points,this.state.lassoPolygon);
     const result=this._pointCloudAcquisition.result;
-    if (!indices?.length || !result) return;
+    const count=clean ? points.length-(hidden?.size ?? 0) : selected?.length;
+    if (!count || count<0 || !result || this.state.pointCloudExportLoading) return;
     const calibration={east:this._nudgeX,north:this._nudgeY,up:this._nudgeZ,latitude:this._cameraLat,base:this._baseAlt};
     const current=()=>!this._startupDisposed && !!this.state.isLassoMode && !!this.state.pointCloudVisible &&
       !this.state.pointCloudLoading && !this.state.pointCloudPrevious && !this.sourceHeightPreview &&
       this._pointCloudAcquisition.result===result && result.imageId===this.state.imageId &&
-      points===this._filteredPointCloudPoints && indices.length===this.state.lassoSelectionCount &&
-      this.lassoSelections.exportIndices(points,this.state.lassoPolygon)===indices &&
+      points===this._filteredPointCloudPoints &&
+      (clean ? !!session && !!node && session===this.gpuSession && node===session.node &&
+        session.resident?.result===result && session.hiddenRows===hidden && this.sceneLassoAvailable() &&
+        (!hidden?.size || (session.indexedFocus==='hide' && session.hideHistory?.points===points))
+        : count===this.state.lassoSelectionCount &&
+          this.lassoSelections.exportIndices(points,this.state.lassoPolygon)===selected) &&
       calibration.east===this._nudgeX && calibration.north===this._nudgeY && calibration.up===this._nudgeZ &&
       calibration.latitude===this._cameraLat && calibration.base===this._baseAlt;
     if (!current()) return;
     this.exportingSelection=true;
     this.setState({exportingLasso:true});
     try {
-      const file=await buildLassoFile(format,points,indices,calibration,result.reconstructions ?? [],current);
+      // Collect only indices for text writers, or borrowed point references for binary writers.
+      const binary=format==='las' || format==='ply';
+      const rows:number[]=[], kept:PointCloudPoint[]=[];
+      if (clean) {
+        for (let i=0;i<points.length;i++) {
+          if (i && i%16384===0) {
+            await new Promise<void>(resolve=>setTimeout(resolve,0));
+            if (!current()) return;
+          }
+          if (!points[i] || result.points[node!.originalIndex(i)]!==points[i])
+            throw Error('Stale crop mapping');
+          if (hidden?.has(i)) continue;
+          if (binary) kept.push(points[i]);
+          else rows.push(i);
+        }
+        if ((binary ? kept.length : rows.length)!==count) throw Error('Invalid hidden point mask');
+      }
+      const file= binary
+        ? await (format==='las' ? buildPointCloudLas : buildPointCloudPly)(
+            kept,calibration.east,calibration.north,calibration.up,calibration.latitude)
+        : await buildLassoFile(format,points,selected ?? rows,calibration,result.reconstructions ?? [],current);
       if (!file || !current()) return;
       const link=document.createElement('a');
       const url=URL.createObjectURL(file);
       try {
         link.href=url;
-        link.download='mapillary_lasso_'+String(result.imageId).replace(/[^a-zA-Z0-9_-]/g,'_')+'_'+indices.length+'.'+format;
+        link.download=(clean?'mapillary_clean_crop_':'mapillary_lasso_')+
+          String(result.imageId).replace(/[^a-zA-Z0-9_-]/g,'_')+'_'+count+'.'+format;
         document.body.appendChild(link);
         link.click();
       } finally {
@@ -10848,43 +11087,357 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (action==='undo') this.clearLasso('keepRedo');
       return;
     }
-    this._lassoDepthSnapshot = undefined;
-    this.setState({lassoPolygon:polygon,lassoDepth:undefined,lassoDepthPicking:false}, () => {
+    this.lassoJob?.abort?.(); this.lassoJob=undefined; this._lassoDepthSnapshot = undefined;
+    this.setState({depthReport:undefined,lassoPolygon:polygon,lassoDepth:undefined,lassoDepthPicking:false}, () => {
       if (this.state.lassoPolygon === polygon) this.calculateLassoSelection();
     });
   };
 
+  private scanLassoNoise = async (radius:number,minimum:number,cancelled:()=>boolean,connected=false,seedRow?:number) => {
+    const session=this.gpuSession,node=session?.node,result=session?.resident?.result;
+    const points=this._filteredPointCloudPoints,polygon=this.state.lassoPolygon;
+    const selected=this.lassoSelections.exportIndices(points,polygon);
+    if (!session || !node || !result || !selected?.length) return;
+    const current=()=>!cancelled() && !this._startupDisposed && this.state.isLassoMode &&
+      this.sceneLassoAvailable() && this.gpuSession===session && session.node===node &&
+      result===this._pointCloudAcquisition.result && result===session.resident?.result &&
+      points===this._filteredPointCloudPoints && polygon===this.state.lassoPolygon &&
+      selected===this.lassoSelections.exportIndices(points,polygon);
+    const groups:number[][]=[];
+    const rows=await isolatedCloudRows(result.points,selected,row=>{
+      const index=node.originalIndex(row);
+      return result.points[index]===points[row] ? index : -1;
+    },radius,minimum,current,connected,seedRow,groups);
+    if (!rows || !current()) return;
+    const sizes=groups.length>1 ? groups.map(group=>group.length) : undefined;
+    const members=(indices?:readonly number[])=>{
+      if (!sizes || !indices) return new Set(rows);
+      const union=new Set<number>();
+      for (const index of indices) for (const row of groups[index] ?? []) union.add(row);
+      return union;
+    };
+    const preview=connected && rows.length && rows.length<selected.length ? (indices?:readonly number[],isolate=false)=>{
+      if (!current()) return;
+      const group=members(indices);
+      const clearScene=node.previewGroup(group,isolate);
+      let active=true;
+      if (isolate && clearScene) {
+        this.syncSceneOutlines();
+        const ids=Array.from(group,row=>node.originalIndex(row)+1);
+        void this.frameCloud(ids,()=>active && current());
+      }
+      const clearPhoto=this._pointCloudViewerRenderer?.previewGroup(group);
+      const refresh=()=>{
+        if (!clearPhoto || this._startupDisposed) return;
+        if (this.mapillaryViewer?.triggerRerender) this.mapillaryViewer.triggerRerender();
+        else this.mapillaryViewer?.resize?.();
+      };
+      refresh();
+      return ()=>{
+        active=false;
+        if (clearScene) clearScene();
+        if (isolate && clearScene && !this._startupDisposed) this.syncSceneOutlines();
+        if (clearPhoto) {
+          clearPhoto();
+          refresh();
+        }
+      };
+    } : undefined;
+    const stats=connected && rows.length ? (indices:readonly number[]|undefined,stop:()=>boolean,oriented=false)=>{
+      if (!current() || stop()) return Promise.resolve(undefined);
+      const base=this._baseAlt,up=this._nudgeZ;
+      const union=sizes && indices && indices.length>1 ? members(indices) : undefined;
+      const kept=union ? selected.filter(row=>union.has(row)) :
+        sizes && indices ? groups[indices[0]] : rows;
+      return groupStats(points,kept,base,up,()=>stop() || !current() ||
+        !Object.is(this._baseAlt,base) || !Object.is(this._nudgeZ,up),oriented);
+    } : undefined;
+    return {count:rows.length,total:selected.length,sizes,preview,stats,select:(indices?:readonly number[])=>{
+      if (!current() || !rows.length || rows.length===selected.length) return false;
+      const union=sizes && indices ? members(indices) : undefined;
+      const kept=union ? selected.filter(row=>union.has(row)) : rows;
+      if (!kept.length || kept.length===selected.length) return false;
+      // Use the same frozen history entry as the brush. No geometry or hide mask changes.
+      const stroke=polygon.slice();
+      this.lassoSelections.refineScene(points,stroke,kept,'replace');
+      this._lassoDepthSnapshot=undefined;
+      this.setState({lassoPolygon:stroke,depthReport:undefined,lassoDepth:undefined,lassoDepthPicking:false},()=>{
+        if (this.state.lassoPolygon===stroke) this.calculateLassoSelection();
+      });
+      return true;
+    }};
+  };
+
   private toggleLassoMode = () => this._pointCloudTools.toggleLasso();
-  private hideLassoPoints = () => {
+  private hideLassoPoints = () => this.changeHiddenPoints('hide');
+  private previewHiddenPoints = (enabled:boolean) => {
+    const session=this.gpuSession, renderer=this._pointCloudViewerRenderer;
+    if (!session || !!session.previewHidden===enabled || this._startupDisposed) return;
+    const node=session.node;
+    if (enabled) {
+      if (!node || !renderer?.ready || !session.hiddenRows?.size || session.indexedFocus!=='hide' ||
+          session.hideHistory?.points!==this._filteredPointCloudPoints || !this.sceneLassoAvailable() ||
+          !node.previewHidden(session.hiddenRows)) return;
+      if (!renderer.previewHidden(true)) { node.previewHidden(); return; }
+    } else {
+      node?.previewHidden();
+      renderer?.previewHidden(false);
+    }
+    session.previewHidden=enabled;
+    this.redrawPhoto();
+    this.forceUpdate();
+  };
+
+  private undoHide = () => this.changeHiddenPoints('undo');
+  private redoHide = () => this.changeHiddenPoints('redo');
+
+  private pickLassoSeed = (scene:boolean,finish:(row?:number)=>void) => {
+    let seed:number|undefined;
+    return this.startRestoreArea(scene,()=>finish(seed),9,'select',false,row=>{seed=row;});
+  };
+
+  private startRestoreArea = (scene:boolean,done:(repeat?:boolean)=>void,radius=0,action:'restore'|'select'|'hide'='restore',continuous=false,pick?:(row:number)=>void) => {
+    const choice=this.state.depthChoice;
+    const filtered=!pick && choice && choice.mode!=='all';
+    const restoring=action==='restore';
+    let previous=this.state.lassoPolygon;
+    const readOperation=():keyof typeof lassoModes=>this.state.lassoSelectionCount==null ? 'replace' : this.state.lassoOperation ?? 'replace';
+    let operation=readOperation();
+    const session=this.gpuSession, view=session?.view, node=session?.node, cloud=session?.resident;
+    let hidden=session?.hiddenRows;
+    const points=this._filteredPointCloudPoints;
+    const selected=pick ? this.lassoSelections.exportIndices(points,previous) : undefined;
+    if (pick && !selected?.length) { done();return; }
+    const canvas=this.viewerContainer.current?.querySelector('canvas');
+    const host=scene ? view?.container : this.viewerContainer.current?.parentElement;
+    const width=scene ? view?.width : canvas?.clientWidth, height=scene ? view?.height : canvas?.clientHeight;
+    const photo=()=>this._pointCloudViewerRenderer?.getProjection();
+    let projection=scene ? undefined : photo();
+    const display=this.state.cloudDisplay, image=this.state.imageId, ground=this._groundMode;
+    let camera=scene && view ? JSON.stringify(view.camera.toJSON()) : '';
+    if (!session || (restoring ? !session.previewHidden || !hidden?.size : session.previewHidden || !radius) || !view || !node || !cloud || !host || typeof host==='string' ||
+        !width || !height || (scene ? view.stationary===false : !projection)) {
+      this.showToast(this._owned('Wait for the current point cloud to finish drawing.'),3000);
+      done(); return;
+    }
+    let cancelled=false;
+    const current=()=>{
+      if (pick && selected!==this.lassoSelections.exportIndices(points,previous)) return false;
+      if (cancelled || choice!==this.state.depthChoice || this._startupDisposed || !!session.previewHidden!==restoring || this.gpuSession!==session || this.state.lassoPolygon!==previous ||
+          session.node!==node || session.hiddenRows!==hidden || session.resident!==cloud ||
+          this._filteredPointCloudPoints!==points || this.state.cloudDisplay!==display || this.state.imageId!==image ||
+          this._groundMode!==ground || !this.sceneLassoAvailable() || !this.state.isLassoMode) return false;
+      if (scene) return !view.destroyed && view.stationary!==false && view.width===width && view.height===height &&
+        camera===JSON.stringify(view.camera.toJSON());
+      const live=photo();
+      return canvas?.clientWidth===width && canvas.clientHeight===height && !!live && !!projection &&
+        live.reference===projection.reference && live.focus===projection.focus && live.excluded===projection.excluded &&
+        live.heightMask===projection.heightMask && live.offset===projection.offset &&
+        live.viewMatrix===projection.viewMatrix && live.projectionMatrix===projection.projectionMatrix;
+    };
+    type Preview=import('../features/point-cloud/lassoProjection').BrushPreview;
+    const scan=async (polygon:[number,number][],preview?:Preview)=>{
+      const valid=()=>current() && (!preview || preview.current());
+      const samples:LassoDepthCandidate[]=[], batch:number[]=[];
+      let hits:number[]=[];
+      let visible:Uint8Array|undefined;
+      if (!pick && scene && !restoring && choice?.mode==='surface') {
+        let l=width,t=height,r=0,b=0;
+        for (const [x,y] of polygon) {
+          l=Math.min(l,x-radius);r=Math.max(r,x+radius);t=Math.min(t,y-radius);b=Math.max(b,y+radius);
+        }
+        visible=await node.visibleMask([[l,t],[r,t],[r,b],[l,b]],valid);
+        if (!valid()) return;
+        if (!visible) { if (!preview) this.showToast(this._owned('Scene depth unavailable. Selection unchanged.'),3500);return; }
+      }
+      const capture=filtered || preview || pick ? (index:number,distance:number,x:number,y:number)=>samples.push({index,distance,x,y}) : undefined;
+      const brush=radius ? brushProbe(polygon,radius) : undefined;
+      const crossings=brush ?? (projection ? lassoCrossings(polygon) : undefined);
+      const collect=()=>{
+        if (projection) {
+          const local=selectLassoIndices(batch.map(i=>points[i]),polygon,restoring ? {...projection,focus:undefined} : projection,
+            width,height,geodeticToEnu,capture ? (i,d,x,y)=>{
+              if (!ground || points[batch[i]].alt-this._baseAlt+this._nudgeZ<POINT_CLOUD_CONFIG.GROUND_MODE_HEIGHT_M)
+                capture(batch[i],d,x,y);
+            } : undefined,crossings);
+          for (const i of local) if (!ground || points[batch[i]].alt-this._baseAlt+this._nudgeZ <
+              POINT_CLOUD_CONFIG.GROUND_MODE_HEIGHT_M) hits.push(batch[i]);
+        } else {
+          const rows=node.sceneHits(cloud,batch,polygon,undefined,restoring,brush,capture);
+          if (!rows) throw Error('Scene projection unavailable');
+          hits.push(...rows);
+        }
+        batch.length=0;
+      };
+      let start=performance.now();
+      for (const row of restoring ? hidden! : selected ?? points.keys()) {
+        batch.push(row);
+        if (batch.length<4096) continue;
+        collect();
+        if (performance.now()-start>7) {
+          await new Promise<void>(resolve=>setTimeout(resolve,0));
+          if (!valid()) return;
+          start=performance.now();
+        }
+      }
+      if (batch.length) collect();
+      if (!valid()) return;
+      const result=filtered ? filterStrokeDepth(samples,polygon,choice,visible) : undefined;
+      if (result) {
+        if (choice?.mode==='auto' && !result.band && hits.length && action!=='select') {
+          if (!preview) this.showToast(this._owned('No depth group found. Choose All to edit every depth.'),3500);return;
+        }
+        hits=result.indices;
+      }
+      return {hits,result,samples};
+    };
+    let cached:{length:number;hits:number[];result:ReturnType<typeof filterStrokeDepth>|undefined}|undefined;
+    const release=drawSceneStroke(host,width,height,restoring?'#ff3399':action==='hide'?'#ff806c':'#ffe344',async (polygon,preview)=>{
+      let repeat=false;
+      try {
+        if (!polygon || !current()) return;
+        if (pick) {
+          const point=polygon[polygon.length-1];
+          const data=await scan([point]);
+          if (!data || !current()) return;
+          let best:LassoDepthCandidate|undefined,offset=Infinity;
+          for (const sample of data.samples) {
+            const d=(sample.x-point[0])**2+(sample.y-point[1])**2;
+            if (d<offset || (d===offset && best && sample.distance<best.distance)) {
+              best=sample;
+              offset=d;
+            }
+          }
+          if (best) pick(best.index);
+          else this.showToast(this._owned('No lasso point near that spot. Try another spot.'),2500);
+          return;
+        }
+        if (preview) {
+          cached=undefined;
+          const data=await scan(polygon,preview);
+          if (!data || !preview.current() || !current()) return;
+          const {hits,result,samples}=data;
+          cached={length:polygon.length,hits,result};
+          const dots:[number,number][]=[];
+          let count=0;
+          const stride=Math.max(1,Math.ceil(hits.length/3000));
+          let j=0;
+          for (const sample of samples) {
+            // Depth filtering preserves capture order.
+            if (sample.index!==hits[j]) continue;
+            j++;
+            if (action==='select' && operation!=='replace') {
+              const selected=this.lassoSelections.containsRow(points,sample.index);
+              if (operation==='add' ? selected : !selected) continue;
+            }
+            if (count++%stride===0 || !dots.length) dots.push([sample.x,sample.y]);
+          }
+          preview.show(dots,count,restoring?'#ff86be':action==='hide'?'#ff806c':
+            operation==='subtract'?'#ff806c':operation==='intersect'?'#d2a3ff':'#ffe344');
+          return;
+        }
+        const data=cached?.length===polygon.length ? cached : await scan(polygon);
+        if (!data || !current()) return;
+        const {hits,result}=data;
+        if (!hits.length) this.showToast(this._owned('No matching points inside the outline.'),2500);
+        else if (action==='select') {
+          // A brush is a frozen row set, never draw its centerline as a closed polygon.
+          while (polygon.length<3) polygon.push(polygon[0]);
+          this.lassoSelections.refineScene(points,polygon,hits,operation);
+          this._lassoDepthSnapshot=undefined;
+          this.setState({depthReport:result?.report,lassoPolygon:polygon,lassoDepth:undefined,lassoDepthPicking:false},()=>{
+            if (this.state.lassoPolygon===polygon) this.calculateLassoSelection();
+          });
+        } else {
+          this.changeHiddenPoints(action,hits);
+          if (result && session.hiddenRows!==hidden) this.showToast(
+            this._owned('{value0} of {value1} lasso points',{value0:String(hits.length),value1:String(result.report.total)}),3000);
+        }
+        if (continuous && radius>0 && !cancelled && this.gpuSession===session) {
+          if (restoring && session.hiddenRows?.size && !session.previewHidden) this.previewHiddenPoints(true);
+          repeat=restoring ? !!session.previewHidden && !!session.hiddenRows?.size :
+            action==='select' || !hits.length || session.hiddenRows!==hidden;
+        }
+      } catch (error) {
+        console.warn('Cloud stroke unavailable',error);
+        if (!preview && current()) this.showToast(this._owned('Unavailable'),3000);
+      } finally { if (!cancelled && !preview) done(repeat); }
+    },radius,()=>{
+      cached=undefined;
+      // Undo and redo can change the baseline while waiting for a new stroke.
+      if (continuous) {
+        previous=this.state.lassoPolygon;
+        hidden=session.hiddenRows;
+        operation=readOperation();
+      }
+      if (scene) camera=JSON.stringify(view.camera.toJSON());
+      else projection=photo();
+      return current();
+    },!!radius && !pick);
+    return ()=>{cancelled=true;release();};
+  };
+
+  private changeHiddenPoints = (action:'hide'|'undo'|'redo'|'restore',strokeRows?:number[]) => {
     const session=this.gpuSession, renderer=this._pointCloudViewerRenderer;
     const points=this._filteredPointCloudPoints;
-    const rows=this.lassoSelections.exportIndices(points,this.state.lassoPolygon);
+    const history=session?.hideHistory ?? {points,past:[] as Uint32Array[],future:[] as Uint32Array[]};
+    if (history.points!==points) return;
+    const stack=action==='undo' ? history.past : history.future;
+    const rows=action==='hide' ? strokeRows ?? this.lassoSelections.exportIndices(points,this.state.lassoPolygon)
+      : action==='restore' ? strokeRows : stack[stack.length-1];
     const node=session?.node, result=session?.resident?.result;
     if (!node || !session || !result || !renderer?.ready || !rows?.length ||
         !this.sceneLassoAvailable() || !this.state.isLassoMode || this.state.pointCloudSceneFocus ||
         session.view!==this.state.jimuMapView?.view || result!==this._pointCloudAcquisition.result ||
         session.sourceNumber || (session.indexedFocus && session.indexedFocus!=='hide')) return;
     const hidden=new Set(session.hiddenRows);
+    const edit=action==='hide' || action==='restore';
+    if (action==='restore' && !session.previewHidden) return;
+    const changed:number[]=[];
     for (const row of rows) {
       if (!points[row] || result.points[node.originalIndex(row)]!==points[row]) {
         this.showToast(this._owned('Wait for the current point cloud to finish drawing.'),3000);
         return;
       }
-      hidden.add(row);
+      // A history entry stores only changed rows. Toggling it reverses either edit.
+      if (edit && hidden.has(row)===(action==='hide')) continue;
+      if (!hidden.delete(row)) hidden.add(row);
+      if (edit) changed.push(row);
     }
+    if (edit && !changed.length) return;
     const excluded=new Set<import('../utils/pointCloudUtils').PointCloudPoint>();
     for (const row of hidden) excluded.add(points[row]);
-    if (!node.hideRows(hidden)) {
+    if (!(hidden.size ? node.hideRows(hidden) : node.setPhotoIndices())) {
       this.showToast(this._owned('Wait for the current point cloud to finish drawing.'),3000);
       return;
     }
     this.cancelFocusWait();
     session.indexedFocus='hide';
+    session.previewHidden=false;
     session.hiddenRows=hidden;
-    renderer.setPhotoFocus({has:point=>!excluded.has(point)});
+    if (edit) {
+      history.future.length=0;
+      history.past.push(Uint32Array.from(changed));
+      // Repeated restore/hide cycles can now revisit the same rows.
+      let retained=0;
+      for (let i=history.past.length-1;i>=0;i--) {
+        retained+=history.past[i].length;
+        if (history.past.length-i>32 || retained>Math.max(4*points.length,65536)) { history.past.splice(0,i+1); break; }
+      }
+    } else {
+      const destination=action==='undo' ? history.future : history.past;
+      destination.push(stack.pop()!);
+    }
+    session.hideHistory=history;
+    const destination=action==='undo' ? history.future : history.past;
+    const polygon=this.lassoSelections?.crossVisibility?.(points,destination[destination.length-1],action);
+    renderer.setPhotoFocus(hidden.size ? {has:point=>!excluded.has(point)} : undefined);
     if (this.state.cloudInspection) this.dismissCloudPoint();
-    this.clearLasso();
+    this.clearLasso('keepRedo');
     this.redrawPhoto();
+    if (polygon) this.setState({lassoPolygon:polygon},()=>{
+      if (this.state.lassoPolygon===polygon) this.calculateLassoSelection();
+    });
   };
 
   private restoreHiddenPoints = () => {
@@ -10897,8 +11450,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (mode!=='keepRedo') this.lassoSelections?.reset();
     if (this.state.lassoOperation) this.setState({lassoOperation:undefined});
     if (this.state.pointCloudSceneFocus?.mode === "selection") this.clearPointCloudSceneFocus?.();
-    this._lassoDepthSnapshot = undefined;
-    this.setState({ ...(this.state.dimLasso ? {dimLasso:false} : {}), lassoPolygon: [], lassoSelectedObjectIds: [], lassoDepth: undefined, lassoDepthPicking: false, lassoSelectionCount: undefined, lassoHeights: undefined });
+    this.lassoJob?.abort?.(); this.lassoJob=undefined; this._lassoDepthSnapshot = undefined;
+    this.setState({...(this.state.depthReport ? {depthReport:undefined} : {}), ...(this.state.dimLasso ? {dimLasso:false} : {}), lassoPolygon: [], lassoSelectedObjectIds: [], lassoDepth: undefined, lassoDepthPicking: false, lassoSelectionCount: undefined, lassoHeights: undefined });
     this._lasso?.clear();
     this.gpuSession?.node?.setSelection([]);
     if (this._pointCloudViewerRenderer) {
@@ -10914,6 +11467,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     return this._lasso = new PointCloudLasso<__esri.FeatureLayer, __esri.MapView | __esri.SceneView>({
       startPolygon: point => {
         gestureRevision++;
+        this.lassoJob?.abort?.(); this.lassoJob=undefined;
         if (this.lassoSelections?.polygon(this._filteredPointCloudPoints)) {
           this.setState({lassoPolygon:[point]});
           return;
@@ -10925,7 +11479,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         }
         this.setState({ lassoPolygon: [point], lassoDepth: undefined, lassoSelectionCount: undefined, lassoHeights: undefined });
       },
-      previewPolygon: lassoPolygon => this.setState({ lassoPolygon }),
+      previewPolygon: lassoPolygon => {
+        const preview=this.lassoPreviewRef?.current;
+        if (preview) preview.setAttribute('points',lassoPolygon.map(p=>p.join(',')).join(' '));
+        else this.setState({ lassoPolygon });
+      },
       complete: lassoPolygon => {
         const prior = this.lassoSelections?.polygon(this._filteredPointCloudPoints);
         if (prior && lassoPolygon.length < 3) { this.setState({lassoPolygon:prior}); return; }
@@ -10938,13 +11496,42 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       readObjectIds: () => this.state.lassoSelectedObjectIds,
       readTarget: () => {
         const view = this.state.jimuMapView?.view, owner = this._pointCloudMapLayer;
-        return view && owner?.view === view && owner.layer ? { view, layer: owner.layer } : null;
+        return !this.gpuSession?.resident && view && owner?.view === view && owner.layer ? { view, layer: owner.layer } : null;
       },
       whenLayerView: (view, layer) => view.whenLayerView(layer) as Promise<__esri.FeatureLayerView>,
     });
   }
 
   /** Forward SVG CSS-pixel pointer events without retaining React events. */
+  private releasePhotoDrawing?:()=>void;
+  private bindPhotoLasso = (svg:SVGSVGElement|null) => {
+    this.releasePhotoDrawing?.();
+    this.releasePhotoDrawing=undefined;
+    const host=this.viewerContainer.current;
+    if (!svg || !host) return;
+    this.releasePhotoDrawing=bindCloudDrawing(host,svg,()=>{
+      if (this._lasso?.drawing) this.handleLassoCancel();
+      this.depthPickToken=undefined;
+      if (this._lassoDepthSnapshot) this._lassoDepthSnapshot.zoomed=true;
+      if (this.lassoSelections.zoomPhoto()) this.forceUpdate();
+    });
+  };
+  private lassoPreviewRef=React.createRef<SVGPolygonElement>();
+  private popupOwner?:{layer:__esri.FeatureLayer;enabled:boolean};
+  private syncLassoPopup(dispose=false) {
+    const layer=!dispose && this.state.isLassoMode ? this._pointCloudMapLayer?.layer : undefined;
+    const prior=this.popupOwner;
+    if (prior && prior.layer!==layer) {
+      if (!prior.layer.destroyed) prior.layer.popupEnabled=prior.enabled;
+      this.popupOwner=undefined;
+    }
+    if (!layer || layer.destroyed || this.popupOwner) return;
+    this.popupOwner={layer,enabled:layer.popupEnabled};
+    layer.popupEnabled=false;
+    const view=this.state.jimuMapView?.view;
+    if (view?.popup?.selectedFeature?.layer===layer) view.closePopup();
+  }
+
   private handleLassoStart = (event: React.PointerEvent<SVGSVGElement>) => this.ensureLassoOwner().start(event);
   private handleLassoMove = (event: React.PointerEvent<SVGSVGElement>) => this._lasso?.move(event);
   private handleLassoEnd = (event: React.PointerEvent<SVGSVGElement>) => this._lasso?.end(event);
@@ -10953,6 +11540,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     this._lasso?.cancelGesture();
     const prior = this.lassoSelections?.polygon(this._filteredPointCloudPoints);
     if (prior) this.setState({lassoPolygon:prior});
+    else this.lassoPreviewRef?.current?.removeAttribute("points");
   };
 
   /** Highlight only on the current owning view/layer after asynchronous layer-view readiness. */
@@ -10963,6 +11551,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (session.indexedFocus!=='selection') session.node.setSelection(this.state.lassoSelectedObjectIds);
       return;
     }
+    if (session?.resident) return;
     this.ensureLassoOwner().highlight();
   }
 
@@ -10983,6 +11572,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   }
 
   private _lassoDepthSnapshot?: {
+    zoomed?:boolean;
     projection?: import("../features/point-cloud/PointCloudViewerRenderer").PointCloudProjection;
     polygon: State["lassoPolygon"];
     points: PointCloudPoint[];
@@ -10995,8 +11585,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     range: LassoDepthRange;
   };
 
+  private lassoJob?:{abort?:()=>void};
   /** Capture the projected lasso once, then refine those same candidates by distance. */
-  private calculateLassoSelection = (range?: LassoDepthRange) => {
+  private calculateLassoSelection = async (range?: LassoDepthRange) => {
     const { lassoPolygon } = this.state;
     const points = this._filteredPointCloudPoints;
     if (lassoPolygon.length < 3) return;
@@ -11018,13 +11609,51 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       let max = -Infinity;
       const { clientWidth: width, clientHeight: height } = canvas;
       const candidates: LassoDepthCandidate[] = [];
-      const indices = selectLassoIndices(points, lassoPolygon, projection, width, height,
-        geodeticToEnu, (index, distance, x, y) => {
+      const indices:number[]=[];
+      this.lassoJob?.abort?.();
+      const controller=points.length>=50000 && typeof Worker!=='undefined' &&
+        typeof AbortController!=='undefined' ? new AbortController() : undefined;
+      const job=this.lassoJob=controller ?? {};
+      const image=this.state.imageId, display=this.state.cloudDisplay;
+      const current=()=>!this._startupDisposed && this.lassoJob===job && this.state.lassoPolygon===lassoPolygon &&
+        this._filteredPointCloudPoints===points && this.state.imageId===image &&
+        this.state.cloudDisplay===display && this.state.isLassoMode!==false &&
+        canvas.clientWidth===width && canvas.clientHeight===height;
+      try {
+        const packed=controller ? await workerPhotoLasso(points,lassoPolygon,projection,width,height,
+          controller.signal,current) : undefined;
+        if (controller && !current()) return;
+        const crossed=!packed && points.length>4096 ? lassoCrossings(lassoPolygon) : undefined;
+        const count=packed ? packed.length/4 : points.length;
+        const capture=(index:number,distance:number,x:number,y:number)=>{
           if (!Number.isFinite(distance)) return;
-          candidates.push({ index, distance, x, y });
-          min = Math.min(min, distance);
-          max = Math.max(max, distance);
-        });
+          candidates.push({index,distance,x,y});
+          min=Math.min(min,distance);
+          max=Math.max(max,distance);
+        };
+        let startTime=performance.now();
+        for (let start=0;start<count;start+=4096) {
+          if (start && performance.now()-startTime>=6) {
+            await new Promise<void>(resolve=>setTimeout(resolve,0));
+            if (!current()) return;
+            startTime=performance.now();
+          }
+          if (packed) {
+            const end=Math.min(start+4096,count)*4;
+            for (let j=start*4;j<end;j+=4) {
+              indices.push(packed[j]);
+              capture(packed[j],packed[j+1],packed[j+2],packed[j+3]);
+            }
+          } else {
+            const batch=points.length<=4096 ? points : points.slice(start,start+4096);
+            const hits=selectLassoIndices(batch,lassoPolygon,projection,width,height,geodeticToEnu,
+              (row,distance,x,y)=>capture(start+row,distance,x,y),crossed);
+            for (const row of hits) indices.push(start+row);
+          }
+        }
+      } finally {
+        if (this.lassoJob===job) this.lassoJob=undefined;
+      }
       const near = candidates.length ? Math.floor(min * 10) / 10 : 0;
       const far = candidates.length ? Math.ceil(max * 10) / 10 : 0;
       const bounds: LassoDepthRange = [near, far];
@@ -11035,24 +11664,21 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           bins[bin]++;
         }
       }
-      let initialRange = bounds;
-      if (snapshot?.polygon !== lassoPolygon) {
-        initialRange = suggestLassoDepthRange(candidates, lassoPolygon, bounds) ?? bounds;
-      } else if (snapshot.range !== snapshot.bounds) {
-        const rangeNear = Math.max(bounds[0], snapshot.range[0]);
-        const rangeFar = Math.min(bounds[1], snapshot.range[1]);
-        if (rangeNear <= rangeFar) initialRange = [rangeNear, rangeFar];
-      }
       snapshot = this._lassoDepthSnapshot = {
-        polygon: lassoPolygon, projection, points, candidates, indices, width, height, bounds, bins, range: initialRange,
+        polygon: lassoPolygon, projection, points, candidates, indices, width, height, bounds, bins, range: bounds,
       };
     }
 
-    if (range) snapshot.range = range;
-    const { bounds, bins, candidates, indices, range: [near, far] } = snapshot;
-    const stroke = near === bounds[0] && far === bounds[1]
-      ? indices
-      : candidates.filter(({ distance }) => distance >= near && distance <= far).map(({ index }) => index);
+    const {bounds,bins,candidates,indices}=snapshot;
+    const choice:DepthChoice=range ? (range===bounds ? {mode:'all'} : {mode:'manual',range})
+      : this.state.depthChoice ?? {mode:'all'};
+    const filtered=choice.mode==='manual' && candidates.length ? (() => {
+      const [lo,hi]=choice.range;
+      const rows=candidates.filter(p=>p.distance>=lo && p.distance<=hi).map(p=>p.index);
+      return {indices:rows,band:choice.range,report:{mode:choice.mode,range:choice.range,count:rows.length,total:indices.length}};
+    })() : choice.mode!=='all' && candidates.length ? filterStrokeDepth(candidates,lassoPolygon,choice) : undefined;
+    snapshot.range=filtered?.band ?? bounds;
+    const stroke=filtered?.indices ?? indices;
     const selectedIndices = this.lassoSelections?.combine(points,lassoPolygon,stroke,
       this.state.lassoOperation ?? 'replace',snapshot.projection) ?? stroke;
     // Summarize the final photo selection, including points without a scene ID.
@@ -11074,8 +11700,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         spatial: cancelled => lassoSpatialStats(points,selectedIndices,cancelled),
         distribution: () => lassoHeightDistribution(points,selectedIndices,base,up)
       } : undefined,
+      ...(range ? {depthChoice:choice,lassoDepthPicking:false} : {}),
+      ...(candidates.length && (filtered || this.state.depthReport) ? {depthReport:filtered?.report} : {}),
       lassoDepth: bounds[1] > bounds[0]
-        ? { bounds, range: snapshot.range, bins, count: stroke.length, total: indices.length }
+        ? { bounds, ...(filtered ? {mode:filtered.report.mode} : {}), range: snapshot.range, bins, count: stroke.length, total: indices.length }
         : undefined,
     }, () => {
       if (this._lassoDepthSnapshot !== snapshot) return;
@@ -11095,17 +11723,28 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       }
       if (this._pointCloudViewerRenderer) {
         this._pointCloudViewerRenderer.updateLasso(selectedIndices);
-        this.mapillaryViewer?.resize();
+        if (this.mapillaryViewer?.triggerRerender) this.mapillaryViewer.triggerRerender();
+        else this.mapillaryViewer?.resize();
       }
       this.highlightLassoInArcGIS();
     });
   };
 
+  private chooseDepth = (depthChoice:DepthChoice,apply:boolean) => {
+    const polygon=this.state.lassoPolygon;
+    this.setState({depthChoice,lassoDepthPicking:false,depthReport:undefined},()=>{
+      if (apply && this.state.lassoDepth && this.state.lassoPolygon===polygon &&
+          this._lassoDepthSnapshot?.polygon===polygon) this.calculateLassoSelection();
+    });
+  };
+
+  private depthPickToken?:object;
   private toggleLassoDepthPick = () => {
+    this.depthPickToken=undefined;
     this.setState(state => ({ lassoDepthPicking: !!state.lassoDepth && !state.lassoDepthPicking }));
   };
 
-  private handleLassoDepthPick = (event: React.PointerEvent<SVGSVGElement>) => {
+  private handleLassoDepthPick = async (event: React.PointerEvent<SVGSVGElement>) => {
     if (event.button !== 0 || !event.isPrimary) return;
     const snapshot = this._lassoDepthSnapshot;
     if (!snapshot || snapshot.points !== this._filteredPointCloudPoints || snapshot.polygon !== this.state.lassoPolygon) {
@@ -11117,7 +11756,32 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (!rect.width || !rect.height) return;
     const x = (event.clientX - rect.left) * snapshot.width / rect.width;
     const y = (event.clientY - rect.top) * snapshot.height / rect.height;
-    const range = pickLassoDepth(snapshot.candidates, x, y, snapshot.bounds);
+    const token=this.depthPickToken={};
+    let candidates=snapshot.candidates;
+    if (snapshot.zoomed) {
+      const projection=this._pointCloudViewerRenderer?.getProjection();
+      if (!projection) return;
+      candidates=[];
+      const box:[number,number][]=[[x-12,y-12],[x+12,y-12],[x+12,y+12],[x-12,y+12]];
+      const target=event.currentTarget;
+      let started=performance.now();
+      for (let i=0;i<snapshot.indices.length;i+=4096) {
+        if (i && performance.now()-started>=6) {
+          await new Promise<void>(resolve=>setTimeout(resolve,0));
+          if (this.depthPickToken!==token || this._startupDisposed || !this.state.lassoDepthPicking ||
+              this._lassoDepthSnapshot!==snapshot || this.state.lassoPolygon!==snapshot.polygon ||
+              this._filteredPointCloudPoints!==snapshot.points || !target.isConnected) return;
+          const current=target.getBoundingClientRect();
+          if (current.width!==rect.width || current.height!==rect.height ||
+              current.left!==rect.left || current.top!==rect.top) return;
+          started=performance.now();
+        }
+        const rows=snapshot.indices.slice(i,i+4096);
+        selectLassoIndices(rows.map(row=>snapshot.points[row]),box,projection,snapshot.width,snapshot.height,
+          geodeticToEnu,(j,distance,x,y)=>candidates.push({index:rows[j],distance,x,y}));
+      }
+    }
+    const range = pickLassoDepth(candidates, x, y, snapshot.bounds);
     if (!range) {
       this.showToast(this._owned("No lasso point near that spot. Try another spot."), 3000);
       return;
@@ -12112,6 +12776,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   }
 
   componentDidUpdate(prevProps: AllWidgetProps<any>, prevState: State) {
+    this.syncLassoPopup();
     this.syncSceneOutlines();
     this.syncPhotoOutlines();
     if ((prevState.dimLasso || this.state.dimLasso) &&
@@ -12270,6 +12935,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * This is the final teardown path; minimize/close cleanup is handled separately.
    */
   componentWillUnmount() {
+    this.lassoJob?.abort?.(); this.lassoJob=undefined;
+    this.syncLassoPopup(true);
     this.photoOutlineWatch?.remove();
     this.sceneOutlines?.remove();
     this.sceneOutlines=undefined;
@@ -13872,7 +14539,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     // This is the viewer container. It will be placed either in normal widget or fullscreen portal.
     const sceneAvailable=this.sceneLassoAvailable();
     const sceneLasso=sceneAvailable && (this.state.cloudDisplay.target==='scene' || !!this.state.sceneLasso);
-    const redoCount=this.lassoSelections.redoCount(this._filteredPointCloudPoints);
+    const pointsForHistory=this._filteredPointCloudPoints;
+    const edits=this.gpuSession?.hideHistory;
+    const visibility=sceneAvailable && !this.state.pointCloudSceneFocus && !this.gpuSession?.sourceNumber &&
+      edits?.points===pointsForHistory ? edits : undefined;
+    const selectionRedo=this.lassoSelections.redoCount(pointsForHistory);
+    const redoCount=selectionRedo+(visibility ? this.lassoSelections.visibilityRedoCount(visibility.future) : 0);
+    const undoEdit=this.lassoSelections.canUndo(pointsForHistory) ? ()=>this.undoLasso()
+      : !this.lassoSelections.polygon(pointsForHistory) && visibility?.past.length ? this.undoHide : undefined;
+    const redoEdit=selectionRedo ? ()=>this.undoLasso('redo') : visibility?.future.length ? this.redoHide : undefined;
     const lassoFeedback=this.lassoSelections.feedback(this._filteredPointCloudPoints);
     const viewerSurface = (
       <ViewerSurface viewerRef={this.viewerContainer} measurementRef={this.measureLabelRef}
@@ -13883,8 +14558,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           contours: this.state.isLassoMode && this.state.pointCloudVisible && !this.state.pointCloudLoading &&
             !this.state.pointCloudPrevious && this.state.cloudDisplay?.target!=='scene' && !this.state.cloudDisplay?.comparing
             ? this.photoOutlineRef : undefined,
+          previewRef:this.lassoPreviewRef,
           ...this.lassoSelections?.outline(this._filteredPointCloudPoints,this.state.lassoPolygon,this.state.lassoOperation),
           active: this.state.isLassoMode && (!this.sceneLassoAvailable?.() || (!this.state.sceneLasso && this.state.cloudDisplay.target!=='scene') || !!this.state.lassoDepthPicking), polygon: this.state.lassoPolygon,
+          drawingRef:this.bindPhotoLasso,
           onStart: this.state.lassoDepthPicking ? this.handleLassoDepthPick : this.handleLassoStart, onMove: this.handleLassoMove,
           onEnd: this.handleLassoEnd, onCancel: this.handleLassoCancel
         }}
@@ -14155,7 +14832,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             pointCloudVisible={this.state.pointCloudVisible}
             pointCloudSceneFocus={this.state.pointCloudSceneFocus}
             pointCloudLassoCount={this.state.lassoSelectedObjectIds.length}
-            hasLassoDrawing={!!this.state.lassoPolygon?.length || !!redoCount}
+            hasLassoDrawing={!!this.state.lassoPolygon?.length || !!selectionRedo}
             lassoHistory={lassoFeedback ? this.lassoSelections.history(this._filteredPointCloudPoints) : undefined}
             onLassoVisibility={(id,visible)=>{
               if (this.lassoSelections.setVisible(this._filteredPointCloudPoints,id,visible)) this.forceUpdate();
@@ -14165,8 +14842,17 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             onLassoOperation={lassoOperation=>this.setState({lassoOperation})}
             dimLasso={this.state.dimLasso}
             onDimLasso={dimLasso=>this.setState({dimLasso})}
+            onUndoHide={this.gpuSession?.hideHistory?.past.length ? this.undoHide : undefined}
+            onRedoHide={this.gpuSession?.hideHistory?.future.length ? this.redoHide : undefined}
+            previewHidden={!!this.gpuSession?.previewHidden}
+            onPreviewHidden={this.previewHiddenPoints}
             hiddenPointCount={this.gpuSession?.hiddenRows?.size}
+            onRestoreArea={sceneAvailable && !this.state.pointCloudSceneFocus && !this.gpuSession?.sourceNumber ? this.startRestoreArea : undefined}
             onRestoreHiddenPoints={this.gpuSession?.hiddenRows?.size ? this.restoreHiddenPoints : undefined}
+            onEditSession={sceneAvailable && !this.state.pointCloudSceneFocus && !this.gpuSession?.sourceNumber
+              ? this.editSession : undefined}
+            onPickLassoSeed={this.pickLassoSeed}
+            onScanNoise={sceneAvailable && !this.state.pointCloudSceneFocus && !this.gpuSession?.sourceNumber ? this.scanLassoNoise : undefined}
             onHideLassoPoints={this.state.isLassoMode && this.sceneLassoAvailable?.() &&
               !this.state.pointCloudSceneFocus && this._pointCloudViewerRenderer?.ready &&
               this.lassoSelections.exportIndices(this._filteredPointCloudPoints,this.state.lassoPolygon)?.length
@@ -14174,16 +14860,18 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             onFrameLasso={this.state.cloudGpu && this.gpuSession?.resident && !this.state.pointCloudPrevious &&
               !this.state.pointCloudLoading && this.state.cloudDisplay.target!=='photo' && !this.state.cloudDisplay.comparing
               ? ()=>void this.frameCloud(this.state.lassoSelectedObjectIds) : undefined}
-            onUndoLasso={this.lassoSelections.canUndo(this._filteredPointCloudPoints) ? ()=>this.undoLasso() : undefined}
+            onUndoLasso={undoEdit}
             exportingLasso={this.state.exportingLasso}
+            cleanCropCount={this._filteredPointCloudPoints.length-(this.gpuSession?.hiddenRows?.size ?? 0)}
+            onExportCleanCrop={sceneAvailable ? this.exportCleanCrop : undefined}
             onExportLasso={!this.sourceHeightPreview && !this.state.pointCloudLoading && !this.state.pointCloudPrevious &&
               this.lassoSelections.exportIndices(this._filteredPointCloudPoints,this.state.lassoPolygon)?.length
               ? this.exportLasso : undefined}
             sceneLasso={sceneLasso}
-            onLassoSurface={sceneLasso=>this.setState({sceneLasso})}
+            onLassoSurface={sceneLasso=>this.setState({sceneLasso,depthChoice:undefined,depthReport:undefined,lassoDepthPicking:false})}
             onSceneLasso={sceneAvailable ? this.startSceneLasso : undefined}
             lassoRedoCount={redoCount}
-            onRedoLasso={redoCount ? ()=>this.undoLasso('redo') : undefined}
+            onRedoLasso={redoEdit}
             onRestoreLasso={id=>this.undoLasso(id)}
             outlineMode={this.lassoSelections.outlineMode}
             onOutlineMode={mode=>{
@@ -14202,6 +14890,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             drawFootprint={this.drawFootprint}
             lassoHeights={this.state.lassoHeights}
             lassoSelectionCount={this.state.lassoSelectionCount}
+            depthChoice={this.state.depthChoice}
+            depthReport={this.state.depthReport}
+            onDepthChoice={this.chooseDepth}
             lassoDepth={this.state.lassoDepth}
             onLassoDepthChange={this.calculateLassoSelection}
             lassoDepthPicking={this.state.lassoDepthPicking}
@@ -14228,7 +14919,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             onClearMeasurement={() => this._pointCloudHits.measurementAction('clear')}
             isLassoMode={this.state.isLassoMode}
             onToggleLassoMode={this.toggleLassoMode}
-            onClearLasso={()=>this.clearLasso()}
+            onClearLasso={this.state.lassoPolygon.length || selectionRedo ? ()=>this.clearLasso() : undefined}
             showCalibrationPanel={this.state.showCalibrationPanel}
             measurePhotoPoint={this.measurePhotoPoint}
             inspectPhotoPoint={this.inspectPhotoPoint}
@@ -14236,6 +14927,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             inspectPhotoImage={this.state.imageId}
             cloudDisplay={this.state.cloudDisplay}
             cloudGpu={!!this.state.cloudGpu}
+            rendererHealth={this.rendererHealth?.()}
             cloudAuto={!!this.state.cloudAuto}
             changeCloudGpu={this.selectCloudRenderer}
             sampleCloudMotion={this.sampleCloudMotion}
@@ -14284,7 +14976,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             pointCloudActualWidth={this.state.pointCloudActualWidth}
             onWidthChange={this.handlePointCloudWidthChange}
             onLengthChange={this.handlePointCloudLengthChange}
-            pointCloudExportLoading={!!this.state.pointCloudExportLoading}
+            pointCloudExportLoading={!!this.state.pointCloudExportLoading || !!this.state.exportingLasso}
             onDownloadPointCloud={this.downloadPointCloud}
             isSightMode={this.state.isSightMode}
             sightObserver={this.state.sightObserver}

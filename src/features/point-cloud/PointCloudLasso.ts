@@ -1,5 +1,6 @@
 import type { LassoVertex } from './lassoProjection';
 
+let highlightId=0;
 export interface LassoPointerTarget {
   getBoundingClientRect(): { left: number; top: number };
   setPointerCapture?(pointerId: number): void;
@@ -15,7 +16,7 @@ export interface LassoPointerEvent {
 }
 export interface LassoHighlightHandle { remove(): void; }
 interface LassoLayerView {
-  highlight(ids: number[]): LassoHighlightHandle;
+  highlight(ids: number[],options?:{name:string}): LassoHighlightHandle;
   updating?: boolean;
   watch?(property: 'updating', callback: (updating: boolean) => void): LassoHighlightHandle;
 }
@@ -37,6 +38,7 @@ export interface PointCloudLassoDependencies<L, V> {
 export class PointCloudLasso<L extends LassoLayer, V extends LassoView> {
   private frame: number | null = null;
   private gesture: { points: LassoVertex[]; target: LassoPointerTarget; pointerId: number } | null = null;
+  get drawing():boolean { return !!this.gesture; }
   private handle: LassoHighlightHandle | null = null;
   private revision = 0;
   private highlightWatch: LassoHighlightHandle | null = null;
@@ -125,7 +127,21 @@ export class PointCloudLasso<L extends LassoLayer, V extends LassoView> {
             view.destroyed || layer.destroyed || view.map !== map) return;
           this.releaseHighlight();
           const ids = this.dependencies.readObjectIds();
-          if (ids.length) this.handle = layerView.highlight(ids);
+          if (!ids.length) return;
+          // Named highlight styles are scoped to this selection. Never recolor the map default.
+          const styles=(view as {highlights?:{length:number;add(style:object):unknown;find?:(fn:(style:{name:string})=>boolean)=>unknown;remove(item:unknown):void}}).highlights;
+          if (styles && styles.length<6) {
+            const name='cloud-lasso-'+(++highlightId);
+            let style:unknown;
+            try {
+              style=styles.add({name,color:'#ffe600',haloOpacity:1,fillOpacity:1});
+              style=styles.find?.(item=>item.name===name) ?? style;
+              const handle=layerView.highlight(ids,{name});
+              this.handle={remove:()=>{try {handle.remove();} finally {styles.remove(style);}}};
+              return;
+            } catch (_) { if (style) styles.remove(style); }
+          }
+          this.handle=layerView.highlight(ids);
         };
         if (revision !== this.revision) return;
         if (layerView.updating && layerView.watch && this.dependencies.readObjectIds().length) {
@@ -140,6 +156,12 @@ export class PointCloudLasso<L extends LassoLayer, V extends LassoView> {
         apply();
       }).catch(() => {});
     } catch (_) { /* Host view/layer may be destroyed before whenLayerView starts. */ }
+  }
+
+  clearHighlight():void {
+    ++this.revision;
+    this.stopHighlightWatch();
+    this.releaseHighlight();
   }
 
   /** Reusable clear invalidates pending highlight before removing its current handle. */

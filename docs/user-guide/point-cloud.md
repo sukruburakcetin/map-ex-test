@@ -96,11 +96,25 @@ This display filter combines with Ground Mode, the current area and focus. Clear
 
 ### Temporarily hide unwanted points
 
-With the GPU scene and photo renderer ready, clear any isolation, draw in either view and choose **Lasso → View → Hide selected**. Check the yellow points first. **Through** can include points behind the object. Repeat to hide additional groups. **View → Restore hidden** brings all groups back together, even after leaving and reopening Lasso. The number on the button is the total hidden.
+With the GPU scene and photo renderer ready, clear any isolation, draw in either view and choose **Lasso → View → Hide selected**. Check the yellow points first. **All** can include points behind the object. Repeat to hide additional groups. **View → Restore all** brings all groups back together, even after leaving and reopening Lasso. The number above the arrows is the total hidden.
 
-Hiding and restoring clear the current lasso and its undo history. Hidden points are excluded from rendering, picking and new lasso strokes in both views. Changing the crop, image, GPU session or isolation resets hiding. This temporary display filter leaves the original data and full-cloud exports unchanged.
+Check **Preview hidden** in **View** to see hidden points in pink in Photo and Scene. Yellow still marks selected points. Preview respects the active height and ground filters. Pink points remain excluded from picking and selection. Uncheck the box, leave View or change the hidden groups to end the preview. Preview alone preserves both histories.
 
-In **Select**, switch between **Photo** and **Scene**. You can start in either view. Scene requires an active resident GPU cloud in a 3D scene. In scene-only display the widget chooses Scene automatically. Rotate the scene, wait for movement to stop, choose **Draw in 3D**, then drag one outline. Escape cancels. **Through** (default) includes all depths. **Visible** requires a point centre inside the outline and a visible sample in the GPU depth pass before yellow highlights are painted. It works with all four operations. A sparse fence can still show background points through its gaps. Zoom, point size and camera angle affect which points are visible. If depth is unavailable, the selection stays unchanged. A stroke with no matching samples leaves the scene selection unchanged.
+To bring back part of a hidden group, choose **Photo** or **Scene** in **Select**, then open **View → Preview hidden → Restore area**. Draw around the pink points in that view. Releasing the pointer restores matching hidden points at the chosen depth. **All** includes points behind the object. Use **Esc** to cancel before releasing. A successful restore ends preview and clears the active lasso.
+
+Use **↶** and **↷** at the top of Lasso for selections, hides and restores in chronological order. Undoing **Hide selected** brings back the points and their selection. Undo again to reverse the preceding selection. A new edit discards the redo branch. Older edits expire as the history fills. **Restore all** brings back every hidden point and clears this history.
+
+The header arrows control lasso strokes separately. Changing hidden points clears the current lasso and its stroke history. Hidden points are excluded from rendering, picking and new lasso strokes in both views. Changing the crop, image, GPU session or isolation resets hiding. This temporary display filter leaves the original data and full-cloud exports unchanged.
+
+Open **Performance** to check renderer health and the point count in the current crop. **Preparing GPU** lasts until the first successful draw. **Ready** confirms that draw. **GPU buffers resident** indicates that the full cloud is available for GPU cropping. **Recovering WebGL** means the graphics context is being restored.
+
+If GPU rendering fails, **Fallback** shows the failure stage and any current blocker. In **Auto**, an eligible cloud gets one automatic retry two seconds after the replacement layer settles. **Retry GPU** lets you try immediately when eligible. Changing to **FeatureLayer** cancels a scheduled retry. Manual retry does not replenish the automatic retry allowance. If flat ground or a filter blocks the renderer, correct that condition first.
+
+When using **Auto**, opening Lasso allows the GPU renderer to finish preparing the current cloud. If an earlier session switched to the layer renderer, select **Auto** again. GPU rendering requires a supported 3D view with flat ground. While Lasso is active, the point cloud layer popup is disabled. On the layer fallback, the widget requests a yellow highlight when the map has a free named highlight slot.
+
+For photo lassos on crops of 50,000 points or more, the widget uses a local Web Worker for projection, polygon testing and depth capture when available. If the browser blocks workers or the worker fails, the same selection runs in small batches on the main thread. Starting a new stroke cancels the pending result. No cloud data is sent to a service.
+
+In **Select**, switch between **Photo** and **Scene**. You can start in either view. Scene requires an active resident GPU cloud in a 3D scene. In scene-only display the widget chooses Scene automatically. Rotate the scene, wait for movement to stop, choose **Draw in 3D**, then drag one outline. Escape cancels. **All** (default) includes all depths. **Surface** requires a point centre inside the outline and a visible sample in the GPU depth pass before yellow highlights are painted. It works with all four operations. A sparse fence can still show background points through its gaps. Zoom, point size and camera angle affect which points are visible. If depth is unavailable, the selection stays unchanged. A stroke with no matching samples leaves the scene selection unchanged.
 
 The first stroke uses **Replace**. Later strokes can replace the selection, add new points, subtract unwanted points or intersect the selection with an outline. Intersect drops offscreen samples when there is a hit. All operations share history, statistics and export across views. Scene strokes appear in History without photo outlines. Use **Photo** to continue on the image. No cloud data is deleted.
 
@@ -108,15 +122,37 @@ In a 3D scene, open **Spatial statistics** and check **Show footprint in 3D** to
 
 Open **Spatial statistics** to calculate approximate east–west and north–south spans, elevation range (highest minus lowest), horizontal footprint and sample density. The footprint is the convex hull of the selected samples projected onto a local horizontal plane. It includes gaps between groups and can overestimate coverage. Density counts all valid samples, including stacked points, per square metre. A dash means the area is below 0.01 m² or the area divided by the longer span is below 1 cm. Closing the panel stops pending calculations.
 
+### Zoom with Lasso active
+
+Use the mouse wheel or trackpad over Photo or Scene to zoom in either direction. You can zoom after arming **Draw in 3D** or a brush. If you zoom during a drag, release the pointer and start the outline again when the view settles. The unfinished stroke is discarded. Completed selections stay yellow. After zoom, a dashed contour follows the visible samples affected by each completed photo stroke. Choose **Original only** to hide these approximations.
+
+### Save or recover a local editing session
+
+With the current GPU cloud and photo renderer ready, clear isolation and open **Lasso → Session**. **Save edits** stores one snapshot per image for this widget in the current browser. It saves selected and hidden point membership, including brush and noise cleanup. The browser stores a compact mask and a fingerprint of the ordered crop. It does not save the imagery or point coordinates.
+
+Reopen the same reconstruction and crop, then choose **Restore edits**. If point positions or order differ, the widget leaves current edits untouched. Restore replaces the selection and undo history. Hidden points return as one undoable group. The saved selection is a fixed set without the original outlines or depth sliders. Camera settings, calibration and drawing preferences are outside the snapshot.
+
+**Delete saved edits** removes the local snapshot only. Saving and restoring require browser storage and Web Crypto on a secure origin such as HTTPS or localhost. Clearing site data also removes the snapshot. Export a cleaned crop for a separate file.
+
+### Export a cleaned crop
+
+With a resident GPU cloud, open **Lasso → Export → Cleaned crop**. The first count is the number of points to save. **Hidden** shows the number excluded by Hide selected or the hide brush. A yellow selection is optional. Pink preview points stay excluded. Undoing a hide or restoring points adds them back to the next export. If all points are hidden, restore some before downloading.
+
+This export includes the current crop minus explicit hide edits. Ground mode, height filters, isolation, photo source visibility, adaptive sampling and selection colours do not further reduce the file. Export before changing the crop or switching images because those actions reset hide edits. The separate full-cloud download still includes every original point.
+
+Choose **LAS** for projected WGS 84 UTM coordinates, **PLY** for local east, north and up in metres relative to the first retained point, or **CSV** and **GeoJSON** for the geographic fields below. Files use the current calibration and original colours. The name starts with `mapillary_clean_crop_` and includes the image ID and retained point count.
+
+### Export just the selection
+
 Choose **Export selection** and then **CSV** or **GeoJSON** to download the combined photo selection, including points without a scene ID. Outline visibility has no effect. Export is unavailable during temporary scene alignment previews. Changing the selection or calibration cancels an unfinished download.
 
 Coordinates use calibrated WGS 84 longitude and latitude. GeoJSON uses 2D points. Both files include nudged altitude and estimated height in metres, original RGB on a 0–255 scale, and the one-based source number and relation when available. Reconstructed heights are approximate.
 
-Use **Undo** and **Redo** to move one stroke at a time. The number beside Redo shows how many strokes you can replay. In **History**, choose **Restore** to return to an earlier selection. You can still redo later strokes until you complete a new stroke or clear the history. The outline menu defaults to **Both views**. Choose **Original only** to skip dashed contours, **Latest** to show only the newest stroke in both views, or **Hidden** to keep only the yellow selection highlights. These modes preserve individual checkbox choices and stay active after Clear until you switch modes or reload the widget. If the latest stroke is unchecked, Latest shows no outline. **Show all** appears when a stroke is unchecked and restores all listed strokes in both views.
+Use **Undo** and **Redo** to move one stroke at a time. The number beside Redo includes pending visibility edits and selection strokes. Up to 32 visibility changes are retained, subject to the row budget. Each selection history holds up to ten earlier strokes. In **History**, choose **Restore** to return to an earlier selection. You can still redo later strokes until you complete a new stroke or clear the history. The outline menu defaults to **Both views**. Choose **Original only** to skip dashed contours, **Latest** to show only the newest stroke in both views, or **Hidden** to keep only the yellow selection highlights. These modes preserve individual checkbox choices and stay active after Clear until you switch modes or reload the widget. If the latest stroke is unchecked, Latest shows no outline. **Show all** appears when a stroke is unchecked and restores all listed strokes in both views.
 
-Dashed contours approximate the points affected by a stroke in the other view. Photo strokes appear in the 3D GPU scene, and Scene strokes appear in Photo. Scene contours hide during navigation and refresh when the camera settles. They project through surfaces and do not measure a physical boundary. Add outlines new points, Subtract outlines removed points, and Replace and Intersect outline the retained hits. Nearby samples may merge. Gaps can split a stroke into several contours. Only yellow dots indicate the current selection. Allow a moment after moving the photo for contours to refresh.
+Dashed contours approximate the points affected by a stroke in either view after the camera moves. Photo strokes appear in the 3D GPU scene, and Scene strokes appear in Photo. Scene contours hide during navigation and refresh when the camera settles. They project through surfaces and do not measure a physical boundary. Add outlines new points, Subtract outlines removed points, and Replace and Intersect outline the retained hits. Nearby samples may merge. Gaps can split a stroke into several contours. Only yellow dots indicate the current selection. Contours hide during navigation and refresh after about 100 ms of stillness, plus projection time. The widget reuses the last outline for each stroke when its points, camera, view size and filters are unchanged.
 
-Open **History** to review the latest stroke and up to ten earlier strokes in the current Lasso session, newest first. Each checkbox controls the original outline and its dashed contour in the other view without changing selected points. Scene outlines remain in 3D when you switch to Photo. They hide during navigation and return only at the original camera position, orientation and view size. Yellow points show the selection across views. Earlier strokes have faint unfilled outlines. The latest stroke has a brighter outline and light fill. **Undo** removes the latest operation and restores the previous selection. **Clear** removes the entire history.
+Open **History** to review the latest stroke and up to ten earlier strokes in the current Lasso session, newest first. Each checkbox controls the original outline and its dashed contours in both views without changing selected points. Scene outlines remain in 3D when you switch to Photo. The exact polygon returns at its original camera position, orientation and view size. At other angles you see a dashed contour once movement stops. Yellow points show the selection across views. Earlier strokes have faint unfilled outlines. The latest stroke has a brighter outline and light fill. **Undo** removes the latest operation and restores the previous selection. **Clear** removes the entire history.
 
 The first stroke replaces the selection. Choose a button under **Next lasso** for later strokes. Cyan (=) replaces, green (+) adds, coral (−) subtracts and violet (∩) keeps the overlap. The dashed outline becomes solid when you finish. It marks the latest stroke, while yellow dots show the combined selection. The panel shows the previous and current counts. Choosing another button leaves the completed outline unchanged.
 
@@ -128,13 +164,29 @@ Look for yellow dots with dark outlines in the photo and GPU scene. The lightly 
 
 Draw the first shape, then choose **Next lasso**. **Replace** starts over, **Add** keeps both sets without duplicates, **Subtract** removes the new shape’s points and **Intersect** keeps only shared points. The chosen operation stays active for subsequent shapes. Only the latest outline is shown. Highlights, Selected and Statistics describe the combined result. Scene highlights include points with matching scene IDs.
 
-Depth controls refine only the latest shape. They always recompute against the selection before that shape. **Undo** steps back through up to ten completed shapes, restoring each point set with its depth adjustments. Draw another shape to use depth controls again. Clear or exit Lasso to discard the history. Changing the filtered cloud resets the combination when the selection is recalculated.
+### Choose a depth mode
+
+**All** starts with every eligible point. **Auto** looks for a supported distance group near the middle of the stroke. If none stands out, selection reports **All**. Hide and restore stop instead of editing every depth when Auto cannot find a group.
+
+**Surface** uses GPU visibility for ordinary scene strokes. For photos and pink restoration previews, it approximates the foreground by keeping points within 0.6 m of the nearest eligible sample in each 6 × 6 pixel cell. Gaps in sparse surfaces can let distant points through. **Manual** uses Near and Far distances in metres from the active camera. Check these values before painting. Changing drawing surfaces resets the next stroke to All.
+
+The coloured selector shows the mode for the next stroke. The result below shows the applied mode, kept versus eligible samples for the latest stroke, and the distance span. Tap it to open **Depth**. The Lasso header shows the combined selection. In Photo Select, changing the mode recalculates the latest editable photo outline. Brush edits and scene selections are fixed when released.
+
+In **Depth**, drag Near or Far, or focus a slider and use the arrow keys for 0.1 m steps. **Pick Depth** uses a point inside the latest photo lasso. Sliders and Pick Depth switch to **Manual**. **Reset** returns to **All**. Depth controls refine only the latest shape. They always recompute against the selection before that shape. **Undo** steps back through up to ten completed shapes, restoring each point set with its depth adjustments. Draw another shape to use depth controls again. Clear or exit Lasso to discard the history. Changing the filtered cloud resets the combination when the selection is recalculated.
+
+## Brush editing
+
+With both GPU views ready, open **Brush** and choose **Photo** or **Scene** there. Changing views stops the armed brush. Choose a selection operation or **Hide** to hide the painted points. Adjust the radius from 4 to 64 screen pixels. Press the brush button and tap or drag. Release to apply one stroke. When the brush cursor returns, paint again. **Replace** starts a fresh selection each time. After the first selection, stop the brush and choose **+ Add** in its action menu to accumulate strokes. The operation is shared with **Select**. Press **Cancel** or Esc to stop painting. Completed strokes remain individually undoable. Set **Depth** before painting. **All** includes points behind the stroke. Brush selections are fixed point sets without a depth slider.
+
+Hold the pointer down and pause for 180 ms to preview the stroke. The number counts matching points after depth filtering. Yellow shows replacement or newly added samples, coral shows points to hide or subtract, violet shows the overlap to keep, and pink shows points to restore. Replace and Intersect can also drop earlier selections outside the stroke. Dense previews draw up to 3,000 dots. Release to apply all matches or press Esc to cancel. A quick stroke skips the preview.
+
+For restoration, open **View → Preview hidden**, switch **Restore area** to **Restore brush** and paint over pink points. The preview stays active until the last hidden point is restored or you turn it off. **Restore area** still applies once. Use the Lasso header arrows to undo or redo hiding and restoration.
 
 ## Lasso statistics
 
-Draw a lasso in **Tools** and open **Statistics** for the count and minimum, average and maximum estimated heights in metres. Adjusting the depth range updates the summary. It uses selected photo points with valid heights, including points without a matching scene feature. Each point contributes equally to the average.
+Draw a lasso in **Tools** and open **Inspect** for the count and minimum, average and maximum estimated heights in metres. Adjusting the depth range updates the summary. It uses selected photo points with valid heights, including points without a matching scene feature. Each point contributes equally to the average.
 
-The expanded panel also shows the median, P5 and P95 heights, the difference P95 − P5 and the population standard deviation in metres. The median is the middle height. P5 and P95 estimate the limits of the middle 90% using linear interpolation between sorted heights. Their difference is less sensitive to extreme points than the full range. Standard deviation measures how widely heights vary around the mean. Sloped ground or several surfaces can increase it even when points are well aligned. A single point has zero spread and zero deviation. The extra statistics update shortly after you pause depth adjustments.
+Expand **Distribution** to see the median, P5 and P95 heights, the difference P95 − P5 and the population standard deviation in metres. The median is the middle height. P5 and P95 estimate the limits of the middle 90% using linear interpolation between sorted heights. Their difference is less sensitive to extreme points than the full range. Standard deviation measures how widely heights vary around the mean. Sloped ground or several surfaces can increase it even when points are well aligned. A single point has zero spread and zero deviation. The extra statistics update shortly after you pause depth adjustments.
 
 ## Inspect a point
 
@@ -233,3 +285,58 @@ To compare, orbit the same scene for eight seconds and stop for four. Run once p
 - **gpuPreparationWorker** is true when a Web Worker prepared the scene attributes and crop limits. Resident clouds with at least 50,000 points try this path. Smaller clouds and browsers that block workers use the main thread. ArcGIS projection and GPU uploads still run on the main thread. A worker can improve responsiveness during preparation even when total load time increases.
 - **gpuDraws** counts draws during the test. **gpuPreparationMs** covers module loading, coordinate conversion, buffer setup and the wait for the first GPU draw. Layer diagnostics are omitted during GPU rendering.
 - Check road markings, poles and building edges for shifts and flicker. This experimental mode uses the same corrected scene positions and ground offset as the flat FeatureLayer scene.
+
+## Review isolated points
+
+With a resident GPU cloud, clear any isolation, make a selection in Photo or Scene and open **Lasso → Noise**. Start with **Radius 0.5 m** and **Min. neighbours 1**. Choose **Scan selection** to count selected points with no other sample within half a metre in 3D.
+
+Only selected points can be flagged. Neighbours come from the full loaded cloud, including hidden points and points outside the crop. A larger radius generally flags fewer points. A higher minimum requires more nearby samples and can flag more points.
+
+**Select isolated** replaces the current selection with the flagged points for review in yellow. If all points match, the existing selection already shows them. Check wires, edges and sparse surfaces before choosing **View → Hide selected**. Lasso Undo returns to the previous selection after **Select isolated**. Use the same Undo button after hiding. Scanning alone changes nothing.
+
+## Keep a connected group
+
+With an active GPU cloud and no isolation, draw a selection in Photo or Scene. Open **Lasso → Noise → Connected** and choose **Scan selection**. Start at 0.5 m. The scan finds the largest group linked by 3D distances up to the chosen radius. A chain of links can span more than the radius. Only selected samples participate.
+
+When **Connected** or **Pick point** finds a subset, Photo and Scene show a temporary preview. Cyan marks the group to keep. Yellow marks points that will leave the selection. The count in the Lasso header and exports still reflect the original selection. Choose **Cancel**, change the radius or leave Noise to dismiss the preview. If the whole selection matches, it stays yellow.
+
+Review the matching count and choose **Keep group** to replace the yellow selection. Undo restores the original selection. Nothing is hidden or deleted. If groups tie, the first in crop order wins. Single points do not form a group. Increase the radius for sparse samples or decrease it if a thin chain joins separate objects. The largest group may be background, so check it in 3D before further edits.
+
+### Pick a specific group
+
+Choose **Lasso → Noise → Pick point** when a larger background group would win. Set **Radius**, choose **Photo** or **Scene**, then click a yellow sample. The nearest selected point within 9 screen pixels starts the search. Equal screen distances favour the point nearer the camera. Zoom in or rotate the scene before picking if objects overlap.
+
+The radius controls the maximum 3D gap between consecutive selected samples. A picked point with no linked neighbours gives a group of one. Review **Picked group** and choose **Keep group** to replace the selection. Picking alone makes no edit. Cancel or press Esc to stop picking. Undo reverses a committed change.
+
+### Browse and keep several groups
+
+When **Connected** finds multiple groups, use **‹** and **›** to browse them from largest to smallest without scanning again. The counter shows the current group number. Groups of equal size follow crop order. Single points are skipped here and remain available through **Pick point**.
+
+The current group is always included. Check **Pin** to keep it cyan while browsing other groups. The number beside Pin is the current group size. **Keep** counts all cyan points once. To exclude a pinned group, return to it, uncheck Pin and move to a different group.
+
+Choose **Keep groups** to apply the combined selection in one undoable edit. If every selected point is cyan, no edit is needed. Cancel, change the radius or leave Noise to discard the preview and pins.
+
+### Inspect the group in 3D
+
+When **Connected** or **Pick point** previews a subset, check **Isolate in 3D**. The scene frames the current group and any pinned groups. Only those cloud points are drawn, using the active cloud colors. Scene lasso outlines disappear temporarily. Photo keeps the cyan and yellow preview. Browsing another group updates the isolated points and frames them again.
+
+Uncheck **Isolate in 3D** to see the surrounding cloud with the preview still active. **Cancel** or leaving Noise restores the original selection and cloud display. The camera stays at the inspection viewpoint. Isolation makes no edit and does not affect exports. Choose **Keep group** or **Keep groups** to change the selection.
+
+### Check group measurements
+
+In **Connected** or **Pick point**, expand **Group stats** under the candidate count. For multiple groups, **Keep** shows the combined number of samples, including pinned groups. The measurements update as you browse. Close the section to save space and stop calculations.
+
+- **Mean height** averages the estimated sample heights relative to the calibrated cloud base, including the vertical adjustment. A dash means the height reference is unavailable.
+- **East–west** and **North–south** are approximate horizontal spans in metres, aligned to geographic directions. They include any gaps between groups.
+- **Elevation range** is the highest sample minus the lowest. It can differ from the physical height of an object when samples are missing or noisy.
+
+These values describe the candidate points before you commit. Opening the statistics does not change the selection, camera or export.
+
+### Measure a rotated group
+
+In **Lasso → Noise**, use **Connected** or **Pick point**, expand **Group stats** and turn on **Oriented**. The widget fits the smallest-area horizontal rectangle enclosing the candidate samples, including pinned groups. This replaces the east–west and north–south readouts until you turn it off. Height and elevation range stay unchanged.
+
+- **Length** and **Width** are the longer and shorter sides in metres.
+- **Bearing** is the long axis clockwise from geographic north, modulo 180°. A north–south fence reads 0°, an east–west fence 90°, and a northeast–southwest fence 45°. A dash means the long side is under 1 cm or the short side is at least 95% of the long side.
+
+These estimates describe the sampled footprint. An outlier or a gap between pinned groups can increase the dimensions. Missing samples may reduce them. For one structure, unpin other groups and check the preview before interpreting the measurements.

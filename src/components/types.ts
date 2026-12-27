@@ -1,5 +1,5 @@
 import type { SpriteThumbnail } from '../utils/spriteUtils';
-import type { LassoOperation, LassoHeightSummary, LassoDepthSummary, LassoDepthRange } from '../features/point-cloud/lassoProjection';
+import type { DepthChoice, DepthReport, LassoOperation, LassoHeightSummary, LassoDepthSummary, LassoDepthRange } from '../features/point-cloud/lassoProjection';
 import type { CoverageAnalysisMeter } from '../features/coverage/coverageAnalysisMeter';
 import type { CSSProperties } from 'react';
 import type { CategorySelection } from '../features/detections/categorySelection';
@@ -174,16 +174,34 @@ export interface InfoBoxProps {
   onFocusPointCloudCluster?: (key: string) => void;
   pointCloudSceneFocus?: { pending?: boolean; mode: 'photo' | 'selection' | 'cluster'; clusterKey?: string; lowHeight?: number; preview?: boolean; comparison?: import('../features/point-cloud/PointCloudMapLayer').PreviewComparison; showingOriginal?: boolean; pitchPreview?: boolean; heightPreview?: boolean; count: number };
   pointCloudLassoCount?: number;
+  depthChoice?:DepthChoice;
+  depthReport?:DepthReport;
   lassoDepth?: LassoDepthSummary;
   hasLassoDrawing?: boolean;
   onLassoOperation?: (mode:LassoOperation)=>void;
+  onUndoHide?:()=>void;
+  onRedoHide?:()=>void;
+  previewHidden?:boolean;
+  onPreviewHidden?:(enabled:boolean)=>void;
   hiddenPointCount?:number;
+  onRestoreArea?:(scene:boolean,done:(repeat?:boolean)=>void,radius?:number,action?:'restore'|'hide'|'select',continuous?:boolean)=>void | (()=>void);
   onRestoreHiddenPoints?:()=>void;
+  onEditSession?:(action:'save'|'restore'|'delete')=>Promise<void>;
+  onPickLassoSeed?:(scene:boolean,finish:(row?:number)=>void)=>void | (()=>void);
+  onScanNoise?:(radius:number,minimum:number,cancelled:()=>boolean,connected?:boolean,seedRow?:number)=>Promise<{
+    count:number;total:number;sizes?:readonly number[];
+    stats?:(indices:readonly number[]|undefined,stop:()=>boolean,oriented?:boolean)=>
+      ReturnType<typeof import('../features/point-cloud/lassoProjection').groupStats>;
+    select:(indices?:readonly number[])=>boolean;
+    preview?:(indices?:readonly number[],isolate?:boolean)=>void | (()=>void)
+  }|undefined>;
   onHideLassoPoints?:()=>void;
   onFrameLasso?: ()=>void;
   dimLasso?: boolean;
   onDimLasso?: (enabled:boolean)=>void;
   exportingLasso?: boolean;
+  cleanCropCount?:number;
+  onExportCleanCrop?:(format:'csv'|'geojson'|'ply'|'las')=>void;
   onExportLasso?: (format:'csv'|'geojson')=>void;
   sceneLasso?: boolean;
   onLassoSurface?: (scene:boolean)=>void;
@@ -205,6 +223,7 @@ export interface InfoBoxProps {
   lassoHeights?: LassoHeightSummary;
   lassoDepthPicking?: boolean;
   onToggleLassoDepthPick?: () => void;
+  onDepthChoice?:(choice:DepthChoice,apply:boolean)=>void;
   onLassoDepthChange?: (range: LassoDepthRange) => void;
   onFocusPointCloudScene?: (mode: 'photo' | 'selection') => void;
   onClearPointCloudSceneFocus?: () => void;
@@ -262,6 +281,7 @@ export interface InfoBoxProps {
   inspectPhotoHost?: HTMLElement | null;
   inspectPhotoImage?: string | null;
   changeCloudDisplay?: (patch: Partial<import('../features/point-cloud/pointCloudMapPolicy').CloudDisplay>, color?: import('../features/point-cloud/pointCloudMapPolicy').CloudColor) => void;
+  rendererHealth?:{status:string;points:number;resident:boolean;reason?:string;blocker:string;retry?:()=>void};
   cloudAuto?: boolean;
   cloudGpu?: boolean;
   changeCloudGpu?: (mode:'auto'|'layer'|'gpu')=>void;

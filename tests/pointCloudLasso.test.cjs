@@ -5,14 +5,14 @@ const fs=require('fs'),path=require('path'),test=require('node:test'),assert=req
 const compile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText;
 const fixture=JSON.parse(fs.readFileSync(__dirname+'/fixtures/pointCloudLasso.baseline.json','utf8'));
 function load(name){const m={exports:{}};new Function('module','exports',compile(fs.readFileSync(root+'/src/features/point-cloud/'+name+'.ts','utf8')))(m,m.exports);return m.exports}
-const {PointCloudLasso}=load('PointCloudLasso'),{selectLassoIndices,suggestLassoDepthRange}=load('lassoProjection');
+const {PointCloudLasso}=load('PointCloudLasso'),{selectLassoIndices,suggestLassoDepthRange,filterStrokeDepth}=load('lassoProjection');
 function methods(kind){const sf=ts.createSourceFile('widget.tsx',kind==='baseline'?fixture.source:fs.readFileSync(root+'/src/runtime/widget.tsx','utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),cl=sf.statements.find(n=>ts.isClassDeclaration(n)&&n.name.text==='Widget');return (kind==='baseline'?['clearLasso','handleLassoStart','handleLassoMove','handleLassoEnd','highlightLassoInArcGIS','pointCloudObjectIds','calculateLassoSelection']:['undoLasso','ensureLassoOwner','clearLasso','handleLassoStart','handleLassoMove','handleLassoEnd','handleLassoCancel','highlightLassoInArcGIS','pointCloudObjectIds','calculateLassoSelection']).map(name=>{const n=cl.members.find(n=>n.name?.getText(sf)===name);assert(n,name);return n.getText(sf)}).join('\n')}
-const classes={};for(const kind of ['baseline','working'])classes[kind]=new Function('PointCloudLasso','selectLassoIndices','geodeticToEnu','suggestLassoDepthRange',compile('class Harness {'+methods(kind)+'};return Harness;'));
+const classes={};for(const kind of ['baseline','working'])classes[kind]=new Function('PointCloudLasso','selectLassoIndices','geodeticToEnu','suggestLassoDepthRange','filterStrokeDepth',compile('class Harness {'+methods(kind)+'};return Harness;'));
 const identity=()=>new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}},flush=async()=>{for(let i=0;i<10;i++)await Promise.resolve()};
 const rectangle=(x=0,y=0,w=200,h=100)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
 function setup(kind,{hold=false,batched=false}={}){
- const trace=[],requests=[],enu=[],pending=[],handles=[],views=[];const toEnu=(...args)=>{enu.push(args);return[args[0]-args[3],args[1]-args[4],args[2]-args[5]]};const w=new (classes[kind](PointCloudLasso,selectLassoIndices,toEnu,suggestLassoDepthRange))();
+ const trace=[],requests=[],enu=[],pending=[],handles=[],views=[];const toEnu=(...args)=>{enu.push(args);return[args[0]-args[3],args[1]-args[4],args[2]-args[5]]};const w=new (classes[kind](PointCloudLasso,selectLassoIndices,toEnu,suggestLassoDepthRange,filterStrokeDepth))();
  const layerView={highlight(ids){const h={id:handles.length,remove(){trace.push(['removeHighlight',this.id])}};handles.push(h);trace.push(['highlight',ids.slice(),h.id]);return h}};
  function view(){const v={map:{},destroyed:false,whenLayerView(layer){const d=deferred();requests.push({...d,view:v,layer});trace.push(['whenLayerView',views.indexOf(v),layer.id]);if(!hold)d.resolve(layerView);return d.promise}};views.push(v);return v}
  const v=view();w.state={jimuMapView:{view:v},lassoPolygon:rectangle(),lassoSelectedObjectIds:[]};w._lasso=null;w._isDrawingLasso=false;w._lassoHighlightHandle=null;
@@ -641,7 +641,7 @@ test('temporary hiding accumulates, rejects stale mappings and restores both vie
  const Widget=new Function(compile('return class Widget{'+methods+'}'))();
  const w=new Widget(),view={},points=[{},{},{}],result={points:[points[2],points[0],points[1]]};
  let rows=[1],mask,focus,clears=0,stale=false;
- const node={originalIndex:i=>stale ? -1 : [1,2,0][i],hideRows:m=>{mask=m;return true},setPhotoIndices:()=>{mask=undefined}};
+ const node={originalIndex:i=>stale ? -1 : [1,2,0][i],hideRows:m=>{mask=m;return true},setPhotoIndices:()=>{mask=undefined;return true}};
  Object.assign(w,{state:{isLassoMode:true,jimuMapView:{view}},gpuSession:{view,node,resident:{result}},
    _pointCloudAcquisition:{result},_filteredPointCloudPoints:points,lassoSelections:{exportIndices:()=>rows},
    _pointCloudViewerRenderer:{ready:true,setPhotoFocus:f=>{focus=f;return true}},
@@ -653,7 +653,775 @@ test('temporary hiding accumulates, rejects stale mappings and restores both vie
  assert.equal(clears,1);assert(focus.has(points[2]));
  stale=false;w.hideLassoPoints();
  assert.deepEqual([...mask],[1,2]);assert.deepEqual(points.filter(focus.has),[points[0]]);
+ let scenePreview,photoPreview;
+ node.previewHidden=m=>{scenePreview=m;return true};
+ w._pointCloudViewerRenderer.previewHidden=v=>{photoPreview=v;return true};
+ w.forceUpdate=()=>{};
+ w.previewHiddenPoints(true);
+ assert.equal(scenePreview,mask);assert(photoPreview);
+ w.previewHiddenPoints(false);
+ assert.equal(scenePreview,undefined);assert(!photoPreview);
+ assert.equal(clears,2);assert.equal(w.gpuSession.hideHistory.past.length,2);
+ const accepted=node.hideRows;
+ node.hideRows=()=>false;
+ w.undoHide();
+ assert.equal(w.gpuSession.hideHistory.past.length,2);
+ assert.deepEqual([...mask],[1,2]);
+ node.hideRows=accepted;
+ w.undoHide();
+ assert.deepEqual([...mask],[1]);assert(focus.has(points[2]));
+ w.undoHide();
+ assert.equal(mask,undefined);assert.equal(focus,undefined);
+ w.redoHide();w.redoHide();
+ assert.deepEqual([...mask],[1,2]);assert(!focus.has(points[2]));
+ w.undoHide();rows=[1,0];w.hideLassoPoints();
+ assert.equal(w.gpuSession.hideHistory.future.length,0);
+ w.redoHide();assert.deepEqual([...mask],[1,0]);
+ w.undoHide();assert.deepEqual([...mask],[1]);
+ w._filteredPointCloudPoints=points.slice();w.redoHide();assert.deepEqual([...mask],[1]);
+ w._filteredPointCloudPoints=points;
  w.restoreHiddenPoints();
- assert.equal(clears,3);assert.equal(mask,undefined);assert.equal(focus,undefined);
+ assert.equal(w.gpuSession.hideHistory,undefined);
+ assert.equal(clears,10);assert.equal(mask,undefined);assert.equal(focus,undefined);
  assert.equal(w.gpuSession.hiddenRows,undefined);assert.equal(result.points.length,3);
+});
+
+test('indexed crossing test matches exact polygon edges including concave and crossing strokes',()=>{
+ const {lassoCrossings}=load('lassoProjection');
+ for(const polygon of [rectangle(),[[1,1],[3,7],[4,2],[8,7],[9,1]],[[1,1],[8,8],[8,1],[1,8]],[[1,1],[1,1],[5,5]]]){
+   const check=lassoCrossings(polygon);
+   const points=Array.from({length:10201},(_,i)=>({rawLon:(i%101)/50-1,rawLat:1-Math.floor(i/101)/50,alt:0}));
+   const args=[points,polygon,{reference:{},viewMatrix:identity(),projectionMatrix:identity()},10,10,(x,y,z)=>[x,y,z]];
+   assert.deepEqual(selectLassoIndices(...args,undefined,check),selectLassoIndices(...args));
+ }
+});
+
+test('fallback uses an owned yellow highlight and cleans it up without changing default style',async()=>{
+ const styles=[{name:'default',color:'cyan'}],layer={},view={map:{},highlights:{
+   length:1,add(s){styles.push(s);return this},find:f=>styles.find(f),remove:s=>styles.splice(styles.indexOf(s),1)}};
+ let chosen,removed=false;
+ const lasso=new PointCloudLasso({readTarget:()=>({layer,view}),readObjectIds:()=>[3,5],
+   whenLayerView:async()=>({highlight(ids,opts){chosen=styles.find(s=>s.name===opts.name);return {remove(){removed=true}}}})});
+ lasso.highlight();await flush();
+ assert.equal(chosen.color,'#ffe600');
+ lasso.clearHighlight();
+ assert(removed);assert.deepEqual(styles,[{name:'default',color:'cyan'}]);
+});
+
+test('photo drag paints SVG without a widget state update per move',()=>{
+ const h=setup('working'),w=h.w;
+ let path;
+ w.lassoPreviewRef={current:{setAttribute:(name,v)=>{path=v}}};
+ w.handleLassoStart(h.event(5,5));
+ const polygon=w.state.lassoPolygon;
+ w.handleLassoMove(h.event(20,30));
+ assert.equal(w.state.lassoPolygon,polygon);
+ assert.ok(path?.includes(' '));
+});
+
+test('batched photo selection preserves cross-batch IDs and cancels a superseded gesture',async()=>{
+ const api=load('lassoProjection');
+ let time=0;
+ const W=new Function('PointCloudLasso','selectLassoIndices','geodeticToEnu','suggestLassoDepthRange','lassoCrossings','performance',
+   compile('return class Widget{'+methods('working')+'}'))(PointCloudLasso,selectLassoIndices,(x,y,z)=>[x,y,z],()=>undefined,api.lassoCrossings,{now:()=>time+=10});
+ const h=setup('working'),w=new W();for(const [key,value] of Object.entries(h.w))if(!(key in w))w[key]=value;
+ const points=Array.from({length:9000},(_,i)=>({rawLon:i%4096===0?0:2,rawLat:0,alt:0}));
+ w._filteredPointCloudPoints=points;
+ w.state.isLassoMode=true;
+ w.state.lassoPolygon=rectangle();
+ const work=w.calculateLassoSelection();
+ w.state.lassoPolygon=rectangle();
+ await work;
+ assert.equal(w.lassoJob,undefined);
+ assert.equal(w._lassoDepthSnapshot,undefined);
+ const abandoned=w.calculateLassoSelection();
+ w.state.lassoPolygon=rectangle();
+ const latest=w.calculateLassoSelection();
+ const job=w.lassoJob;
+ await abandoned;
+ assert.ok(job);
+ assert.equal(w.lassoJob,job);
+ await latest;
+ assert.equal(w.lassoJob,undefined);
+
+ assert.deepEqual(w._lassoDepthSnapshot.indices,[0,4096,8192]);
+ assert.deepEqual(w._lassoDepthSnapshot.candidates.map(c=>c.index),[0,4096,8192]);
+});
+
+test('worker local coordinates match Mapillary WGS84 reference samples',()=>{
+ const {photoEnu}=load('lassoProjection');
+ for(const [ref,expected] of [
+   [[-95.34,29.75,15],[96.72552592298652,221.69749083749528,0.9953978191455377]],
+   [[179.999,87,99],[5.8417551474702005,223.38531934585865,0.9960985224785297]],
+   [[-20,-57,40],[60.775835060935876,222.72070123335806,0.9958239216169318]]
+ ]){
+   const enu=photoEnu(...ref)(ref[0]+.001,ref[1]+.002,ref[2]+1);
+   assert(enu.every((v,i)=>Math.abs(v-expected[i])<1e-7));
+ }
+});
+
+test('large lasso consumes worker results, falls back on failure and aborts on clear',async()=>{
+ const api=load('lassoProjection');
+ let worker,signal,scans=0;
+ const W=new Function('PointCloudLasso','selectLassoIndices','geodeticToEnu','suggestLassoDepthRange',
+   'lassoCrossings','Worker','workerPhotoLasso',compile('return class Widget{'+methods('working')+'}'))(
+     PointCloudLasso,selectLassoIndices,(x,y,z)=>{scans++;return [x,y,z]},()=>undefined,
+     api.lassoCrossings,class {},(...args)=>{signal=args[5];return worker()});
+ const h=setup('working'),w=new W();
+ for(const [key,value] of Object.entries(h.w))if(!(key in w))w[key]=value;
+ w._filteredPointCloudPoints=Array.from({length:50000},(_,i)=>({rawLon:i===49999?0:2,rawLat:0,alt:0}));
+ w.state.isLassoMode=true;
+ worker=async()=>Float64Array.of(49999,0,100,50);
+ await w.calculateLassoSelection();
+ const hit=w._lassoDepthSnapshot.candidates;
+ assert.equal(scans,0);assert.deepEqual(hit,[{index:49999,distance:0,x:100,y:50}]);
+ w.state.lassoPolygon=rectangle();
+ worker=async()=>undefined;
+ await w.calculateLassoSelection();
+ assert.equal(scans,50000);assert.deepEqual(w._lassoDepthSnapshot.candidates,hit);
+ w.state.lassoPolygon=rectangle();
+ worker=()=>new Promise(resolve=>signal.addEventListener('abort',()=>resolve(undefined)));
+ const pending=w.calculateLassoSelection();
+ w.clearLasso();await pending;
+ assert(signal.aborted);assert.equal(scans,50000);assert.equal(w._lassoDepthSnapshot,undefined);
+});
+
+test('contour cache follows stroke history, viewport and camera',async()=>{
+ const s=new (load('lassoProjection').LassoSelections)(),p=[{},{}];
+ let rows=0;
+ const read=(camera='A',width=200)=>s.projectContours(p,width,100,false,()=>true,(ids,add)=>{
+   rows+=ids.length;
+   ids.forEach(i=>add(20+80*i,50));
+   return true;
+ },[camera]);
+ s.combine(p,rectangle(),[0],'replace');
+ const first=await read();
+ assert.deepEqual(await read(),first);
+ assert.equal(rows,1);
+ s.combine(p,rectangle(),[1],'add');
+ const both=await read();
+ assert.equal(rows,2);
+ assert.equal(both[0].latest,false);
+ s.undo(p);
+ assert.deepEqual(await read(),first);
+ s.redo(p);
+ assert.deepEqual(await read(),both);
+ s.setAllVisible(p,false);
+ assert.deepEqual(await read(),[]);
+ s.setAllVisible(p,true);
+ await read();
+ assert.equal(rows,2);
+ await read('B');
+ await read('B',250);
+ assert.equal(rows,6);
+});
+
+test('photo contours compare camera values and invalidate on filter changes',async()=>{
+ const s=new (load('lassoProjection').LassoSelections)(),p=[{rawLon:0,rawLat:0,alt:0}];
+ s.refineScene(p,rectangle(),[0],'replace',{camera:'x',width:90,height:90,uid:'v'});
+ const proj={reference:{lng:0,lat:0,alt:0},viewMatrix:identity(),projectionMatrix:identity()};
+ let calls=0;
+ const convert=()=>{calls++;return [0,0,0]};
+ const read=()=>s.photoContours(p,proj,200,100,convert,()=>true);
+ assert.equal((await read()).length,1);
+ proj.viewMatrix=identity();
+ await read();
+ assert.equal(calls,1);
+ proj.viewMatrix[12]=0.2;
+ await read();
+ assert.equal(calls,2);
+ proj.focus=new Set();
+ assert.deepEqual(await read(),[]);
+});
+
+test('restore area projects only hidden photo rows, respects filters, cancels stale work and supports undo/redo',async()=>{
+ const source=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
+ const methods=source.slice(source.indexOf('  private hideLassoPoints ='),source.indexOf('  private clearLasso ='));
+ let finish,done=0;
+ const draw=(host,w,h,color,cb)=>{assert(['#ff3399','#ff806c','#ffe344'].includes(color));finish=cb;return ()=>{}};
+ const Widget=new Function('drawSceneStroke','selectLassoIndices','lassoCrossings','geodeticToEnu','brushProbe','filterStrokeDepth',
+   compile('return class Widget{'+methods+'}'))(draw,selectLassoIndices,load('lassoProjection').lassoCrossings,(x,y,z)=>[x,y,z],load('lassoProjection').brushProbe,filterStrokeDepth);
+ const points=[0,0,0.9,0].map((rawLon,i)=>({rawLon,rawLat:0,alt:0,sourceCluster:i}));
+ const result={points},view={},w=new Widget(),node={originalIndex:i=>i,hideRows:()=>true,previewHidden:()=>true,setPhotoIndices:()=>true};
+ const projection={reference:{lng:0,lat:0,alt:0},viewMatrix:identity(),projectionMatrix:identity(),excluded:new Set([3])};
+ Object.assign(w,{state:{isLassoMode:true,jimuMapView:{view}},gpuSession:{view,node,resident:{result}},
+   viewerContainer:{current:{parentElement:{},querySelector:()=>({clientWidth:100,clientHeight:100})}},
+   _pointCloudAcquisition:{result},_filteredPointCloudPoints:points,lassoSelections:{exportIndices:()=>[1,2,3]},
+   _pointCloudViewerRenderer:{ready:true,getProjection:()=>projection,setPhotoFocus:f=>{projection.focus=f},previewHidden:()=>true},
+   sceneLassoAvailable:()=>true,cancelFocusWait(){},clearLasso(){},redrawPhoto(){},forceUpdate(){},showToast(){},_owned:x=>x});
+ const polygon=[[40,40],[60,40],[60,60],[40,60]];
+ const hidden=()=>[...w.gpuSession.hiddenRows].sort();
+ w.hideLassoPoints();
+ w.previewHiddenPoints(true);
+ const cancel=w.startRestoreArea(false,()=>done++);
+ cancel();
+ await finish(polygon);
+ assert.deepEqual(hidden(),[1,2,3]);
+ w.startRestoreArea(false,()=>done++);
+ await finish(polygon);
+ assert.deepEqual(hidden(),[2,3]);
+ assert.equal(done,1);
+ assert.equal(w.gpuSession.previewHidden,false);
+ w.undoHide();assert.deepEqual(hidden(),[1,2,3]);
+ w.redoHide();assert.deepEqual(hidden(),[2,3]);
+ w.undoHide();w.undoHide();assert.deepEqual(hidden(),[]);
+ w.redoHide();w.redoHide();assert.deepEqual(hidden(),[2,3]);
+ w.startRestoreArea(false,()=>done++,8,'hide');
+ await finish([[50,50]]);
+ assert.deepEqual(hidden(),[0,1,2,3]);
+ w.previewHiddenPoints(true);
+ w.startRestoreArea(false,()=>done++,8,'restore');
+ await finish([[50,50]]);
+ assert.deepEqual(hidden(),[2,3]);
+ w.lassoSelections=new (load('lassoProjection').LassoSelections)();
+ w.setState=state=>Object.assign(w.state,state);
+ w.startRestoreArea(false,()=>done++,8,'select');
+ await finish([[50,50]]);
+ assert.deepEqual(w.lassoSelections.exportIndices(points,w.state.lassoPolygon),[0,1]);
+ const picks=[];
+ w.pickLassoSeed(false,row=>picks.push(row));
+ await finish([[50,50]]);
+ w.pickLassoSeed(false,row=>picks.push(row));
+ await finish([[95,50]]);
+ Object.assign(view,{container:{},width:100,height:100,camera:{toJSON:()=>({})}});
+ node.sceneHits=(_cloud,rows,_path,_visit,_restore,probe,capture)=>{
+   assert.deepEqual(rows,[0,1]);
+   capture(0,10,50,50);capture(1,2,50,50);
+   return rows;
+ };
+ w.pickLassoSeed(true,row=>picks.push(row));
+ await finish([[50,50]]);
+ const stop=w.pickLassoSeed(true,row=>picks.push(row));
+ stop();await finish([[50,50]]);
+ assert.deepEqual(picks,[0,undefined,1]);
+ assert.deepEqual(w.lassoSelections.exportIndices(points,w.state.lassoPolygon),[0,1]);
+ points[1].alt=5;
+ w.state.depthChoice={mode:'surface'};
+ w.startRestoreArea(false,()=>done++,8,'hide');
+ const previews=[],before=done;
+ const preview={current:()=>true,show:(dots,count,color)=>previews.push({dots,count,color})};
+ await finish([[50,50]],preview);
+ assert.equal(done,before);
+ assert.deepEqual(hidden(),[2,3]);
+ assert.deepEqual(previews,[{dots:[[50,50]],count:1,color:'#ff806c'}]);
+ await finish([[50,50]]);
+ assert.deepEqual(hidden(),[0,2,3]);
+ w.previewHiddenPoints(true);
+ w.state.depthChoice={mode:'manual',range:[3,7]};
+ w.startRestoreArea(false,()=>done++,8,'restore');
+ await finish([[50,50]]);
+ assert.deepEqual(hidden(),[0,2,3]);
+ w.state.depthChoice={mode:'all'};
+ const repeats=[];
+ const arm=(scene,action)=>w.startRestoreArea(scene,repeat=>repeats.push(repeat),8,action,true);
+ arm(false,'restore');
+ await finish([[50,50]]);
+ assert.deepEqual(hidden(),[2,3]);
+ assert.equal(w.gpuSession.previewHidden,true);
+ arm(false,'restore');
+ await finish([[95,50]]);
+ assert.deepEqual(hidden(),[3]);
+ assert.equal(w.gpuSession.previewHidden,true);
+ Object.assign(view,{container:{},width:100,height:100,camera:{toJSON:()=>({})}});
+ node.sceneHits=(_cloud,rows)=>rows;
+ arm(true,'restore');
+ await finish([[30,30]]);
+ assert.deepEqual(hidden(),[]);
+ assert.equal(w.gpuSession.previewHidden,false);
+ assert.deepEqual(repeats,[true,true,false]);
+ w.undoHide();assert.deepEqual(hidden(),[3]);
+ w.undoHide();assert.deepEqual(hidden(),[2,3]);
+ w.redoHide();assert.deepEqual(hidden(),[3]);
+ arm(true,'hide');
+ await finish([[50,50]]);
+ assert.deepEqual(hidden(),[0,1,2,3]);
+ assert.equal(repeats.at(-1),true);
+ arm(true,'hide');
+ await finish();
+ assert.equal(repeats.at(-1),false);
+ w.undoHide();assert.deepEqual(hidden(),[3]);
+
+ const dense=Array(222582).fill(points[0]);
+ w._filteredPointCloudPoints=dense;
+ w.gpuSession.hiddenRows=new Set();
+ let batches=0;
+ node.sceneHits=(_cloud,rows,_poly,_visit,_restore,_brush,capture)=>{
+   batches++;
+   for(const row of rows) capture(row,1,25,25);
+   return rows;
+ };
+ arm(true,'select');
+ await finish([[25,25]],preview);
+ const large=previews.at(-1);
+ assert.equal(large.count,dense.length);
+ assert(large.dots.length<=3000 && large.dots.length>0);
+ const scans=batches;
+ await finish([[25,25]]);
+ assert.equal(batches,scans);
+ assert.equal(w.lassoSelections.exportIndices(dense,w.state.lassoPolygon).length,dense.length);
+ const cancelScan=arm(true,'select');
+ const pending=finish([[25,25]],preview);
+ cancelScan();
+ await pending;
+ assert.equal(previews.at(-1),large);
+
+});
+
+test('redrawing a committed photo keeps depth pick and repeated slider refinements live',async()=>{
+ const source=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
+ const methods=source.slice(source.indexOf('  private redrawPhoto ='),source.indexOf('\n  };',source.indexOf('  private redrawPhoto ='))+5)+
+   source.slice(source.indexOf('  private handleLassoDepthPick ='),source.indexOf('  /** Bind measurement SDK'));
+ const Patch=new Function('pickLassoDepth','selectLassoIndices','geodeticToEnu','performance',compile('return class Patch{'+methods.replace('handleLassoDepthPick = async','async handleLassoDepthPick =').replace(/(redrawPhoto|handleLassoDepthPick) = (\([^)]*\)) =>/g,'$1$2')+'}'))(load('lassoProjection').pickLassoDepth,selectLassoIndices,(x,y,z)=>[x,y,z],{now:()=>time+=10});
+ let time=0;
+ const h=setup('working'),w=h.w;
+ w.redrawPhoto=Patch.prototype.redrawPhoto; w.handleLassoDepthPick=Patch.prototype.handleLassoDepthPick;
+ h.calculate();await flush();
+ const snapshot=w._lassoDepthSnapshot;
+ w.redrawPhoto();
+ assert.equal(w._lassoDepthSnapshot,snapshot);
+ const {x,y}=snapshot.candidates[0];
+ w.state.lassoDepthPicking=true;
+ w.handleLassoDepthPick({button:0,isPrimary:true,clientX:x,clientY:y,preventDefault(){},
+   currentTarget:{getBoundingClientRect:()=>({left:0,top:0,width:snapshot.width,height:snapshot.height})}});
+ await flush();
+ assert.equal(w.state.lassoDepthPicking,false);
+ await w.calculateLassoSelection([0.5,0.8]);
+ assert.equal(w.state.lassoDepth.count,2);
+ w.redrawPhoto();
+ await w.calculateLassoSelection(snapshot.bounds);
+ assert.equal(w.state.lassoDepth.count,3);
+ snapshot.zoomed=true;
+ snapshot.indices=Array(9000).fill(snapshot.indices[0]);
+ w.state.lassoDepthPicking=true;
+ const picks=[];
+ w.calculateLassoSelection=range=>picks.push(range);
+ const click=()=>w.handleLassoDepthPick({button:0,isPrimary:true,clientX:x,clientY:y,preventDefault(){},
+   currentTarget:{isConnected:true,getBoundingClientRect:()=>({left:0,top:0,width:snapshot.width,height:snapshot.height})}});
+ const stale=click();
+ assert.equal(picks.length,0);
+ w.depthPickToken=undefined;
+ await stale;
+ assert.equal(picks.length,0);
+ await Promise.all([click(),click()]);
+ assert.equal(picks.length,1);
+ w._filteredPointCloudPoints=w._filteredPointCloudPoints.slice();
+ w.redrawPhoto();
+ assert.equal(w._lassoDepthSnapshot,undefined);
+
+});
+
+test('brush covers single taps, long segments and retraced paths without filling loops',()=>{
+ const {brushProbe}=load('lassoProjection');
+ const tap=brushProbe([[20,20]],5);
+ assert(tap(23,24));assert(!tap(26,20));
+ const stroke=brushProbe([[0,0],[500,0],[500,500],[0,500],[0,0],[500,0]],8);
+ assert(stroke(250,8));assert(stroke(502,501));assert(!stroke(250,250));
+});
+
+test('photo lasso defaults to All and can refilter the same candidates without reprojection',async()=>{
+ const h=setup('working'),w=h.w;
+ w._filteredPointCloudPoints=[2,2.1,2.2,15,30,45].map(alt=>({rawLon:0,rawLat:0,alt}));
+ w._pointCloudMapLayer.objectIds=ids=>ids;
+ await w.calculateLassoSelection();
+ assert.equal(w.state.lassoSelectionCount,6);
+ const bounds=w.state.lassoDepth.bounds;
+ w._pointCloudViewerRenderer.getProjection=()=>assert.fail('unexpected projection');
+ w.state.depthChoice={mode:'auto'};
+ await w.calculateLassoSelection();
+ assert.equal(w.state.depthReport.total,6);
+ assert.equal(w.state.depthReport.count,3);
+ assert.equal(w.state.depthReport.mode,'auto');
+ w.state.depthChoice={mode:'surface'};
+ await w.calculateLassoSelection();
+ assert.equal(w.state.lassoSelectionCount,3);
+ await w.calculateLassoSelection([14,16]);
+ assert.equal(w.state.depthChoice.mode,'manual');
+ assert.equal(w.state.lassoSelectionCount,1);
+ await w.calculateLassoSelection(bounds);
+ assert.equal(w.state.depthChoice.mode,'all');
+ assert.equal(w.state.lassoSelectionCount,6);
+ assert.equal(w.state.depthReport,undefined);
+});
+
+test('depth filters preserve crop IDs, separate foreground cells and honor GPU visibility',()=>{
+ const points=[2,2.4,14,30].map((distance,i)=>({index:i+3,x:i===3?25:1,y:2,distance}));
+ const filter=(mode,mask)=>filterStrokeDepth(points,rectangle(),{mode},mask);
+ assert.deepEqual(filter('surface').indices,[3,4,6]);
+ assert.deepEqual(filter('surface',Uint8Array.of(0,0,0,0,1,0,1)).indices,[4,6]);
+ assert.deepEqual(filter('surface',new Uint8Array(7)).indices,[]);
+ assert.equal(filter('auto').report.mode,'all');
+ assert.deepEqual(filterStrokeDepth(points,rectangle(),{mode:'manual',range:[2.4,14]}).indices,[4,5]);
+});
+
+test('noise scan counts other full-cloud points in 3D and preserves crop order',async()=>{
+ const {isolatedCloudRows:scan}=load('lassoProjection');
+ const cloud=[0,0.5,4,10,10.1,10.2,NaN].map(alt=>({alt,lon:0,lat:0}));
+ const run=min=>scan(cloud,[0,1,2,3],i=>[3,2,0,6][i],0.5,min,()=>true);
+ assert.deepEqual(await run(1),[1]);
+ assert.deepEqual(await run(2),[1,2]);
+ assert.deepEqual(await run(3),[0,1,2]);
+ assert.equal(await scan(cloud,[0],()=>-1,1,1,()=>true),undefined);
+ assert.equal(await scan(cloud,[0],()=>0,1,1,()=>false),undefined);
+ const wrap=[179.999999,-179.999999].map(lon=>({lon,lat:0,alt:0}));
+ assert.deepEqual(await scan(wrap,[1],i=>i,0.5,1,()=>true),[]);
+});
+
+test('noise review is explicit, undoable and cannot apply stale scans',async()=>{
+ const api=load('lassoProjection'),source=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
+ const method=source.slice(source.indexOf('  private scanLassoNoise ='),source.indexOf('  private toggleLassoMode ='));
+ const W=new Function('isolatedCloudRows',compile('return class W{'+method+'}'))(api.isolatedCloudRows);
+ const points=[0,1,1.2,4].map(alt=>({lon:0,lat:0,alt})),result={points},polygon=rectangle();
+ const owner=new api.LassoSelections();
+ owner.combine(points,polygon,[0,1,3],'replace');
+ const w=Object.assign(new W(),{lassoSelections:owner,state:{lassoPolygon:polygon,isLassoMode:true},
+   gpuSession:{resident:{result},node:{originalIndex:i=>i}},_pointCloudAcquisition:{result},
+   _filteredPointCloudPoints:points,sceneLassoAvailable:()=>true,calculateLassoSelection(){},
+   setState(p,done){Object.assign(this.state,p);done()}});
+ const review=await w.scanLassoNoise(.5,1,()=>false);
+ assert.equal(review.count,2);
+ assert.deepEqual(owner.exportIndices(points,polygon),[0,1,3]);
+ assert(review.select());
+ assert.deepEqual(owner.exportIndices(points,w.state.lassoPolygon),[0,3]);
+ assert(!review.select());
+ w.state.lassoPolygon=owner.undo(points);
+ owner.combine(points,w.state.lassoPolygon,[],'replace');
+ assert.deepEqual(owner.exportIndices(points,w.state.lassoPolygon),[0,1,3]);
+ const linked=await w.scanLassoNoise(1.1,1,()=>false,true);
+ assert.equal(linked.count,2);
+ const previews=[];
+ const previewGroup=group=>{previews.push([...group]);return ()=>previews.pop()};
+ w.gpuSession.node.previewGroup=previewGroup;
+ w._pointCloudViewerRenderer={previewGroup};
+ const release=linked.preview();
+ assert.deepEqual(previews,[[0,1],[0,1]]);
+ assert.deepEqual(owner.exportIndices(points,polygon),[0,1,3]);
+ release();
+ assert.deepEqual(previews,[]);
+ assert.deepEqual(owner.exportIndices(points,w.state.lassoPolygon),[0,1,3]);
+ assert(linked.select());
+ assert.deepEqual(owner.exportIndices(points,w.state.lassoPolygon),[0,1]);
+ w.state.lassoPolygon=owner.undo(points);
+ owner.combine(points,w.state.lassoPolygon,[],'replace');
+ assert.deepEqual(owner.exportIndices(points,w.state.lassoPolygon),[0,1,3]);
+ const small=await w.scanLassoNoise(1.1,1,()=>false,true,3);
+ assert.equal(small.count,1);
+ assert.deepEqual(owner.exportIndices(points,w.state.lassoPolygon),[0,1,3]);
+ assert(small.select());
+ assert.deepEqual(owner.exportIndices(points,w.state.lassoPolygon),[3]);
+ w.state.lassoPolygon=owner.undo(points);
+ owner.combine(points,w.state.lassoPolygon,[],'replace');
+ const stale=await w.scanLassoNoise(1.1,1,()=>false,true,3);
+ w._filteredPointCloudPoints=points.slice();
+ assert.equal(stale.preview(),undefined);
+ assert(!stale.select());
+});
+
+test('cleaned crop downloads retain original RGB and exclude hidden rows across all four writers',async()=>{
+ const source=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
+ const methods=source.slice(source.indexOf('  private exportingSelection='),source.indexOf('  private undoLasso ='));
+ const utils=fs.readFileSync(root+'/src/utils/pointCloudUtils.ts','utf8');
+ const writers={};
+ new Function('exports',compile(utils.slice(utils.indexOf('export async function buildPointCloudPly'),utils.indexOf('type LocalCenter ='))))(writers);
+ const downloads=[];
+ const document={body:{appendChild(){}},createElement:()=>({remove(){},click(){downloads.push(this)}})};
+ const Widget=new Function('buildLassoFile','buildPointCloudPly','buildPointCloudLas','document','URL','setTimeout',
+   compile('return class Widget{'+methods+'}'))(load('csvExport').buildLassoFile,writers.buildPointCloudPly,
+   writers.buildPointCloudLas,document,{createObjectURL:b=>b,revokeObjectURL(){}},f=>f());
+ const all=[10,20,30,40].map(r=>({r,g:55,b:66,alt:r,lon:-95,lat:29}));
+ const points=[all[2],all[0],all[1]],result={points:all,imageId:'a/b'},selected=[2];
+ const session={resident:{result},node:{originalIndex:i=>[2,0,1][i]},indexedFocus:'hide',
+   hiddenRows:new Set([1]),hideHistory:{points},previewHidden:true};
+ const w=Object.assign(new Widget(),{gpuSession:session,_filteredPointCloudPoints:points,_pointCloudAcquisition:{result},
+   state:{imageId:result.imageId,isLassoMode:true,pointCloudVisible:true,lassoSelectionCount:1},
+   _cameraLat:29,_baseAlt:5,_nudgeX:0,_nudgeY:0,_nudgeZ:2,sceneLassoAvailable:()=>true,
+   lassoSelections:{exportIndices:()=>selected},setState(p){Object.assign(this.state,p)},showToast(){},_owned:x=>x,_t:x=>x});
+ for(const format of ['csv','geojson','ply','las']) {
+   await w.exportCleanCrop(format);
+   const link=downloads.pop();
+   assert.equal(link?.download,'mapillary_clean_crop_a_b_2.'+format);
+   const file=link.href;
+   if(format==='csv') assert.deepEqual((await file.text()).trim().split('\n').slice(1).map(l=>+l.split(',')[4]),[30,20]);
+   if(format==='geojson') assert.deepEqual(JSON.parse(await file.text()).features.map(f=>f.properties.altitude_m),[32,22]);
+   if(format==='ply'){
+     const bytes=Buffer.from(await file.arrayBuffer()),offset=bytes.indexOf('end_header\n')+11;
+     assert.match(bytes.subarray(0,offset).toString(),/element vertex 2/);
+     assert.deepEqual([bytes[offset+24],bytes[offset+51]],[30,20]);
+   }
+   if(format==='las'){
+     const v=new DataView(await file.arrayBuffer()),offset=v.getUint32(96,true);
+     assert.equal(v.getUint32(107,true),2);
+     assert.deepEqual([v.getUint16(offset+20,true),v.getUint16(offset+46,true)],[30*257,20*257]);
+   }
+ }
+ await w.exportLasso('csv');
+ assert.equal(downloads.pop().download,'mapillary_lasso_a_b_1.csv');
+ const pending=w.exportCleanCrop('ply');
+ session.hiddenRows=new Set([0]);
+ await pending;
+ assert.equal(downloads.length,0);
+ await w.exportCleanCrop('geojson');
+ assert.deepEqual(JSON.parse(await downloads.pop().href.text()).features.map(f=>f.properties.r),[10,20]);
+ session.hiddenRows=new Set([0,1,2]);
+ await w.exportCleanCrop('las');
+ assert.equal(downloads.length,0);
+ session.hiddenRows=new Set([1]);session.node.originalIndex=()=>-1;
+ await w.exportCleanCrop('csv');
+ assert.equal(downloads.length,0);
+ assert.equal(w.state.exportingLasso,false);
+ assert.deepEqual(all.map(p=>p.alt),[10,20,30,40]);
+});
+
+test('local edit masks reject changed geometry, row order, damaged data and stale jobs',async()=>{
+ const {cloudEditSnapshot:snapshot}=load('lassoProjection');
+ const points=Array.from({length:13},(_,i)=>({lon:1,lat:2,alt:i,sourceCluster:1,rawLon:1,rawLat:2}));
+ const read=(input,id=i=>i)=>snapshot('image',points,id,()=>true,input);
+ const saved=await read({hidden:new Set([0,4,12]),selected:[1,3,11]});
+ const restored=await read(saved.text);
+ assert.deepEqual([...restored.hidden],[0,4,12]);
+ assert.deepEqual(restored.selected,[1,3,11]);
+ assert.equal(await read(saved.text,i=>12-i),undefined);
+ points[6].alt+=1;
+ assert.equal(await read(saved.text),undefined);
+ points[6].alt-=1;
+ assert.equal(await read(JSON.stringify({...JSON.parse(saved.text),digest:'bad'})),undefined);
+ assert.equal(await read({hidden:new Set([3]),selected:[3]}),undefined);
+ assert.equal(await snapshot('image',points,i=>i,()=>false,saved.text),undefined);
+});
+
+test('session restore recovers both masks in reordered crop and leaves live edits alone on mismatch',async()=>{
+ const api=load('lassoProjection'),source=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
+ const methods=source.slice(source.indexOf('  private editSessionBusy='),source.indexOf('  private exportingSelection='));
+ const store=new Map(),win={location:{pathname:'/app'},confirm:()=>true,localStorage:{
+   getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)}};
+ const W=new Function('cloudEditSnapshot','window',compile('return class W{'+methods+'}'))(api.cloudEditSnapshot,win);
+ const points=[1,2,3].map(alt=>({lon:1,lat:2,alt})),result={imageId:'A',points:points.slice().reverse()};
+ const view={},polygon=rectangle(),owner=new api.LassoSelections();
+ owner.combine(points,polygon,[0,2],'replace');
+ let mask,focus;
+ const session={view,resident:{result},hiddenRows:new Set([1]),hideHistory:{points},
+   node:{originalIndex:i=>2-i,hideRows:m=>{mask=m;return true}}};
+ const w=Object.assign(new W(),{props:{id:'test'},state:{isLassoMode:true,imageId:'A',jimuMapView:{view},lassoPolygon:polygon},
+   _pointCloudAcquisition:{result},gpuSession:session,lassoSelections:owner,_filteredPointCloudPoints:points,
+   _pointCloudViewerRenderer:{ready:true,setPhotoFocus:f=>focus=f},sceneLassoAvailable:()=>true,
+   setState(p,cb){Object.assign(this.state,p);cb()},_owned:x=>x,showToast(){},cancelFocusWait(){},
+   clearLasso(){owner.reset()},redrawPhoto(){},calculateLassoSelection(){}});
+ await w.editSession('save');assert.equal(store.size,1);
+ owner.reset();session.hiddenRows=undefined;session.hideHistory=undefined;
+ points[0].alt=20;
+ await w.editSession('restore');assert.equal(mask,undefined);
+ points[0].alt=1;
+ await w.editSession('restore');
+ assert.deepEqual([...mask],[1]);assert(!focus.has(points[1]));assert(focus.has(points[0]));
+ assert.deepEqual(owner.exportIndices(points,w.state.lassoPolygon),[0,2]);
+ assert.deepEqual([...session.hideHistory.past[0]],[1]);
+ await w.editSession('delete');assert.equal(store.size,0);
+ assert.deepEqual([...session.hiddenRows],[1]);
+});
+
+test('zoom hides stale photo paths and preserves membership and the next stroke',()=>{
+ const s=new (load('lassoProjection').LassoSelections)(),p=[{},{}],a=rectangle(),b=rectangle();
+ s.combine(p,a,[0],'replace');
+ s.zoomPhoto();
+ assert(s.outline(p,a).hidden);
+ assert.deepEqual(s.exportIndices(p,a),[0]);
+ s.combine(p,b,[1],'add');
+ assert(!s.outline(p,b).hidden);
+ assert(!s.outline(p,b).prior);
+ assert.deepEqual(s.exportIndices(p,b),[0,1]);
+});
+
+test('camera changes reproject only displaced originals and keep separate photo and scene caches',async()=>{
+ const {LassoSelections,sceneStrokeMoved}=load('lassoProjection');
+ const s=new LassoSelections(),p=[-.6,.6].map(rawLon=>({rawLon,rawLat:0,alt:0}));
+ const a=rectangle(),b=rectangle(),pose={camera:'home',uid:'v',width:200,height:100};
+ const projection={reference:{lng:0,lat:0,alt:0},viewMatrix:identity(),projectionMatrix:identity()};
+ let photos=0,scenes=0;
+ const convert=(x,y,z)=>{photos++;return [x,y,z]};
+ const photo=()=>s.photoContours(p,projection,200,100,convert,()=>true);
+ const scene=(camera)=>s.projectContours(p,200,100,false,()=>true,(rows,add)=>{
+   scenes++;for(const i of rows)add(40+i*90,50);return true;
+ },[camera],entry=>sceneStrokeMoved(entry,camera,200,100,'v'));
+ s.combine(p,a,[0],'replace');
+ assert.equal((await photo()).length,0);
+ s.zoomPhoto();
+ assert.equal((await photo()).length,1);
+ s.refineScene(p,b,[1],'add',pose);
+ assert.equal((await scene('home')).length,1);
+ assert.equal((await scene('orbit')).length,2);
+ assert.equal((await photo()).length,2);
+ const counts=[photos,scenes];
+ await scene('orbit');await photo();
+ assert.deepEqual([photos,scenes],counts);
+ assert.equal((await scene('home')).length,1);
+ assert(sceneStrokeMoved(s.history(p).at(-1),'home',201,100,'v'));
+ s.outlineMode='latest';
+ assert.equal((await photo()).length,1);
+ s.outlineMode='original';
+ assert.deepEqual(await photo(),[]);
+ assert.deepEqual(await scene('orbit'),[]);
+ assert.deepEqual(s.exportIndices(p,b),[0,1]);
+});
+
+test('chronological undo and redo cross hide and restore boundaries without replaying projections',()=>{
+ const {LassoSelections}=load('lassoProjection');
+ const future=[],s=new LassoSelections(()=>{future.length=0}),p=[{},{},{}];
+ const a=rectangle(),b=rectangle(),hide=Uint32Array.of(0),restore=Uint32Array.of(0);
+ s.combine(p,a,[0],'replace');
+ s.crossVisibility(p,hide,'hide');
+ assert.equal(s.polygon(p),undefined);
+ s.refineScene(p,b,[1,2],'replace');
+ s.crossVisibility(p,restore,'restore');
+ const back=delta=>{future.push(delta);return s.crossVisibility(p,delta,'undo')};
+ const forward=()=>s.crossVisibility(p,future.pop(),'redo');
+ assert.equal(back(restore),b);
+ assert.deepEqual(s.combine(p,b,[],'replace'),[1,2]);
+ assert.equal(s.undo(p),undefined);
+ assert.equal(back(hide),a);
+ assert.deepEqual(s.combine(p,a,[],'replace'),[0]);
+ assert.equal(s.visibilityRedoCount(future),3);
+ s.undo(p);
+ assert.equal(s.redo(p),a);
+ forward();
+ assert.equal(s.redo(p),b);
+ assert.deepEqual(s.combine(p,b,[],'replace'),[1,2]);
+ forward();
+ assert.equal(s.polygon(p),undefined);
+ assert.equal(back(restore),b);
+ s.combine(p,rectangle(),[0],'replace');
+ assert.equal(future.length,0);
+});
+
+test('connected groups use selected links, preserve crop order and stop on cancellation',async()=>{
+ const {isolatedCloudRows:scan}=load('lassoProjection');
+ const cloud=[0,.4,.8,1.2,5,5.4,NaN].map(alt=>({lon:0,lat:0,alt}));
+ const run=(indices,radius=.5)=>scan(cloud,indices.map((_,i)=>i),i=>indices[i],radius,1,()=>true,true);
+ assert.deepEqual(await run([4,0,2,5,3,1]),[1,2,4,5]);
+ assert.deepEqual(await run([4,0,2,5,3]),[0,3]);
+ assert.deepEqual(await run([0,2,4,6]),[]);
+ assert.equal(await run([1,-1]),undefined);
+ const wrap=[179.999999,-179.999999].map(lon=>({lon,lat:0,alt:0}));
+ assert.deepEqual(await scan(wrap,[0,1],i=>i,.5,1,()=>true,true),[0,1]);
+ const dense=Array(222582).fill(cloud[0]),rows=Array.from(dense.keys());
+ let ticks=0;
+ const timer=setInterval(()=>ticks++,1);
+ try {
+   const result=await scan(dense,rows,i=>i,.5,1,()=>true,true);
+   assert.equal(result.length,rows.length);
+   assert.ok(ticks>0);
+   let current=true;
+   setTimeout(()=>{current=false},0);
+   assert.equal(await scan(dense,rows,i=>i,.5,1,()=>current,true),undefined);
+ } finally {clearInterval(timer)}
+});
+
+test('picked group follows the crop seed across reordered IDs and ignores larger groups',async()=>{
+ const {isolatedCloudRows:scan}=load('lassoProjection');
+ const cloud=[0,.3,.6,8,8.2,8.4,8.6,NaN].map(alt=>({lon:0,lat:0,alt}));
+ const rows=[0,2,3,4,5,6,7,8],ids=[2,-1,3,1,4,5,0,6,7];
+ const pick=seed=>scan(cloud,rows,i=>ids[i],.31,1,()=>true,true,seed);
+ assert.deepEqual(await pick(0),[0,3,6]);
+ assert.deepEqual(await pick(7),[2,4,5,7]);
+ assert.equal(await pick(1),undefined);
+ assert.equal(await pick(8),undefined);
+});
+
+test('connected navigation ranks once, previews pinned groups and commits one ordered undo step',async()=>{
+ const api=load('lassoProjection'),source=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
+ const method=source.slice(source.indexOf('  private scanLassoNoise ='),source.indexOf('  private toggleLassoMode ='));
+ let scans=0;
+ const W=new Function('isolatedCloudRows','groupStats',compile('return class W{'+method+'}'))((...args)=>{scans++;return api.isolatedCloudRows(...args)},api.groupStats);
+ const points=[0,10,20,.2,10.2,20.2,10.4,40].map(alt=>({lon:0,lat:0,alt}));
+ const result={points},polygon=rectangle(),all=Array.from(points.keys()),owner=new api.LassoSelections();
+ owner.combine(points,polygon,all,'replace');
+ let preview;
+ const node={originalIndex:i=>i,previewGroup:group=>{preview=group;return ()=>{preview=undefined}}};
+ const w=Object.assign(new W(),{lassoSelections:owner,state:{lassoPolygon:polygon,isLassoMode:true},
+   gpuSession:{resident:{result},node},_pointCloudAcquisition:{result},
+   _filteredPointCloudPoints:points,sceneLassoAvailable:()=>true,calculateLassoSelection(){},
+   setState(p,done){Object.assign(this.state,p);done()}});
+ const review=await w.scanLassoNoise(.3,1,()=>false,true);
+ assert.deepEqual(review.sizes,[3,2,2]);
+ w._baseAlt=10;w._nudgeZ=1;
+ const combined=await review.stats([2,0,2],()=>false);
+ assert.equal(combined.count,5);
+ const oriented=await review.stats([2,0],()=>false,true);
+ assert.equal(oriented.box.length,0);
+ assert.equal(oriented.range,combined.range);
+ assert.ok(Math.abs(combined.mean-5.16)<1e-6);
+ assert.ok(Math.abs(combined.range-10.2)<1e-6);
+ assert.equal((await review.stats([1],()=>false)).count,2);
+ assert.equal(await review.stats([1],()=>true),undefined);
+ const clear=review.preview([1]);
+ assert.deepEqual([...preview],[0,3]);
+ clear();assert.equal(preview,undefined);
+ let framed,syncs=0;
+ w.syncSceneOutlines=()=>syncs++;
+ w.frameCloud=(ids,valid)=>{framed={ids,valid}};
+ const stop=review.preview([2,0],true);
+ assert.deepEqual(framed.ids,[3,6,2,5,7]);
+ assert(framed.valid());
+ assert.deepEqual(preview,new Set([1,2,4,5,6]));
+ stop();assert(!framed.valid());assert.equal(syncs,2);
+ assert.deepEqual(owner.exportIndices(points,polygon),all);
+ assert(!review.select([]));
+ assert(review.select([2,0]));
+ assert.equal(await review.stats([1],()=>false),undefined);
+ assert.deepEqual(owner.exportIndices(points,w.state.lassoPolygon),[1,2,4,5,6]);
+ assert(!review.select([1]));
+ assert.equal(scans,1);
+ assert.equal(owner.undo(points),polygon);
+ assert.deepEqual(owner.combine(points,polygon,[],'replace'),all);
+});
+
+test('group stats agree with Inspect across the date line and cancel between chunks',async()=>{
+ const {groupStats,lassoSpatialStats}=load('lassoProjection');
+ const p=[{lon:179.99999,lat:60,alt:10},{lon:-179.99999,lat:60.00001,alt:12}];
+ const spatial=await lassoSpatialStats(p,[0,1],()=>false);
+ const {width,depth,range,count}=spatial;
+ assert.deepEqual(await groupStats(p,[0,1],15,2,()=>false),{count,width,depth,range,mean:-2});
+ assert.deepEqual(await groupStats(p,[1],NaN,2,()=>false),{count:1,width:0,depth:0,range:0,mean:undefined});
+ let checks=0;
+ assert.equal(await groupStats(p,Array(222582).fill(0),0,0,()=>++checks>1),undefined);
+});
+
+test('oriented group dimensions follow the long axis and suppress ambiguous bearings',async()=>{
+ const {groupStats}=load('lassoProjection');
+ const box=async(angle,length,width)=>{
+   const t=angle*Math.PI/180;
+   const points=[[0,0],[length,width],[0,width],[length,0],[length/2,width/2],[0,0]].map(([x,y],alt)=>({
+     lon:(x*Math.sin(t)+y*Math.cos(t))/111320,lat:(x*Math.cos(t)-y*Math.sin(t))/111320,alt
+   }));
+   const v=await groupStats(points,[0,1,2,3,4,5],1,2,()=>false,true);
+   assert.equal(v.range,5);
+   assert.equal(v.mean,3.5);
+   assert(Math.abs(v.box.length-length)<1e-6);
+   assert(Math.abs(v.box.width-width)<1e-6);
+   return v.box.bearing;
+ };
+ for(const angle of [0,30,45,90,123.45,179,210]) assert.equal(await box(angle,12,3),angle%180);
+ assert.equal(await box(70,12,0),70);
+ assert.equal(await box(15,5,4.9),undefined);
+ assert.equal(await box(45,0,0),undefined);
+});
+
+test('oriented group area agrees with exhaustive edge projections on irregular clouds',async()=>{
+ const {groupStats}=load('lassoProjection');
+ let seed=123;
+ const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/2**32)*30;
+ for(let trial=0;trial<40;trial++){
+   const xy=[[0,0],...Array.from({length:16},()=>[random(),random()])];
+   const points=xy.map(([x,y])=>({lon:x/111320,lat:y/111320,alt:0}));
+   const {box}=await groupStats(points,[...points.keys()],0,0,()=>false,true);
+   let best=Infinity;
+   for(const [x,y] of xy)for(const [u,v] of xy){
+     if(x===u && y===v)continue;
+     const t=Math.atan2(y-v,x-u);
+     const span=a=>{
+       const d=xy.map(([i,j])=>i*Math.cos(a)+j*Math.sin(a));
+       return Math.max(...d)-Math.min(...d);
+     };
+     best=Math.min(best,span(t)*span(t+Math.PI/2));
+   }
+   assert(Math.abs(box.length*box.width-best)<1e-6);
+ }
 });

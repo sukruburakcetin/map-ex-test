@@ -16,6 +16,7 @@ export interface PointCloudRendererDependencies {
   readAppearance(): PointCloudAppearance;
   readResident?(): {points: readonly PointCloudPoint[]; originalIndex(index:number):number} | undefined;
   readDisplay?(): import('./pointCloudMapPolicy').CloudDisplay;
+  projectionChanged?():void;
   readPixelRatio(): number;
   readOpaquePass(): number;
   groundHeightMeters: number;
@@ -36,6 +37,7 @@ interface PointCloudRendererCallbacks {
   render(context: PointCloudGL, viewMatrix: number[] | Float32Array, projectionMatrix: number[] | Float32Array): void;
 }
 interface PointCloudRendererState extends PointCloudRendererCallbacks {
+  retire(): void;
   _gl: PointCloudGL | null;
   _program: WebGLProgram | null;
   _hoverPositions?: Float32Array;
@@ -48,6 +50,7 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
   _lassoBuffer: WebGLBuffer | null;
   _vertexCount: number;
   _heightMask?: (alt: number) => boolean;
+  _previewHidden?:boolean;
   _focus?: Pick<ReadonlySet<PointCloudPoint>,'has'>;
   _excluded?: ReadonlySet<number>;
   _photoSource?: number;
@@ -68,6 +71,7 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
   _aLassoLoc: number;
   _lastViewMatrix: Float32Array | null;
   _lastProjMatrix: Float32Array | null;
+  previewGroup(group:ReadonlySet<number>):void | (()=>void);
   updateLasso(indices: number[]): void;
   updateColors(modeOnly?: boolean): void;
   updatePoints(points: PointCloudPoint[]): void;
@@ -185,6 +189,7 @@ export class PointCloudViewerRenderer {
   prepareReplacement(firstFrame: () => void) {
     const r = this.renderer;
     if (!r) return;
+    r._previewHidden=false;
     r._focus = undefined;
     r._excluded = undefined;
     r._offset = undefined;
@@ -196,8 +201,19 @@ export class PointCloudViewerRenderer {
   setPhotoFocus(points?: Pick<ReadonlySet<PointCloudPoint>,'has'>): boolean {
     const r = this.renderer;
     if (!this.active || !r || r._focus === points) return false;
+    r._previewHidden=false;
     r._focus = points;
     r.updateColors();
+    return true;
+  }
+
+  previewHidden(enabled:boolean) {
+    const r=this.renderer;
+    if (!this.active || !r || !r._focus) return false;
+    if (!!r._previewHidden!==enabled) {
+      r._previewHidden=enabled;
+      r.updateColors();
+    }
     return true;
   }
 
@@ -350,6 +366,8 @@ export class PointCloudViewerRenderer {
   /** Re-read current color/ground/calibration inputs and upload the same RGBA policy. */
   updateColors(modeOnly = false): void { this.renderer?.updateColors(modeOnly); }
 
+  previewGroup(group:ReadonlySet<number>) { return this.renderer?.previewGroup(group); }
+
   /** Upload lasso flags indexed into the filtered viewer point array, not ObjectIDs. */
   updateLasso(indices: number[]): void { this.renderer?.updateLasso(indices); }
 
@@ -379,6 +397,7 @@ export class PointCloudViewerRenderer {
       this.viewer = viewer; this.renderer = renderer; this.active = true;
       return true;
     } catch (error) {
+      renderer.retire();
       this.dependencies.warn('Could not attach point cloud viewer renderer:', error);
       return false;
     }
@@ -390,9 +409,14 @@ export class PointCloudViewerRenderer {
    */
   detach(): void {
     if (!this.viewer || !this.active) return;
-    try { this.viewer.removeCustomRenderer('point-cloud-renderer'); }
+    const renderer=this.renderer;
+    this.active=false;
+    this.renderer=null;
+    const viewer=this.viewer;
+    this.viewer=null;
+    try { viewer.removeCustomRenderer('point-cloud-renderer'); }
     catch (error) { this.dependencies.warn('Could not remove point cloud viewer renderer:', error); }
-    this.active = false; this.viewer = null;
+    finally { renderer?.retire(); }
   }
 
   /** Build the original shaders and SDK callbacks without changing GL math/order.
@@ -413,7 +437,10 @@ export class PointCloudViewerRenderer {
 
             void main(void) {
                 gl_Position = uProjectionMatrix * uViewMatrix * uModelMatrix * vec4(aPosition, 1.0);
-                if (uIsHighlightDraw < 0.0) {
+                if (uIsHighlightDraw > 2.5) {
+                    gl_PointSize = uIsHighlightDraw - 3.0;
+                    vIsHighlight = -2.0;
+                } else if (uIsHighlightDraw < 0.0) {
                     gl_PointSize = -uIsHighlightDraw;
                     vIsHighlight = -1.0;
                 } else if (uIsHighlightDraw > 0.5) {
@@ -447,7 +474,7 @@ export class PointCloudViewerRenderer {
                 if (dist > 0.5) discard;
 
                 if (vIsHighlight < 0.0) {
-                    gl_FragColor = vec4(dist > 0.36 ? vec3(0.07,0.09,0.10) : vec3(1.0,0.902,0.0),1.0);
+                    gl_FragColor = vec4(dist > 0.36 ? vec3(0.07,0.09,0.10) : vIsHighlight < -1.5 ? vec3(0.0,1.0,1.0) : vec3(1.0,0.902,0.0),1.0);
                 } else if (vIsHighlight > 0.5) {
                     // Open space around the center dot keeps the hovered detail visible.
                     if (dist > 0.48 || (dist > 0.16 && dist < 0.31)) discard;
@@ -473,6 +500,7 @@ export class PointCloudViewerRenderer {
     // The selected source establishes the camera altitude. All points are already
     // geodetic and use the same ENU origin, including points without a source ID.
     const photoDelta = (offset: PhotoOffset | undefined) => offset?.shift ?? 0;
+    let retired=false;
     let byteColors = false;
     // Only explicit palette switches may reuse the previous upload. All other
     // refreshes (including in-place point changes) invalidate the alternate.
@@ -483,7 +511,8 @@ export class PointCloudViewerRenderer {
     let elements: WebGLBuffer | null = null;
     let selectedBuffer: WebGLBuffer | null = null;
     let selected: number[] = [], dirtySelection = false;
-    let pages: {base:number;start:number;count:number}[] = [];
+    let groupPreview:ReadonlySet<number>|undefined;
+    let pages: {base:number;start:number;count:number;candidate:boolean}[] = [];
 
     // Mapillary shares the current VAO. Its element binding belongs to the host.
     const withElements = (gl:PointCloudGL, action:()=>void) => {
@@ -543,6 +572,12 @@ export class PointCloudViewerRenderer {
       }
       return positions;
     };
+    let previousFilters:unknown[]=[];
+    const changed=(old:Float32Array|null,next:number[]|Float32Array)=>{
+      if (!old || old.length!==next.length) return true;
+      for (let i=0;i<old.length;i++) if (old[i]!==Math.fround(next[i])) return true;
+      return false;
+    };
     const renderer: PointCloudRendererState = {
       id: "point-cloud-renderer",
       renderPass: dependencies.readOpaquePass(),
@@ -575,7 +610,18 @@ export class PointCloudViewerRenderer {
       /** Upload 0/1 lasso flags in the current point-index space.
        * Only shaders with an active selection attribute need a flag buffer.
        */
+      previewGroup(group) {
+        if (!selected.length) return;
+        groupPreview=group;
+        dirtySelection=true;
+        return ()=>{
+          if (groupPreview!==group) return;
+          groupPreview=undefined;
+          dirtySelection=true;
+        };
+      },
       updateLasso(indices: number[]) {
+        groupPreview=undefined;
         const gl = this._gl;
         if (!this._lassoBuffer) {
           selected=indices.filter(i=>Number.isInteger(i) && i>=0 && i<this._vertexCount);
@@ -625,9 +671,12 @@ export class PointCloudViewerRenderer {
           alternate = undefined;
         }
         activeMode = cacheable ? mode : undefined;
+        const filters=[filter,this._excluded,this._focus,this._photoSource,this._modelMatrix[14]];
+        const filterChanged=filters.some((value,i)=>value!==previousFilters[i]);
+        previousFilters=filters;
         activeFilter = filter;
         // Match the stored scene attribute exactly, independently of photo camera correction.
-        this._heightMask = range ? (alt: number) => {
+        if (filterChanged) this._heightMask = range ? (alt: number) => {
           const height = Number((alt - base + nudgeZ).toFixed(2));
           return (range[0] != null && height < range[0]) || (range[1] != null && height > range[1]);
         } : undefined;
@@ -646,11 +695,14 @@ export class PointCloudViewerRenderer {
           const relH = p.alt - base + nudgeZ;
 
           // Alpha flag: 255 = visible, 0 = hidden (Ground Mode)
-          const hidden = this._heightMask?.(p.alt) || this._excluded?.has(p.sourceCluster ?? -1) || (this._focus && !this._focus.has(p)) || this._photoSource !== undefined && p.sourceCluster !== this._photoSource;
+          const masked=this._focus && !this._focus.has(p);
+          const preview=masked && this._previewHidden;
+          const hidden = this._heightMask?.(p.alt) || this._excluded?.has(p.sourceCluster ?? -1) || (masked && !preview) || this._photoSource !== undefined && p.sourceCluster !== this._photoSource;
           const a = hidden || (isGroundMode && relH >= limit) ? 0 : 255;
 
           let r: number, g: number, b: number;
-          if (appearance.colorFor) {
+          if (preview) { r=255; g=51; b=153; }
+          else if (appearance.colorFor) {
             const c = appearance.colorFor(p);
             r = c[0];
             g = c[1];
@@ -702,6 +754,7 @@ export class PointCloudViewerRenderer {
         gl.bindBuffer(gl.ARRAY_BUFFER, this._colorBuffer);
         byteColors = packed;
         gl.bufferData(gl.ARRAY_BUFFER, colors, gl.DYNAMIC_DRAW);
+        if (filterChanged) dependencies.projectionChanged?.();
       },
 
       /** Reuse resident attributes for a crop, or rebuild compact buffers when required. */
@@ -711,7 +764,7 @@ export class PointCloudViewerRenderer {
 
         if (this._selectedIndex>=0 && this._points[this._selectedIndex]!==filteredPoints[this._selectedIndex])
           this._selectedIndex=-1;
-        selected=[];
+        selected=[];groupPreview=undefined;
         this._points = filteredPoints;
         this._vertexCount = filteredPoints.length;
 
@@ -767,6 +820,8 @@ export class PointCloudViewerRenderer {
 
       /** SDK attachment callback: compile the existing shaders and allocate buffers in original order. */
       onAdd(viewer: unknown, reference: PointCloudReference, context: PointCloudGL) {
+        if (retired) return;
+        if (this._gl) this.onRemove(viewer,this._gl);
         const gl = context;
         alternate = undefined;
         activeMode = undefined;
@@ -834,7 +889,9 @@ export class PointCloudViewerRenderer {
 
       /** SDK reference change: rebuild positions/highlight in the new ENU origin without reordering points. */
       onReference(viewer: unknown, reference: PointCloudReference) {
+        if (retired) return;
         this._currentReference = reference;
+        dependencies.projectionChanged?.();
         const gl = this._gl;
         if (!gl || !this._positionBuffer) return;
 
@@ -847,12 +904,28 @@ export class PointCloudViewerRenderer {
         this.updatePinnedBuffer();
       },
 
-      /** SDK removal callback: retain the original GL deletion list and invalidate the live context. */
+      // Terminal registration cleanup. SDK context changes alone retain the cloud for re-add.
+      retire() {
+        retired=true;
+        if (this._gl) this.onRemove(null,this._gl);
+        this._points=[];
+        this._vertexCount=0;
+        this._firstFrame=undefined;
+        this._pinnedPoint=null;
+        this._focus=undefined;
+        this._excluded=undefined;
+        this._heightMask=undefined;
+        selected=[];groupPreview=undefined;
+        previousFilters=[];
+      },
+
       onRemove(viewer: unknown, context: PointCloudGL) {
         const gl = context;
+        if (this._gl!==context) return;
         if (selectedBuffer) gl.deleteBuffer(selectedBuffer);
         selectedBuffer=null;
         dirtySelection=true;
+        pages=[];
         if (elements) gl.deleteBuffer(elements);
         elements=null;
         full=undefined;
@@ -869,15 +942,25 @@ export class PointCloudViewerRenderer {
         if (this._colorBuffer) gl.deleteBuffer(this._colorBuffer);
         if (this._lassoBuffer) gl.deleteBuffer(this._lassoBuffer);
         this._lassoBuffer = null;
+        this._positionBuffer=this._highlightBuffer=this._colorBuffer=null;
+        this._uViewMatrixLoc=this._uProjectionMatrixLoc=this._uModelMatrixLoc=null;
+        this._uIsHighlightDrawLoc=this._uPixelRatioLoc=null;
+        this._currentReference=null;
+        this._lastViewMatrix=this._lastProjMatrix=null;
         this._gl = null;
         this._program = null;
       },
 
       /** Snapshot camera matrices and draw points/highlight with the original depth and attribute order. */
       render(context: PointCloudGL, viewMatrix: number[] | Float32Array, projectionMatrix: number[] | Float32Array) {
+        if (this._gl!==context) return;
         // [4.5.0 Update] Intercept and cache matrices for the outside Raycaster
-        this._lastViewMatrix = new Float32Array(viewMatrix);
-        this._lastProjMatrix = new Float32Array(projectionMatrix);
+        const moved=changed(this._lastViewMatrix,viewMatrix);
+        const zoomed=changed(this._lastProjMatrix,projectionMatrix);
+        // Keep previous snapshots immutable for in-flight selections.
+        if (moved) this._lastViewMatrix = new Float32Array(viewMatrix);
+        if (zoomed) this._lastProjMatrix = new Float32Array(projectionMatrix);
+        if (moved || zoomed) dependencies.projectionChanged?.();
         if (this._firstFrame && this._vertexCount) {
           const run = this._firstFrame;
           this._firstFrame = undefined;
@@ -957,24 +1040,34 @@ export class PointCloudViewerRenderer {
             try {
               if (dirtySelection) {
                 // WebGL 1 need not expose 32-bit indices. Rebase batches at 64K boundaries.
-                const ids=Uint32Array.from(selected,i=>this._photoIndices?.[i] ?? i);
-                const wide=(full?.length ?? this._vertexCount)>65535;
-                if (wide) ids.sort();
-                pages=[];
-                for (let start=0;start<ids.length;) {
-                  const base=Math.floor(ids[start]/65536)*65536;
-                  let end=start+1;
-                  while (end<ids.length && ids[end]<base+65536) end++;
-                  pages.push({base,start,count:end-start});
-                  start=end;
+                const ids=new Uint32Array(selected.length);
+                let split=0,end=ids.length;
+                for (const row of selected) {
+                  const id=this._photoIndices?.[row] ?? row;
+                  if (groupPreview?.has(row)) ids[--end]=id;
+                  else ids[split++]=id;
                 }
+                pages=[];
+                const partition=(start:number,limit:number,candidate:boolean)=>{
+                  if ((full?.length ?? this._vertexCount)>65535) ids.subarray(start,limit).sort();
+                  while (start<limit) {
+                    const base=Math.floor(ids[start]/65536)*65536;
+                    let stop=start+1;
+                    while (stop<limit && ids[stop]<base+65536) stop++;
+                    pages.push({base,start,count:stop-start,candidate});
+                    start=stop;
+                  }
+                };
+                partition(0,split,false);
+                partition(split,ids.length,true);
                 gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(ids),gl.DYNAMIC_DRAW);
                 dirtySelection=false;
               }
               const diameter=Math.max(3,10-2.25*Math.log10(Math.max(1,selected.length/10)));
               gl.uniform1f(this._uIsHighlightDrawLoc,-diameter*this._pixelRatio);
               for (const page of pages) {
-                if (page.base) bindPage(page.base);
+                if (page.candidate) gl.uniform1f(this._uIsHighlightDrawLoc,3+diameter*this._pixelRatio);
+                if (page.base || page.candidate) bindPage(page.base);
                 gl.drawElements(gl.POINTS,page.count,gl.UNSIGNED_SHORT,page.start*2);
               }
             } finally {

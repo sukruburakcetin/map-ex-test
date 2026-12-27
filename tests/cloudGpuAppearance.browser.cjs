@@ -29,6 +29,26 @@ const photoCode = ts.transpileModule(
       const host=document.createElement('div');
       host.style.cssText='position:absolute;left:20px;top:40px;width:200px;height:100px';
       document.body.appendChild(host);
+      const canvas=document.createElement('canvas');
+      canvas.style.cssText='width:100%;height:100%';
+      host.appendChild(canvas);
+      window.photoLasso=()=>{
+        const viewer=document.createElement('div');
+        viewer.style.cssText='position:absolute;inset:0';
+        host.appendChild(viewer);viewer.appendChild(canvas);
+        const overlay=document.createElementNS('http://www.w3.org/2000/svg','svg');
+        overlay.style.cssText='position:absolute;inset:0;width:100%;height:100%';
+        host.appendChild(overlay);
+        window.photoEvents=[];
+        overlay.onpointerdown=e=>{window.photoEvents.push('start');overlay.setPointerCapture(e.pointerId)};
+        overlay.onpointerup=()=>window.photoEvents.push('end');
+        window.detachPhoto=api.bindCloudDrawing(viewer,overlay,()=>window.photoEvents.push('zoom'));
+      };
+      window.zoom=[];
+      canvas.onwheel=e=>{window.zoom.push([e.deltaY,e.isTrusted]);e.preventDefault()};
+      window.brush=()=>api.drawSceneStroke(host,100,50,'red',(p,preview)=>{
+        if (preview) preview.show(p,42,'yellow'); else window.strokes.push(p);
+      },8,undefined,true);
       window.strokes=[];
       window.arm=()=>api.drawSceneStroke(host,100,50,'red',p=>window.strokes.push(p));
       window.arm();
@@ -43,7 +63,77 @@ const photoCode = ts.transpileModule(
     if (!await page.evaluate(()=>!document.querySelector('svg') && window.strokes.length===2 &&
         window.strokes[0][0].join()==='10,10' && window.strokes[0][2].join()==='50,30' && !window.strokes[1]))
       throw Error('Scene stroke scale or cleanup');
+    await page.evaluate(()=>{window.brush()});
+    await page.mouse.move(40,60);
+    await page.mouse.down();
+    await page.waitForFunction(()=>document.querySelector('svg text')?.textContent==='42');
+    if (!await page.evaluate(()=>window.strokes.length===2 && document.querySelectorAll('svg g path').length===2))
+      throw Error('Preview committed or missing dots');
+    await page.mouse.up();
+    if (!await page.evaluate(()=>!document.querySelector('svg') && window.strokes[2]?.length===1))
+      throw Error('Single dab brush');
+    await page.evaluate(()=>{window.arm()});
+    await page.mouse.wheel(0,-100);
+    await page.waitForFunction(()=>window.zoom.length===1);
+    await page.mouse.down();
+    await page.mouse.move(120,60);
+    await page.mouse.wheel(0,100);
+    await page.waitForFunction(()=>window.zoom.length===2);
+    await page.mouse.up();
+    if (!await page.evaluate(()=>document.querySelector('svg') && window.strokes.length===3 &&
+        window.zoom.every((v,i)=>v[1] && v[0]===(i?100:-100)))) throw Error('Native wheel forwarding');
+    await page.mouse.down();
+    await page.mouse.move(140,80);
+    await page.mouse.move(100,90);
+    await page.mouse.up();
+    if (!await page.evaluate(()=>window.strokes[3]?.length===3)) throw Error('Drawing after zoom');
+    await page.evaluate(()=>{window.brush()});
+    await page.mouse.down();
+    await page.waitForSelector('svg text');
+    await page.mouse.move(60,70);
+    if (await page.locator('svg text').count()) throw Error('Stale brush preview');
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    if (!await page.evaluate(()=>!document.querySelector('svg') && !window.strokes[4]))
+      throw Error('Cancelled preview');
+    await page.evaluate(()=>window.photoLasso());
+    await page.mouse.wheel(0,-80);
+    await page.waitForFunction(()=>window.zoom.length===3);
+    await page.mouse.click(80,80);
+    const events=await page.evaluate(()=>{window.detachPhoto();return window.photoEvents.join()});
+    if (events!=='zoom,start,end') throw Error('Photo drawing after wheel: '+events);
     await page.evaluate(()=>document.body.replaceChildren());
+    console.log(await page.evaluate(async code=>{
+      const api={};new Function('exports',code)(api);
+      const points=Array.from({length:222582},(_,i)=>({sourceCluster:i%5,
+        rawLon:-95.34+(i%501-250)*.000003,rawLat:29.75+(Math.floor(i/501)-220)*.000003,alt:13+i%11}));
+      const reference={lng:-95.34,lat:29.75,alt:15};
+      const matrix=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
+      const camera=matrix.slice();camera[0]=.01;camera[5]=.01;camera[11]=.01;
+      const projection={reference,viewMatrix:matrix,projectionMatrix:camera,offset:{source:1,shift:1.25},
+        heightMask:h=>h>20,excluded:new Set([2]),focus:{has:p=>p.alt!==14}};
+      const polygon=[[100,100],[740,150],[350,310],[700,480],[60,510]];
+      const args=[points,polygon,projection,800,600];
+      const expected=[];
+      api.selectLassoIndices(...args,api.photoEnu(reference.lng,reference.lat,reference.alt),
+        (row,depth,x,y)=>expected.push(row,depth,x,y));
+      let ticks=0;
+      const timer=setInterval(()=>ticks++,1);
+      const run=(signal=new AbortController().signal)=>api.workerPhotoLasso(...args,signal,()=>true);
+      const result=await run();clearInterval(timer);
+      if (!ticks || !result || result.length!==expected.length || !result.length ||
+          result.some((v,i)=>Math.abs(v-expected[i])>1e-9)) throw Error('Photo worker mismatch');
+      const Native=window.Worker;
+      try {
+        window.Worker=class {constructor(){throw Error('Blocked')}};
+        if (await run()!==undefined) throw Error('Worker fallback');
+        let stopped=false;
+        const controller=new AbortController();
+        window.Worker=class {postMessage(){controller.abort()} terminate(){stopped=true}};
+        if (await run(controller.signal)!==undefined || !stopped) throw Error('Photo worker cancellation');
+      } finally {window.Worker=Native}
+      return {photoWorkerHits:result.length/4,uiTicks:ticks};
+    },strokeCode));
     page.on('console', (m) => {
       if (m.type() === 'error') console.error(m.text());
     });
@@ -461,6 +551,32 @@ const photoCode = ts.transpileModule(
         trial.setAppearance('rgb',50);
         frame();
         if (!yellow(70) || trial.clipStats().selectionUploads!==1) throw Error('Lasso reuse');
+        trial.setSelection([2,4]);
+        const cancelGroup=trial.previewGroup(new Set([1]));
+        frame();
+        const cyan=new Uint8Array(4);
+        gl.readPixels(70,50,1,1,gl.RGBA,gl.UNSIGNED_BYTE,cyan);
+        if (!yellow(30) || cyan.join()!=='0,255,255,255') throw Error('Group preview '+cyan);
+        const groupUploads=trial.clipStats().selectionUploads;
+        frame();
+        if (trial.clipStats().selectionUploads!==groupUploads) throw Error('Group upload repeated');
+        cancelGroup();
+        frame();
+        if (!yellow(30) || !yellow(70)) throw Error('Group cancel');
+        const releaseFirst=trial.previewGroup(new Set([1]),true);
+        frame();
+        if (!trial.groupIsolated || lit()!=='70' || yellow(70) || trial.clipStats().submittedPoints!==1) throw Error('Isolated draw '+lit());
+        const isolatedUploads=trial.clipStats().indexUploads;
+        const groupPick=trial.pick(30,50,3);
+        frame();
+        if (await groupPick!==-1 || trial.clipStats().indexUploads!==isolatedUploads) throw Error('Isolated pick or upload');
+        const releaseSecond=trial.previewGroup(new Set([0]),true);
+        releaseFirst();
+        frame();
+        if (lit()!=='30') throw Error('Superseded isolation '+lit());
+        releaseSecond();
+        frame();
+        if (trial.groupIsolated || !yellow(30) || !yellow(70)) throw Error('Restored selection');
         trial.setSelection([2]);
         frame();
         if (!yellow(30) || yellow(70)) throw Error('Lasso refinement');
@@ -592,6 +708,11 @@ const photoCode = ts.transpileModule(
         const cropRows=spatial.sceneRows(stroke);
         if (!cropRows || spatial.sceneHits(cloudData,cropRows,stroke).join()!=='8192')
           throw Error('Lasso lost cropped point identity');
+        const depthHits=[];
+        spatial.sceneHits(cloudData,cropRows,stroke,undefined,false,undefined,
+          (row,distance,x,y)=>depthHits.push({row,distance,x,y}));
+        if (depthHits.length!==1 || depthHits[0].row!==8192 || !Number.isFinite(depthHits[0].distance) ||
+            Math.abs(depthHits[0].x-70)>1 || Math.abs(depthHits[0].y-50)>1) throw Error('Scene depth capture');
         const croppedMask=spatial.visibleMask(stroke,()=>true);
         frame();
         const mask=await croppedMask;
@@ -620,6 +741,25 @@ const photoCode = ts.transpileModule(
         frame();
         if (await hiddenPick!==-1 || lit()!=="50" || spatial.sceneHits(cloudData,cropRows,stroke).length ||
             spatial.clipStats().submittedPoints!==16383) throw Error("Hidden point still eligible");
+        const dab=(x,y)=>Math.hypot(x-70,y-50)<4;
+        if (spatial.sceneHits(cloudData,cropRows,[[70,50]],undefined,false,dab).length)
+          throw Error('Brush hit hidden points');
+        if (!spatial.previewHidden(new Set([8192]))) throw Error('Preview unavailable');
+        const previewPick=spatial.pick(70,50,3,true);
+        frame();
+        const pink=new Uint8Array(4);
+        gl.readPixels(70,50,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pink);
+        if (await previewPick!==-1 || pink.join()!=='255,51,153,255' ||
+            spatial.sceneHits(cloudData,cropRows,stroke).length) throw Error('Preview mismatch '+pink);
+        if (spatial.sceneHits(cloudData,cropRows,stroke,undefined,true)?.join()!=='8192')
+          throw Error('Restore must match only the pink crop row');
+        if (spatial.sceneHits(cloudData,cropRows,[[70,50]],undefined,true,dab)?.join()!=='8192')
+          throw Error('Restore brush missed hidden points');
+        spatial.previewHidden();
+        if (spatial.sceneHits(cloudData,cropRows,stroke,undefined,true)?.length)
+          throw Error('Restore allowed outside preview');
+        frame();
+        if (lit()!=='50') throw Error('Preview did not end');
         spatial.hideRows(new Set(Array.from({length:16384},(_,i)=>i)));
         frame();
         if (lit()!=="" || spatial.clipStats().submittedPoints!==0) throw Error("Hide all leaked");
@@ -776,6 +916,13 @@ const photoCode = ts.transpileModule(
         if (owner.photoHover(16.5,16.5,33,33,2)!==-1) throw Error('Hidden hover');
         crop([1,0],4);
         owner.updateLasso([1]);
+        verify(32,[255,230,0,255]);
+        const releaseGroup=owner.previewGroup(new Set([1]));
+        verify(32,[0,255,255,255]);
+        const groupTransfers=transfers;
+        verify(32,[0,255,255,255]);
+        if (transfers!==groupTransfers) throw Error('Repeated photo preview upload');
+        releaseGroup();
         verify(32,[255,230,0,255]);
         if (owner.photoHover(16.5,16.5,33,33,2)!==1 || conversions!==2) throw Error('Crop identity');
         if (gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING)!==host) throw Error('Draw binding');

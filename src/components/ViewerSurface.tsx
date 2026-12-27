@@ -16,6 +16,8 @@ export interface ViewerSurfaceProps {
   noImageMessageVisible: boolean;
   loading: React.ComponentProps<typeof ImageryLoading>;
   lasso: {
+    drawingRef?: React.Ref<SVGSVGElement>;
+    previewRef?:React.Ref<SVGPolygonElement>;
     contours?: React.Ref<SVGSVGElement>;
     active: boolean;
     outline?: string;
@@ -51,6 +53,7 @@ export function ViewerSurface({
         style={styles.contours}/>}
       {lasso.active && (
         <svg
+          ref={lasso.drawingRef}
           style={styles.lasso}
           onPointerDown={lasso.onStart}
           onPointerMove={lasso.onMove}
@@ -64,10 +67,11 @@ export function ViewerSurface({
               filter="drop-shadow(0 0 1px #00181c)"/>)}
           {!lasso.hidden && lasso.polygon.length > 0 && (
             <polygon
+              ref={lasso.completed ? undefined : lasso.previewRef}
               points={lasso.polygon.map((p) => `${p[0]},${p[1]}`).join(" ")}
               fill={lasso.outline ?? "cyan"} fillOpacity={0.05}
               stroke={lasso.outline ?? "cyan"} strokeLinejoin="round"
-              strokeWidth="2" filter="drop-shadow(0 0 1px #00181c)"
+              strokeWidth="2" filter={lasso.completed ? "drop-shadow(0 0 1px #00181c)" : undefined}
               strokeDasharray={lasso.completed ? undefined : "4 2"}
             />
           )}

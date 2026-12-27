@@ -1,4 +1,4 @@
-import type { LassoOperation, LassoHeightSummary, LassoDepthSummary } from '../features/point-cloud/lassoProjection';
+import type { DepthChoice, DepthReport, LassoOperation, LassoHeightSummary, LassoDepthSummary } from '../features/point-cloud/lassoProjection';
 import type { CoverageAnalysisMeter } from '../features/coverage/coverageAnalysisMeter';
 import type {
   CategoryDisplayMode,
@@ -240,6 +240,8 @@ export interface WidgetState {
   /** Toggles the SVG drawing overlay on the Mapillary viewer */
   isLassoMode: boolean;
   /** Array of 2D screen coordinates representing the user's drawn polygon */
+  depthChoice?:DepthChoice;
+  depthReport?:DepthReport;
   lassoDepth?: LassoDepthSummary;
   exportingLasso?: boolean;
   dimLasso?: boolean;

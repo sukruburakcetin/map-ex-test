@@ -11,8 +11,8 @@ function setup(kind,{add=true,groundHeight=1.5,lassoLocation=-1}={}){const trace
  // Include the cleanup missing in the legacy fixture when comparing active attributes.
  if(kind==='baseline' && flags)gl.deleteBuffer(flags);
  this.renderer=null},resize(){this.resizeCount++}};viewers.push(v);return v}w.mapillaryViewer=viewer();const oldWarn=console.warn;return{kind,w,trace,warnings,calls,gl,win,viewers,viewer,run(fn){console.warn=(...a)=>warnings.push(a.map(x=>x instanceof Error?x.message:x));try{return fn()}finally{console.warn=oldWarn}},get callback(){return w.mapillaryViewer.renderer},get owner(){return w._pointCloudViewerRenderer},ready(){return kind==='working'?this.owner?.ready:!!(w._pointCloudRendererActive&&this.owner?._gl&&this.owner?._currentReference)},projection(){return kind==='working'?this.owner?.getProjection():this.owner?._lastViewMatrix&&{viewMatrix:this.owner._lastViewMatrix,projectionMatrix:this.owner._lastProjMatrix,reference:this.owner._currentReference}},selected(){return kind==='working'?this.owner?.selectedIndex:this.owner?._selectedIndex}}}
-// Check the revised hover and pinned marker shaders separately from GL ordering.
-const shaderHashes=['3d5deb1d454d4d586e6985b75f15bafc7aaf5391e58f737474de4a0b9cb3f465', '6e2e105c1d627b4d41f68fa86c2d3147eb23365221fead63abeee2c9841a1932'];
+// Check the revised hover, pinned marker and group preview shaders separately from GL ordering.
+const shaderHashes=['f41ea22af0a5e9fbdeb8f61f138f9d13e006788c2582cfc1227d4fd8cd4bb9e3', 'c989117641522f715e6aaadbe26ae906658f47814775efa5d16f00a291a0580e'];
 function operations(trace,current){
  let index=0;
  return trace.map(event=>{
@@ -70,7 +70,13 @@ test('hover before SDK onAdd uploads the selected ENU point on first draw',()=>{
 });
 test('empty cloud render path preserves matrix snapshots and skips drawing',()=>{compare(h=>{h.w.addViewerPointCloudRenderer({points:[]},'image');h.callback.render(h.gl,new Float32Array(16),new Float32Array(16));assert(h.projection());assert.equal(h.trace.filter(x=>x[0]==='drawArrays').length,0)})});
 test('same-view replacement and repeated detach preserve original GL cleanup and warning behavior',()=>{compare(h=>{h.w.addViewerPointCloudRenderer({points},'image');h.w.addViewerPointCloudRenderer({points:points.slice(0,2)},'image2');h.w.removeViewerPointCloudRenderer();h.w.removeViewerPointCloudRenderer();assert.equal(h.viewers[0].adds,2);assert.equal(h.viewers[0].removes,2);assert.equal(h.ready(),false)})});
-test('add failure does not claim active registration; removal failure remains best effort',()=>{compare(h=>{h.w.mapillaryViewer.throwAdd=true;h.w.addViewerPointCloudRenderer({points},'image');assert.equal(h.owner,null);h.w.mapillaryViewer.throwAdd=false;h.w.addViewerPointCloudRenderer({points},'image');h.w.mapillaryViewer.throwRemove=true;h.w.removeViewerPointCloudRenderer();h.w.removeViewerPointCloudRenderer();assert.equal(h.ready(),false)})});
+test('add failure does not claim active registration; removal failure remains best effort',()=>{compare(h=>{h.w.mapillaryViewer.throwAdd=true;h.w.addViewerPointCloudRenderer({points},'image');assert.equal(h.owner,null);h.w.mapillaryViewer.throwAdd=false;h.w.addViewerPointCloudRenderer({points},'image');h.w.mapillaryViewer.throwRemove=true;h.w.removeViewerPointCloudRenderer();h.w.removeViewerPointCloudRenderer();assert.equal(h.ready(),false)
+ // Compare fallback deletion with a successful SDK cleanup in the legacy fixture.
+ if(h.kind==='baseline'){
+   h.w.mapillaryViewer.throwRemove=false;
+   h.w.mapillaryViewer.removeCustomRenderer();
+ }
+})});
 test('owner removes the registration from its creating viewer when host reference changes/disappears',()=>{for(const replacement of ['other','missing']){const h=setup('working');h.run(()=>{h.w.addViewerPointCloudRenderer({points},'image');const original=h.w.mapillaryViewer;h.w.mapillaryViewer=replacement==='other'?h.viewer():null;h.w.removeViewerPointCloudRenderer();assert.equal(original.removes,1);assert.equal(original.renderer,null);assert.equal(h.owner.ready,false);assert.equal(h.w.mapillaryViewer?.removes||0,0)})}});
 test('runtime retains typed renderer access, lasso projection math and depth capture',async()=>{
  const after=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');assert(!after.includes('_pointCloudRendererActive'));assert(!/renderer\._|_pointCloudViewerRenderer\?*\._/.test(after));
@@ -81,7 +87,7 @@ test('runtime retains typed renderer access, lasso projection math and depth cap
  const moved=projection.slice(projection.indexOf('    const selectedIndices: number[] ='),projection.indexOf('    return selectedIndices;'));
  const capture='if (onDepth) onDepth(idx, Math.hypot(vView[0], vView[1], vView[2]), screenX, screenY);';
  assert.equal(moved.split(capture).length,2);
- assert.deepEqual(tokens(moved.replace(capture,'').replace('if (projection.heightMask?.(p.alt)) return;', '').replace('if (projection.focus && !projection.focus.has(p as PointCloudPoint)) return;', '').replace('if (projection.excluded?.has(p.sourceCluster ?? -1)) return;', '').replace('if (projection.offset) enuCoords[2] += projection.offset.shift;', '').replace('if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;', '')),tokens(core(old)));
+ assert.deepEqual(tokens(moved.replace('crossings ? crossings(screenX,screenY) : ','').replace(capture,'').replace('if (projection.heightMask?.(p.alt)) return;', '').replace('if (projection.focus && !projection.focus.has(p as PointCloudPoint)) return;', '').replace('if (projection.excluded?.has(p.sourceCluster ?? -1)) return;', '').replace('if (projection.offset) enuCoords[2] += projection.offset.shift;', '').replace('if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;', '')),tokens(core(old)));
  const api={};
  new Function('exports',compile(projection))(api);
  const W=new Function('selectLassoIndices','geodeticToEnu','suggestLassoDepthRange','lassoHeightDistribution','lassoSpatialStats',
@@ -450,6 +456,27 @@ test('frame cloud fits the current extent with padding and ignores a stale resul
  assert.deepEqual(moves,[1.25]);
 });
 
+test('photo preview recolors only masked points and leaves projection exclusions active',()=>{
+ const h=setup('working'),rows=points.map((p,i)=>({...p,sourceCluster:i%2,alt:0}));
+ const I=Float32Array.from({length:16},(_,i)=>+(i%5===0));
+ h.w.addViewerPointCloudRenderer({points:rows},'image');
+ h.callback.render(h.gl,I,I);
+ const rgba=()=>h.trace.filter(e=>e[0]==='bufferData'&&e[2].length===40).at(-1)[2];
+ h.owner.setPhotoFocus({has:p=>p!==rows[0] && p!==rows[1]});
+ h.owner.togglePhotoSource(1);
+ assert.equal(rgba()[3],0);
+ assert(h.owner.previewHidden(true));
+ assert.deepEqual(rgba().slice(0,4),[255,51,153,255]);
+ assert.equal(rgba()[7],0);
+ assert(!h.projection().focus.has(rows[0]));
+ h.owner.previewHidden(false);
+ assert.equal(rgba()[3],0);
+ h.owner.previewHidden(true);
+ h.owner.setPhotoFocus(undefined);
+ assert.equal(rgba()[3],255);
+ assert(!h.owner.previewHidden(true));
+});
+
 test('photo exclusions preserve altitude colors, ignore hidden markers and reset on replacement',()=>{
  const h=setup('working'),rows=points.map((p,i)=>({...p,sourceCluster:i%2,alt:0}));
  const I=Float32Array.from({length:16},(_,i)=>+(i%5===0));
@@ -692,8 +719,11 @@ test('Auto starts directly on GPU, honours manual layer choice and avoids retrie
  w.state.cloudAuto=true;
  w.renderPointCloudMapLayer();assert.equal(edits,2);assert.equal(loads,1);assert.equal(w.cloudTiming.bypassed,true);
  await new Promise(resolve=>setImmediate(resolve));
- assert.equal(edits,3);assert.equal(w.gpuSession,undefined);assert.equal(w.state.cloudAuto,false);
+ assert.equal(edits,3);assert.equal(w.gpuSession,undefined);assert.equal(w.state.cloudAuto,true);
  w.renderPointCloudMapLayer();assert.equal(loads,1);assert.equal(edits,4);
+ w._pointCloudAcquisition.result={};
+ w.renderPointCloudMapLayer();assert.equal(loads,2);
+ await new Promise(resolve=>setImmediate(resolve));
 });
 
 test('adaptive GPU preserves position/color pairs and nested samples across the whole cloud',()=>{
@@ -948,6 +978,12 @@ test('resident framing keeps the session, pads extents, handles one point, empty
  Object.assign(w.state,{isLassoMode:true,lassoSelectedObjectIds:ids});
  await w.frameCloud(ids);
  assert.deepEqual(moves.splice(0),[1.25]);
+ await w.frameCloud([2],()=>true);
+ assert.deepEqual(moves.splice(0),[1.25]);
+ let live=true;
+ const cancelled=w.frameCloud([2],()=>live);
+ live=false;await cancelled;
+ assert.deepEqual(moves,[]);
  const pending=w.frameCloud(ids);
  w.state.lassoSelectedObjectIds=[];
  await pending;
@@ -1532,4 +1568,111 @@ test('scene lasso spatial blocks retain every projected point in rotated perspec
    }
  }
  assert(tested>100);
+});
+
+test('Auto lasso admits initial GPU preparation and rejects stale resident clouds or terrain',()=>{
+ const W=new Function(compile('return class W{'+runtimeMethods('working',['gpuSupported','syncLassoPopup'])+'}'))();
+ const result={points:[{}]},layer={popupEnabled:true},view={type:'3d',map:{ground:{layers:[]}},
+   popup:{selectedFeature:{layer}},closePopup(){this.closed=true}};
+ const w=Object.assign(new W(),{state:{isLassoMode:true,cloudArea:{radius:50},pointCloudLength:10,pointCloudWidth:10,
+   jimuMapView:{view}},_pointCloudMapLayer:{layer},_pointCloudAcquisition:{result}});
+ assert(w.gpuSupported());
+ w.gpuSession={resident:{result}};assert(w.gpuSupported());
+ w.syncLassoPopup();assert(view.closed);assert.equal(layer.popupEnabled,false);
+ w.gpuSession.resident.result={};assert(!w.gpuSupported());
+ w.gpuSession.resident.result=result;view.map.ground.layers.push({});assert(!w.gpuSupported());
+ w.state.isLassoMode=false;w.syncLassoPopup();assert(layer.popupEnabled);
+});
+
+test('GPU diagnostics wait for layer settlement, retry once and respect renderer choice and cloud replacement',async()=>{
+ const methods=runtimeMethods('working',['gpuRetried','rendererHealth','retryCloudGpu','scheduleGpuRetry',
+   'selectCloudRenderer','changeCloudGpu','startGpu','stopGpu','gpuSupported','gpuExpressionSupported']);
+ const timers=new Map();let next=0,loads=0;
+ const W=new Function('setTimeout','clearTimeout','loadArcGISJSAPIModules','console',compile('return class W{'+methods+'}'))(
+   (fn,ms)=>{timers.set(++next,{fn,ms});return next},id=>timers.delete(id),
+   async()=>{loads++;throw Error('Unavailable')},{warn(){}});
+ const view={type:'3d',map:{ground:{layers:Object.assign([],{on:()=>({remove(){}})})}}};
+ const result={points:[{},{}]},layer={visible:true,elevationInfo:{mode:'relative-to-ground'}};
+ let settle;
+ const owner={view,layer,pending:new Promise(resolve=>{settle=resolve}),trialPoints:()=>[]};
+ const w=Object.assign(new W(),{state:{cloudAuto:true,cloudGpu:false,pointCloudVisible:true,jimuMapView:{view},cloudDisplay:{}},
+   _pointCloudMapLayer:owner,_pointCloudAcquisition:{result},_filteredPointCloudPoints:result.points,
+   cloudTiming:{points:2},setState(p,cb){Object.assign(this.state,p);cb?.()},applyCloudAppearance(){},
+   forceUpdate(){},showToast(){},_t:k=>k});
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));
+ w.changeCloudGpu(true);assert.equal(w.rendererHealth().status,'Preparing GPU');
+ await flush();assert.equal(timers.size,0);assert.equal(w.rendererHealth().reason,'GPU module loading failed');
+ settle();await flush();
+ assert.equal(w.rendererHealth().status,'Retry scheduled');
+ const fire=()=>{const [id,t]=[...timers][0];assert.equal(t.ms,2000);timers.delete(id);t.fn()};
+ fire();await flush();
+ assert.equal(loads,2);assert.equal(timers.size,0);assert.equal(w.rendererHealth().status,'Fallback');
+ view.map.ground.layers.push({});assert.equal(w.rendererHealth().retry,undefined);
+ assert.equal(w.rendererHealth().blocker,'Requires flat ground');view.map.ground.layers.pop();
+ w.rendererHealth().retry();await flush();assert.equal(loads,3);assert.equal(timers.size,0);
+ w._pointCloudAcquisition.result={};w.changeCloudGpu(true);await flush();
+ assert.equal(timers.size,1);w.selectCloudRenderer('layer');
+ assert.equal(timers.size,0);assert.equal(w.rendererHealth().status,'Manual');
+ w.state.cloudAuto=true;w._pointCloudAcquisition.result={};w.changeCloudGpu(true);await flush();
+ w._pointCloudAcquisition.result={};fire();await flush();assert.equal(loads,5);
+ w.gpuSession={node:{},resident:{},preparationMs:0};w.state.cloudGpu=true;
+ assert.equal(w.rendererHealth().status,'Ready');assert(w.rendererHealth().resident);
+ w.gpuSession.recovering=true;assert.equal(w.rendererHealth().status,'Recovering WebGL');
+ assert(!w.rendererHealth().resident);
+});
+
+test('unchanged camera frames reuse snapshots without scheduling another contour update',()=>{
+ const h=setup('working');
+ h.run(()=>{
+   h.w.addViewerPointCloudRenderer({points},'image');
+   let notifications=0;
+   h.owner.dependencies.projectionChanged=()=>notifications++;
+   const m=Float32Array.from({length:16},(_,i)=>+(i%5===0));
+   h.callback.render(h.gl,m,m);
+   const first=h.projection();
+   h.callback.render(h.gl,m.slice(),m.slice());
+   assert.equal(notifications,1);
+   assert.equal(h.projection().viewMatrix,first.viewMatrix);
+   m[12]=1;
+   h.callback.render(h.gl,m,first.projectionMatrix);
+   assert.equal(first.viewMatrix[12],0);
+   assert.equal(notifications,2);
+ });
+});
+
+test('repeated photo cloud replacements release buffers even without SDK removal callbacks',()=>{
+ const h=setup('working',{lassoLocation:2});
+ const viewer=h.w.mapillaryViewer;
+ viewer.removeCustomRenderer=()=>{};
+ for(let i=0;i<25;i++){
+   h.w.addViewerPointCloudRenderer({points},'image');
+   const r=h.callback;
+   h.owner.setPinnedPoint(points[0]);
+   const buffers=[r._positionBuffer,r._colorBuffer,r._highlightBuffer,r._lassoBuffer,r._pinnedBuffer];
+   const program=r._program;
+   h.owner.detach();
+   assert.equal(r._points.length,0);
+   assert.equal(r._hoverPositions,undefined);
+   assert.equal(r._gl,null);
+   const end=h.trace.length;
+   r.onRemove(viewer,h.gl);
+   r.onAdd(viewer,viewer.reference,h.gl);
+   r.render(h.gl,[],[]);
+   assert.equal(h.trace.length,end);
+   for(const b of buffers)assert.equal(h.trace.filter(x=>x[0]==='deleteBuffer'&&x[1]===b).length,1);
+   assert.equal(h.trace.filter(x=>x[0]==='deleteProgram'&&x[1]===program).length,1);
+ }
+});
+
+test('SDK context replacement keeps point data and ignores late removal for old context',()=>{
+ const h=setup('working'), other=setup('working'), v=h.w.mapillaryViewer;
+ h.w.addViewerPointCloudRenderer({points},'image');
+ const r=h.callback, old=r._positionBuffer;
+ r.onAdd(v,v.reference,other.gl);
+ assert.equal(h.trace.filter(x=>x[0]==='deleteBuffer'&&x[1]===old).length,1);
+ r.onRemove(v,h.gl);
+ assert.equal(r._gl,other.gl);
+ assert.equal(r._points,points);
+ h.owner.detach();
+ assert.equal(r._gl,null);
 });
