@@ -5,10 +5,10 @@ import { canRetryRegionalTile, isRegionalCapacityFailure } from './regionalCover
 import { OwnedMessage, useWidgetLocale } from '../../i18n/WidgetLocale';
 import { useCoverageAnalysisSeconds } from './coverageAnalysisMeter';
 import { React, jsx } from 'jimu-core';
-import type { InfoBoxProps } from '../../components/types';
+import type { InfoBoxProps, SegmentTier } from '../../components/types';
 import { coverageResultsPanelStyle, coverageResultsProgressStyle, coverageResultsDotsStyle, coverageResultsCancelStyle, coverageResultsTierRowStyle, coverageResultsTierLineStyle, coverageResultsTierLabelGroupStyle, getCoverageResultsTierDotStyle, coverageResultsTierLabelStyle, coverageResultsTierAgeStyle, coverageResultsTierPercentStyle, coverageResultsTierDistanceStyle, coverageResultsBarStyle, getCoverageResultsBarPartStyle, coverageResultsTotalsStyle, coverageResultsCoveredStyle, coverageResultsSegmentsStyle } from '../../styles/coverageAnalysis';
 
-export type CoverageAnalysisResultsProps = Pick<InfoBoxProps, 'coverageAnalysisLoading' | 'coverageAnalysisProgress' | 'coverageAnalysisMeter' | 'onCancelCoverageAnalysis' | 'coverageResult' | 'coverageSegmentsVisible' | 'onToggleCoverageSegments' | 'onRetryFailedCoverageTiles'>;
+export type CoverageAnalysisResultsProps = Pick<InfoBoxProps, 'hiddenCoverageTiers' | 'onToggleCoverageTier' | 'coverageAnalysisLoading' | 'coverageAnalysisProgress' | 'coverageAnalysisMeter' | 'onCancelCoverageAnalysis' | 'coverageResult' | 'coverageSegmentsVisible' | 'onToggleCoverageSegments' | 'onRetryFailedCoverageTiles'>;
 
 /** Preserve progress/status text, rounded percentages, tier order and callbacks without owning state or effects. */
 export const CoverageAnalysisResults: React.FC<CoverageAnalysisResultsProps> = props => {
@@ -70,13 +70,18 @@ export const CoverageAnalysisResults: React.FC<CoverageAnalysisResultsProps> = p
                   const stalePct = Math.round((r.staleCount / total) * 100);
                   const nonePct = Math.round((r.noneCount / total) * 100);
 
-                  const row = (color: string, label: string, age: string, pct: number, km: number) => (
+                  const row = (tier: SegmentTier, color: string, label: string, age: string, pct: number, km: number) => (
                     <div className="mx-coverage-tier" style={coverageResultsTierRowStyle}>
                       <div className="mly-coverage-tier-line" style={coverageResultsTierLineStyle}>
-                        <div className="mly-coverage-tier-label" style={coverageResultsTierLabelGroupStyle}>
-                          <div style={getCoverageResultsTierDotStyle(color)} />
+                        <label className="mly-coverage-tier-label" style={{...coverageResultsTierLabelGroupStyle,margin:0,minHeight:28,cursor:"pointer"}}>
+                          {props.onToggleCoverageTier && <input type="checkbox" aria-label={label}
+                            checked={!props.hiddenCoverageTiers?.includes(tier)}
+                            disabled={!coverageSegmentsVisible || coverageAnalysisLoading}
+                            onChange={() => props.onToggleCoverageTier?.(tier)}
+                            style={{width:16,height:16,margin:0,marginInlineEnd:5,flexShrink:0,accentColor:"var(--mly-theme-accent,#53dc9b)"}} />}
+                          <span style={{...getCoverageResultsTierDotStyle(color),flexShrink:0}} />
                           <span style={coverageResultsTierLabelStyle}>{label}</span>
-                        </div>
+                        </label>
                         <span className="mly-coverage-tier-percent" style={coverageResultsTierPercentStyle}>{pct}%</span>
                       </div>
                       <div style={coverageResultsTierDistanceStyle}>
@@ -119,10 +124,10 @@ export const CoverageAnalysisResults: React.FC<CoverageAnalysisResultsProps> = p
                       </div>
 
                       {/* Data Rows */}
-                      {row("#37d582", t('appCoverageFresh'), t('appCoverageAgeFresh'), freshPct, r.freshKm)}
-                      {row("#ffc107", t('appCoverageAging'), t('appCoverageAgeAging'), agingPct, r.agingKm)}
-                      {row("#ff6e32", t('appCoverageStale'), t('appCoverageAgeStale'), stalePct, r.staleKm)}
-                      {row("#dc3232", t('appCoverageNone'), "", nonePct, r.noneKm)}
+                      {row("fresh", "#37d582", t('appCoverageFresh'), t('appCoverageAgeFresh'), freshPct, r.freshKm)}
+                      {row("aging", "#ffc107", t('appCoverageAging'), t('appCoverageAgeAging'), agingPct, r.agingKm)}
+                      {row("stale", "#ff6e32", t('appCoverageStale'), t('appCoverageAgeStale'), stalePct, r.staleKm)}
+                      {row("none", "#dc3232", t('appCoverageNone'), "", nonePct, r.noneKm)}
 
                       </>}
 

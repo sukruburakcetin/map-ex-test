@@ -1,12 +1,12 @@
 import { Presentation, englishPresentation } from '../../i18n/PresentationText';
 import { imageryHoverCardStyles as styles } from '../../styles/imageryHoverCard';
 /** Small theme-colored vector icons; no font downloads or external assets. */
-function cardIcon(doc: Document, kind: 'creator' | 'calendar'): SVGSVGElement | HTMLSpanElement {
-  if (typeof doc.createElementNS !== 'function') { const span = doc.createElement('span'); span.textContent = kind === 'creator' ? '◉' : '▦'; return span; }
+function creatorIcon(doc: Document): SVGSVGElement | HTMLSpanElement {
+  if (typeof doc.createElementNS !== 'function') { const span = doc.createElement('span'); span.textContent = '◉'; return span; }
   const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
   for (const [key, value] of Object.entries({ viewBox: '0 0 24 24', width: '14', height: '14', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7', 'aria-hidden': 'true' })) svg.setAttribute(key, value);
   const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', kind === 'creator' ? 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 8 0 0 1 16 0v2' : 'M4 5h16v16H4ZM8 2v6M16 2v6M4 10h16');
+  path.setAttribute('d', 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 8 0 0 1 16 0v2');
   svg.appendChild(path); svg.style.flexShrink = '0'; return svg;
 }
 type HoverBounds = { left: number; right: number; top: number; bottom: number };
@@ -173,6 +173,7 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
     if (anchor) renderMapFeatureHoverLabel(host, notice, anchor.bounds, anchor.x, anchor.y);
     else {
       host.style.width = 'max-content';
+      host.style.padding = '6px 9px';
       host.textContent = notice;
     }
     onSettled?.();
@@ -183,7 +184,7 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
     if (anchor) positionImageryHoverCard(host, anchor.bounds, anchor.x, anchor.y);
   }
   const user = doc.createElement('div'); Object.assign(user.style, styles.creator);
-  const userIcon = cardIcon(doc, 'creator'); userIcon.setAttribute('aria-hidden', 'true'); userIcon.style.color = 'var(--mly-theme-accent, #83c9a5)';
+  const userIcon = creatorIcon(doc); userIcon.setAttribute('aria-hidden', 'true'); userIcon.style.color = 'var(--mly-theme-accent, #83c9a5)';
   const name = doc.createElement('b'); Object.assign(name.style, styles.name); l10n.bind(name,"textContent",()=>data?.creator?.username || (loading ? l10n.text("Loading image details…") : l10n.text("Creator unavailable")));
   user.appendChild(userIcon);
   user.appendChild(name);
@@ -191,22 +192,20 @@ export function renderImageryHoverCard(host: HTMLElement, data: any, fallbackDat
     const badge = doc.createElement('span');
     badge.textContent = '360°';
     Object.assign(badge.style, {
-      marginInlineStart: 'auto', flexShrink: '0',
+      position: 'absolute', insetInlineEnd: '6px', top: '6px',
       padding: '2px 6px', borderRadius: '5px', background: 'var(--mly-theme-control, #27463b)',
       color: 'var(--mly-theme-text, #fff)', fontSize: '12px', fontWeight: '600', lineHeight: '1.25',
     });
-    user.appendChild(badge);
+    host.appendChild(badge);
   }
-  host.appendChild(user);
-  const date = doc.createElement('div'); Object.assign(date.style, styles.date);
-  const icon = cardIcon(doc, 'calendar'); icon.setAttribute('aria-hidden', 'true');
-  const label = doc.createElement('span'); Object.assign(label.style, styles.name, { fontWeight: '400' });
+  const label = doc.createElement('span'); Object.assign(label.style, styles.name, styles.date);
   const raw = data?.captured_at ?? fallbackDate;
   const captured = new Date(typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw as any);
   l10n.bind(label,"textContent",()=>raw && Number.isFinite(captured.getTime()) ? l10n.date(captured,{ year: 'numeric', month: 'short', day: 'numeric' }) : loading ? l10n.text("Preparing preview") : l10n.text("Capture date unavailable"));
-  date.appendChild(icon); date.appendChild(label); host.appendChild(date);
+  user.appendChild(label);
   if (!url) report?.(loading ? 'previewPendingMetadata' : 'previewMissingUrl');
   const preview = doc.createElement('div'); Object.assign(preview.style, styles.preview); l10n.bind(preview,"textContent",()=>loading || data?.thumb_256_url ? l10n.text("Loading preview…") : unavailable ? l10n.text("This image is unavailable. Choose another point.") : l10n.text("Preview unavailable")); host.appendChild(preview);
+  host.appendChild(user);
   if (data?.thumb_256_url) {
     if (!prepared) report?.(reuse ? 'thumbnailLiveReuse' : recalled ? 'thumbnailRestored' : 'thumbnailSourceSet');
     const image = prepared?.image ?? (reuse ? previous!.image : recalled || doc.createElement('img'));
@@ -276,10 +275,18 @@ export function positionImageryHoverCard(host: HTMLElement, bounds: HoverBounds,
   const viewport = host.ownerDocument.defaultView || { innerWidth: bounds.right, innerHeight: bounds.bottom };
   const left = Math.max(8, bounds.left), top = Math.max(8, bounds.top);
   const right = Math.max(left, Math.min(viewport.innerWidth - 8, bounds.right)), bottom = Math.max(top, Math.min(viewport.innerHeight - 8, bounds.bottom));
-  const width = Math.min(240, Math.max(0, right - left)), height = Math.min(200, Math.max(0, bottom - top));
-  // Reserve space for both metadata rows without measuring during pointer moves.
-  host.style.setProperty?.('--mly-preview-height', Math.max(0, Math.min(120, height - 72)) + 'px');
-  Object.assign(host.style, { width: `${width}px`, maxHeight: `${bottom - top}px`, left: `${Math.max(left, Math.min(x + 16 + width <= right ? x + 16 : x - width - 16, right - width))}px`, top: `${Math.max(top, Math.min(y + 16, bottom - height))}px` });
+  const width = Math.min(240, Math.max(0, right - left)), height = Math.min(154, Math.max(0, bottom - top));
+  // Reserve the 32px caption and two border pixels without measuring on pointer moves.
+  // Compare inline values only, without forcing a layout measurement.
+  const style = host.style;
+  const preview = Math.max(0, Math.min(120, height - 34)) + 'px';
+  const cardLeft = Math.max(left, Math.min(x + 16 + width <= right ? x + 16 : x - width - 16, right - width));
+  const cardTop = Math.max(top, Math.min(y + 16 + height > bottom && y - 16 - height >= top ? y - 16 - height : y + 16, bottom - height));
+  if (style.getPropertyValue?.('--mly-preview-height') !== preview) style.setProperty?.('--mly-preview-height', preview);
+  if (style.width !== width + 'px') style.width = width + 'px';
+  if (style.maxHeight !== bottom - top + 'px') style.maxHeight = bottom - top + 'px';
+  if (style.left !== cardLeft + 'px') style.left = cardLeft + 'px';
+  if (style.top !== cardTop + 'px') style.top = cardTop + 'px';
 }
 
 const featureLabelSizes = new WeakMap<HTMLElement, { text: string; maxWidth: number; maxHeight: number; width: number; height: number }>();

@@ -78,7 +78,8 @@ export const responsiveCss = `
   @container mx-filmstrip (width < 230px) { .mx-film .mx-film-edge {display:none} }
   .mx-object-hover { display:block; position:relative }
   .mx-object-photo { container-type:size; direction:ltr }
-  .mx-missing-photo { display:grid; place-items:center; height:100%; font-size:.75rem; white-space:normal }
+  .mapillary-nearby-card img:not([hidden]) + .mx-missing-photo {display:none}
+  .mx-missing-photo { padding:4px; box-sizing:border-box; text-align:center; overflow-wrap:anywhere; display:grid; place-items:center; height:100%; font-size:.75rem; white-space:normal }
   .mx-object-zoom { margin-inline-start:auto; display:grid; place-items:center; cursor:pointer; background:none;
     border:0; color:var(--mly-theme-text); min-width:var(--mx-target,32px); min-height:var(--mx-target,32px) }
   .mx-object-zoom:hover {color:var(--mly-theme-accent)}
@@ -200,7 +201,9 @@ export function nearbyRow(hidden: boolean): CSSProperties {
   };
 }
 export const nearbyLoading: CSSProperties = {
-  fontSize: 11,
+  alignSelf: "center",
+  overflowWrap: "anywhere",
+  fontSize: ".8125rem",
   padding: 8,
   color: "var(--mly-theme-muted, #b5ccbf)",
 };

@@ -109,7 +109,11 @@ export const utilityDockCss = `
   border:0;border-radius:4px;background:transparent;font:inherit;color:inherit;
   cursor:pointer;overflow-wrap:anywhere;line-height:1.25;padding:4px 7px
 }
-.mx-image-tools button:enabled:is(:hover,:active,[aria-pressed=true]) {
+@media (hover:hover) and (pointer:fine) {
+  .mx-image-tools button:enabled:hover {background:var(--mly-theme-hover,var(--mly-theme-control))}
+}
+.mx-tool-grid button:enabled[aria-pressed=true] {box-shadow:inset 0 -2px var(--mx-action)}
+.mx-image-tools button:enabled:is(:active,[aria-pressed=true]) {
   background:var(--mly-theme-selected);color:var(--mx-action)
 }
 .mx-image-tools button:disabled {opacity:.55;cursor:default}
@@ -130,6 +134,7 @@ export const utilityDockCss = `
 .mx-image-tools[data-open] .mx-tools-launch {display:none}
 .mx-shell:has(.mx-image-tools[data-open]) .mx-inspector:not(.is-open) {visibility:hidden}
 .mx-tool-sheet {
+  min-inline-size:0;scroll-padding-block-start:46px;
   pointer-events:auto;box-sizing:border-box;width:100%;max-height:100%;overflow:auto;
   scrollbar-color:var(--mx-line) transparent;scrollbar-width:thin;overscroll-behavior:contain;
   background:var(--mly-theme-panel);border-top:1px solid var(--mx-line)
@@ -139,19 +144,32 @@ export const utilityDockCss = `
   background:var(--mly-theme-panel);border-bottom:1px solid var(--mx-line);z-index:1
 }
 .mx-sheet-header button {min-width:44px;font-size:21px}
-.mx-sheet-header strong {flex:1;min-width:0;overflow-wrap:anywhere}
+.mx-sheet-header strong {font-size:.9375rem;line-height:1.35;font-weight:600;flex:1;min-width:0;overflow-wrap:anywhere}
 .mx-tools-launch button {width:44px}
 .mx-tools-launch button[data-active]::after {
   content:"";position:absolute;top:8px;right:8px;width:6px;height:6px;border-radius:50%;background:currentColor
 }
 .mx-tool-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:4px;gap:3px}
-.mx-tool-grid button {flex-direction:column;gap:3px;min-width:0;font-size:12px}
+.mx-tool-grid button > span {max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
+.mx-tool-grid button {flex-direction:column;gap:4px;min-width:0;font-size:.8125rem;line-height:1.35}
 .mx-tool-grid button svg {width:17px;height:17px}
 .mx-image-tools .mx-sheet-page {position:static!important;width:100%!important;max-height:none!important;
   overflow:visible;border:none;box-shadow:none;background:transparent}
 .mx-sheet-page select,.mx-sheet-page button {min-height:44px!important}
-@container mly-viewer-pane (width < 260px) {
+/* Use available viewer space, including split and landscape views. */
+.mx-tool-grid:has(> button:nth-child(4):last-child) {grid-template-columns:repeat(2,minmax(0,1fr))}
+@container mly-viewer-pane (width < 288px) {
   .mx-tool-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container mly-viewer-pane (width >= 400px) {
+  .mx-tool-grid:has(> button:nth-child(4):last-child),
+  .mx-tool-grid:has(> button:nth-child(7)):not(:has(> button:nth-child(9))) {
+    grid-template-columns:repeat(4,minmax(0,1fr))
+  }
+}
+@container mly-viewer-pane (height < 130px) {
+  .mx-tool-sheet .mx-sheet-header {position:static}
+  .mx-tool-sheet {scroll-padding-block-start:0}
 }
 @container mly-viewer-pane (height <= 200px) {.mx-tool-sheet {height:100%}}
 
@@ -509,13 +527,28 @@ export const viewerCompactPlaybackCss = `
 :is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-controls-expanded > .mapillary-sequence-playback-button { right: 200%; }
 :is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-controls-expanded > .mapillary-sequence-timeline-button { right: 0; }
 :is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-stepper .mapillary-sequence-icon {
+  background-position:center;
   max-width: 12px;
   max-height: 12px;
 }
-:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-controls :is(.mapillary-sequence-fast-icon, .mapillary-sequence-fast-icon-gray,
-  .mapillary-sequence-timeline-icon, .mapillary-sequence-timeline-icon-gray) {
-  max-width: 14px;
-  max-height: 14px;
+/* The SDK uses relative 50% offsets. Center each glyph once, even in
+   the flex toolbar, and stack alternate states in the same grid cell. */
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container
+  :is(.mapillary-sequence-playback-button,.mapillary-sequence-timeline-button,
+      .mapillary-sequence-switch-button,.mapillary-sequence-switch-button-inactive,.mapillary-sequence-close-button) {
+  display:grid;
+  place-items:center;
+}
+:is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container
+  :is(.mapillary-sequence-fast-icon,.mapillary-sequence-fast-icon-gray,
+      .mapillary-sequence-timeline-icon,.mapillary-sequence-timeline-icon-gray,
+      .mapillary-sequence-switch-icon,.mapillary-sequence-close-icon) {
+  grid-area:1 / 1;
+  position:static;
+  transform:none;
+  background-position:center;
+  width:16px;
+  height:16px;
 }
 :is(.mly-viewer-workspace, .mly-fullscreen-imagery) .mapillary-sequence-container >
   :is(.mapillary-sequence-playback, .mapillary-sequence-timeline):not(:empty) {

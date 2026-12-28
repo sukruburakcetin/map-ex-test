@@ -169,7 +169,7 @@ export const ControlBar: React.FC<ControlBarProps & TransportProps & {
     expanded:boolean, status?:string, places=false) => {
     const hint = places ? t('uiFilterNearbyPlaces') : t('uiFilterLayer',{label});
     return <div className="mx-layer">
-      <button type="button" aria-pressed={active} disabled={places && !p.placesAvailable}
+      <button className="mly-text-action mly-compact-action" type="button" aria-pressed={active} disabled={places && !p.placesAvailable}
         title={places && !p.placesAvailable ? t('uiNearbyPlacesUnavailable') : label}
         data-mly-places-toggle={places ? "true" : undefined} onClick={toggle}>
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6">
@@ -227,7 +227,7 @@ export const ControlBar: React.FC<ControlBarProps & TransportProps & {
       <button className="mx-size" type="button" aria-label={fullscreen} title={fullscreen} onClick={p.onToggleFullscreen}>
         <Icons.Maximize size={18} color="currentColor"/>
       </button>
-      {!p.hideTurboFilter && <button ref={filterButton} type="button" data-active={!!filterCount || undefined} aria-label={filterLabel}
+      {!p.hideTurboFilter && <button className="mly-text-action mly-compact-action" ref={filterButton} type="button" data-active={!!filterCount || undefined} aria-label={filterLabel}
         title={p.turboModeActive?filterLabel:t('uiCoverageFiltersUnavailable')}
         disabled={!p.turboModeActive} aria-expanded={filtering} aria-controls={filtering ? panelId+"-coverage" : undefined}
         onClick={()=>{setOpen(false);p.onToggleTurboFilter();}}>
@@ -244,17 +244,17 @@ export const ControlBar: React.FC<ControlBarProps & TransportProps & {
       aria-label={p.showTrafficSignsFilterBox?t('signFilters'):t('objectFilters')}
       onKeyDown={e=>{if(e.key==='Escape'&&!e.defaultPrevented){e.stopPropagation();finishDetection();}}}>
       <header>{p.showTrafficSignsFilterBox?t('uiTrafficSigns'):t('uiObjects')}
-        <button type="button" onClick={finishDetection}>{t('uiClose')}</button></header>
+        <button className="mly-text-action mly-compact-action" type="button" onClick={finishDetection}>{t('uiClose')}</button></header>
       {p.detectionPanel(finishDetection)}
     </section>}
     {filtering && <section id={panelId+"-coverage"} className="mx-layers mx-coverage" aria-label={t('uiCoverageFilters')}
       onKeyDown={e=>{if(e.key==='Escape' && !e.defaultPrevented){e.stopPropagation();closeFilters();}}}>
-      <header>{t('uiCoverageFilters')}<button type="button" autoFocus onClick={closeFilters}>{t('uiClose')}</button></header>
+      <header>{t('uiCoverageFilters')}<button className="mly-text-action mly-compact-action" type="button" autoFocus onClick={closeFilters}>{t('uiClose')}</button></header>
       {p.coveragePanel}
     </section>}
     {open && available && <section id={panelId+"-layers"} ref={floating} className="mx-layers mx-floating" aria-label={layers}
       onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();close();}}}>
-      <header>{layers}<button autoFocus type="button" onClick={close}>{t('uiClose')}</button></header>
+      <header>{layers}<button className="mly-text-action mly-compact-action" autoFocus type="button" onClick={close}>{t('uiClose')}</button></header>
       {p.enableTrafficSigns!==false && row(t('uiTrafficSigns'),!!p.trafficSignsActive,p.onToggleTrafficSigns,p.onToggleTrafficSignsFilter,p.showTrafficSignsFilterBox,p.signSpritesStatus)}
       {p.enableMapillaryObjects!==false && row(t('uiObjects'),!!p.objectsActive,p.onToggleObjects,p.onToggleObjectsFilter,p.showObjectsFilterBox,p.objectSpritesStatus)}
       {p.enablePlaces && row(t('uiNearbyPlaces'),!!p.placesActive,()=>p.onTogglePlaces?.(),()=>p.onTogglePlacesPanel?.(),!!p.placesPanelOpen,undefined,true)}
@@ -265,7 +265,7 @@ export const ControlBar: React.FC<ControlBarProps & TransportProps & {
 const shell = `
 .mx-shell .mx-detection-panel {container:mx-detection / inline-size;overflow:auto;min-height:0;overscroll-behavior:contain;font-size:.875rem;overflow-wrap:anywhere}
 .mx-switch {display:flex;gap:4px;padding:4px 8px;border-bottom:1px solid var(--mx-line)}
-.mx-switch button {flex:1}
+.mx-switch button {flex:1;white-space:normal;line-height:1.35}
 .mx-shell .mx-switch button[aria-pressed=true] {box-shadow:inset 0 -2px var(--mx-action);font-weight:600}
 .mx-editor [hidden] {display:none!important}
 .mx-catalog {display:flex;flex-direction:column;gap:8px;padding:8px;font:inherit}
@@ -304,7 +304,7 @@ const shell = `
 }
 .mx-shell .mx-commands button[aria-expanded=true] {box-shadow:inset 0 -2px var(--mx-action)}
 .mx-shell .mx-commands .mx-transport button.mx-play:enabled {color:var(--mx-action);background:var(--mly-theme-selected)}
-.mx-shell .mx-commands .mx-transport button.mx-play:is(:enabled:hover,[data-playing=true]) {background:var(--mx-action);color:var(--mly-theme-panel)}
+.mx-shell .mx-commands .mx-transport button.mx-play:enabled:is(:active,[data-playing=true]) {background:var(--mx-action);color:var(--mly-theme-panel)}
 .mx-shell .mx-commands .mx-transport button:last-child:not(:active,:focus-visible,[aria-expanded=true])::before {
   content:"";position:absolute;left:0;top:23%;height:54%;width:1px;background:var(--mly-theme-rail-divider,var(--mx-line))
 }
@@ -338,14 +338,27 @@ const shell = `
   min-block-size:var(--mx-target);padding:4px 8px;background:transparent;color:inherit;
   border:0;border-radius:4px;font:inherit;font-size:.875rem;line-height:1.3;cursor:pointer;overflow-wrap:anywhere;
 }
-.mx-shell :is(.mx-commands,.mx-layers) button:is([aria-expanded=true],[aria-pressed=true],:enabled:hover) {
+.mx-shell :is(.mx-commands,.mx-layers) button:enabled:is([aria-expanded=true],[aria-pressed=true]) {
   background:var(--mly-theme-control);color:var(--mx-action)
+}
+@media (hover:hover) and (pointer:fine) {
+  .mx-shell :is(.mx-commands,.mx-layers) button:enabled:hover {
+    background:var(--mly-theme-hover,var(--mly-theme-control));color:var(--mx-action)
+  }
+  .mx-shell .mx-commands .mx-transport button.mx-play:enabled:hover {background:var(--mx-action);color:var(--mly-theme-panel)}
 }
 .mx-shell :is(.mx-commands,.mx-layers) button:disabled {opacity:.55;cursor:default}
 .mx-shell :is(.mx-commands,.mx-layers) svg {flex:none}
 .mx-shell :is(.mx-commands,.mx-layers) button:focus-visible,.mx-shell .mx-find:focus-visible {outline:2px solid var(--mx-action);outline-offset:-2px}
 .mx-layers {grid-area:2/1;overflow:auto;overscroll-behavior:contain;scrollbar-color:var(--mx-line) transparent}
-.mx-layers header {justify-content:space-between;padding-inline-start:14px;font-weight:600}
+.mx-layers header {justify-content:space-between;padding-inline-start:14px;font-size:.9375rem;line-height:1.35;font-weight:600;overflow-wrap:anywhere}
+.mx-shell .mx-layers > header > button {max-inline-size:50%;white-space:normal;font-size:.8125rem;font-weight:500;line-height:1.35}
+@container mx (height < 150px) {
+  .mx-shell > .mx-floating header {position:static}
+  /* Keep one scroll region when the header would consume most of the panel. */
+  .mx-shell > .mx-layers.mx-coverage {overflow:auto}
+  .mx-shell > .mx-coverage .mx-fields {flex:none;overflow:visible}
+}
 .mx-layer {flex-wrap:wrap;padding-block:5px}
 .mx-shell .mx-layer button:first-child {font-size:.8125rem;gap:8px;min-inline-size:0;white-space:normal;flex:1 1 0;text-align:start;justify-content:flex-start}
 .mx-shell .mx-layer .mx-layer-label {
@@ -366,6 +379,13 @@ const shell = `
   .mx-shell .mx-commands button {min-block-size:min(39px,var(--mx-target))}
 }
 .mx-shell .mx-commands button.mx-more {display:none}
+/* Seven controls plus two 2px insets. Keep More available in narrow desktop embeds too. */
+  @container mx (width < 228px) {
+    .mx-shell .mx-commands:has(.mx-transport) button.mx-more {display:inline-flex}
+    .mx-shell .mx-commands:has(.mx-transport) .mx-more[aria-expanded=false] ~ button,
+    .mx-shell .mx-commands:has(.mx-more[aria-expanded=true]) .mx-transport {display:none}
+    .mx-shell .mx-commands:dir(rtl) .mx-more[aria-expanded=true] svg {transform:scaleX(-1)}
+  }
 @media(any-pointer:coarse) {
   .mx-shell {--mx-target:44px}
   @container mx (width < 312px) {

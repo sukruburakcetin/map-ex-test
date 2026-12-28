@@ -97,7 +97,7 @@ export function PointDetailsCard(props:Props) {
               </div>)}
               <small>{owned('Full cloud, including this point and hidden points. Counts do not indicate accuracy.')}</small>
             </details>
-          : <button type="button" className="pc-density" onClick={()=>setNearby({sample:props.sample!,counts:props.countNearby!()})}>
+          : <button type="button" className="mly-text-action pc-density" onClick={()=>setNearby({sample:props.sample!,counts:props.countNearby!()})}>
               {owned('Count nearby points')}
             </button>)}
         <button type="button" className="pc-copy" onClick={props.copy}

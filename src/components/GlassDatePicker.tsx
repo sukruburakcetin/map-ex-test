@@ -78,6 +78,24 @@ export class GlassDatePicker extends React.PureComponent<GlassDatePickerProps, G
             return;
         }
         if (!(event.target as HTMLElement).classList.contains("day-cell")) return;
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        if (['Home','End','PageUp','PageDown'].includes(event.key)) {
+            event.preventDefault();
+            event.stopPropagation();
+            const {viewYear, viewMonth, cursorDay} = this.state;
+            const day = Math.min(cursorDay, daysInMonth(viewYear, viewMonth));
+            const date = new Date(viewYear, viewMonth, day);
+            if (event.key === 'Home' || event.key === 'End') {
+                const offset = (date.getDay() - firstWeekday(this.context.formatLocale) + 7) % 7;
+                date.setDate(day - offset + (event.key === 'End' ? 6 : 0));
+            } else {
+                const delta = (event.key === 'PageUp' ? -1 : 1) * (event.shiftKey ? 12 : 1);
+                date.setMonth(viewMonth + delta, 1);
+                date.setDate(Math.min(day, daysInMonth(date.getFullYear(),date.getMonth())));
+            }
+            this.setState({viewYear:date.getFullYear(),viewMonth:date.getMonth(),cursorDay:date.getDate()},this.focusDay);
+            return;
+        }
         const rtl = this.context.direction === "rtl";
         const step = event.key === "ArrowLeft" ? (rtl ? 1 : -1) : event.key === "ArrowRight" ? (rtl ? -1 : 1)
             : event.key === "ArrowUp" ? -7 : event.key === "ArrowDown" ? 7 : 0;
@@ -248,7 +266,7 @@ export class GlassDatePicker extends React.PureComponent<GlassDatePickerProps, G
                         {/* Year navigation */}
                         <div style={dateYearNavigationStyle}>
                             <button type="button" aria-label={t('previousYear')} onClick={this.prevYear} style={NAV_BTN}>{this.context.direction==='rtl'?'»':'«'}</button>
-                            <span style={dateYearLabelStyle}>
+                            <span aria-live="polite" style={dateYearLabelStyle}>
                                 {new Intl.NumberFormat(locale,{useGrouping:false}).format(viewYear)}
                             </span>
                             <button type="button" aria-label={t('nextYear')} onClick={this.nextYear} style={NAV_BTN}>{this.context.direction==='rtl'?'«':'»'}</button>
@@ -257,7 +275,7 @@ export class GlassDatePicker extends React.PureComponent<GlassDatePickerProps, G
                         {/* Month navigation */}
                         <div style={dateMonthNavigationStyle}>
                             <button type="button" aria-label={t('previousMonth')} onClick={this.prevMonth} style={NAV_BTN}>{this.context.direction==='rtl'?'›':'‹'}</button>
-                            <span style={dateMonthLabelStyle}>
+                            <span aria-live="polite" style={dateMonthLabelStyle}>
                                 {new Intl.DateTimeFormat(locale,{month:'long'}).format(new Date(viewYear,viewMonth,1))}
                             </span>
                             <button type="button" aria-label={t('nextMonth')} onClick={this.nextMonth} style={NAV_BTN}>{this.context.direction==='rtl'?'‹':'›'}</button>

@@ -12,6 +12,7 @@ export interface ImageTrayState {
     id: string;
   };
   nearbyCanExpand?: boolean;
+  nearbyFailure?: { imageId: string; expanded: boolean } | null;
   nearbyLoading?: boolean;
   nearbyImages?: NearbyImage[];
   alternateImages: AssociatedImage[];
@@ -26,7 +27,7 @@ export interface ImageTrayProps {
   t: LocaleValue["t"];
   owned: LocaleValue["owned"];
   onChangeTab(tab: "nearby" | "object"): void;
-  onSearchMore(): void;
+  onSearchMore(expanded?: boolean): void;
   onClose(): void;
   onNearbyPointerEnter: React.PointerEventHandler<HTMLDivElement>;
   onNearbyPointerLeave(): void;
@@ -102,6 +103,7 @@ export function ImageTray({
   const isNearby = !state.selectedFeatureMetadata || state.imageTrayTab !== "object";
   // Both rows stay mounted for scroll continuity. Rebuild each row independently.
   const { nearbyImages, alternateImages, imageId } = state;
+  const failure = !state.nearbyLoading && state.nearbyFailure?.imageId===imageId ? state.nearbyFailure : null;
   const currentNearbyId = selectedNearbyId || imageId;
   const strip = React.useRef<HTMLDivElement>(null);
   const objects = React.useRef<HTMLDivElement>(null);
@@ -164,7 +166,7 @@ export function ImageTray({
           aria-label={[t("appNearbyImages"), index + 1, creator, date].filter(Boolean).join(" · ")}
           key={img.id}
           title={[creator,date].filter(Boolean).join(" · ")}
-          className="mapillary-nearby-card"
+          className="mly-text-action mly-compact-action mapillary-nearby-card"
           onClick={() => {
             void onSelectNearby(img);
           }}
@@ -175,8 +177,8 @@ export function ImageTray({
           style={styles.nearbyCard(isCurrent)}
         >
           <span style={styles.nearbyPhoto}>
-            <img
-              key={img.thumb_256_url || img.thumb_512_url}
+            {(img.thumb_256_url || img.thumb_512_url) && <img
+              key={JSON.stringify([img.thumb_256_url,img.thumb_512_url])}
               src={img.thumb_256_url || img.thumb_512_url || undefined}
               decoding="async"
               onError={event => {
@@ -188,7 +190,8 @@ export function ImageTray({
               alt=""
               loading="lazy"
               style={styles.nearbyThumbnail}
-            />
+            />}
+            <span className="mx-missing-photo">{t("previewUnavailable")}</span>
           </span>
           <span style={styles.caption}>
             <span dir="auto" title={creator || undefined} style={styles.creator}>{creator}</span>
@@ -223,7 +226,7 @@ export function ImageTray({
           title={`${img.detectionLabel || t("appAssociatedCameraCapture")} · ${titleDate}`}
           style={styles.associatedCard(img.id === imageId)}
         >
-          <ObjectPreview key={img.thumbUrl} image={img} zoom={zoom} fallback={t("appAssociatedCameraCapture")}/>
+          <ObjectPreview key={img.thumbUrl} image={img} zoom={zoom} fallback={t("previewUnavailable")}/>
           <span style={styles.caption}>
             <span dir="auto" style={styles.creator}>
               {validBox(img.detectionBounds) ? t("appOutlined") : t("appOutlineUnavailable")}
@@ -287,13 +290,23 @@ export function ImageTray({
               <circle cx="8" cy="8" r="6"/><path d="M12.5 12.5L18 18M5 8H11"/>{!zoom && <path d="M8 5V11"/>}
             </svg>
           </button>}
-        {isNearby && state.nearbyCanExpand && (
+        {isNearby && failure ?
+          <span role="alert" style={{...styles.nearbyLoading,display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
+            {t("appNearbyImages")} · {t("imageInfoUnavailable")}
+            <button type="button" className="mly-text-action" style={styles.searchMore}
+              onClick={()=>{strip.current?.focus({preventScroll:true});onSearchMore(failure.expanded);}}>
+              {t("appRetry")}
+            </button>
+          </span>
+          : isNearby && state.nearbyLoading && !!nearbyImages?.length ?
+          <span role="status" style={styles.nearbyLoading}>{t("appNearbyLoadingCaptures")}</span>
+          : isNearby && state.nearbyCanExpand && (
           <button
             className="mly-text-action"
             type="button"
             disabled={!!state.nearbyLoading}
             title={t("appNearbySearchMoreHint")}
-            onClick={onSearchMore}
+            onClick={()=>{strip.current?.focus({preventScroll:true});onSearchMore();}}
             style={styles.searchMore}
           >
             {t("appNearbySearchMore")}
@@ -307,7 +320,7 @@ export function ImageTray({
       {/* Rows stay mounted while switching tabs, preserving independent scroll positions. */}
       <div className="mx-film" hidden={!isNearby}>
         {isNearby && count > 1 && edge(false)}
-      <div ref={strip}
+      <div ref={strip} tabIndex={-1}
         role={state.selectedFeatureMetadata ? "tabpanel" : "group"} onKeyDown={browseImages}
         id={trayId+"-panel-nearby"} aria-labelledby={state.selectedFeatureMetadata ? trayId+"-tab-nearby" : undefined}
         aria-label={state.selectedFeatureMetadata ? undefined : t("appNearbyImages")}
@@ -321,7 +334,7 @@ export function ImageTray({
             {t("appNearbyLoadingCaptures")}
           </span>
         )}
-        {!state.nearbyLoading && !state.nearbyImages?.length && (
+        {!failure && !state.nearbyLoading && !state.nearbyImages?.length && (
           <span role="status" style={styles.associatedStatus}>{t("appNoNearbyMapillaryImageryFound")}</span>
         )}
         {nearbyCards}
@@ -330,7 +343,7 @@ export function ImageTray({
       </div>
       <div className="mx-film" hidden={isNearby || !state.selectedFeatureMetadata}>
         {!isNearby && count > 1 && edge(false)}
-      <div ref={objects}
+      <div ref={objects} tabIndex={-1}
         role={state.selectedFeatureMetadata ? "tabpanel" : "group"} onKeyDown={browseImages}
         id={trayId+"-panel-object"} aria-labelledby={state.selectedFeatureMetadata ? trayId+"-tab-object" : undefined}
         aria-label={state.selectedFeatureMetadata ? undefined : t("appSelectedObjectImages")}
@@ -346,7 +359,10 @@ export function ImageTray({
         {!state.isFetchingAlternates && state.alternateImagesError && (
           <span style={styles.associatedStatus} role="alert">
             {<OwnedMessage source={String(state.alternateImagesError ?? "")} />}{" "}
-            <button className="mly-text-action" type="button" onClick={onRetryAssociated}>
+            <button className="mly-text-action" type="button" onClick={()=>{
+              objects.current?.focus({preventScroll:true});
+              onRetryAssociated();
+            }}>
               {" "}
               {t("appRetry")}{" "}
             </button>

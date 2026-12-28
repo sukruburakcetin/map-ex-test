@@ -30,6 +30,11 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
     const [layout, setLayout] = React.useState<'single'|'dock'>('dock');
     const [sheet, setSheet] = React.useState(false);
     const compact = layout !== 'dock';
+    const sheetReturn = React.useRef<{ page: 'more' | 'cloud'; top: number } | null>(null);
+    const enterPage = (page: 'more' | 'cloud') => {
+        sheetReturn.current = { page, top: dock.current?.querySelector<HTMLElement>('.mx-tool-sheet')?.scrollTop ?? 0 };
+        setOpen(page);
+    };
     const restoreLauncher = React.useRef(false);
     React.useLayoutEffect(() => {
         if (!sheet && restoreLauncher.current) {
@@ -59,11 +64,21 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
     };
     React.useLayoutEffect(() => { setSheet(false); setOpen(null); }, [layout, props.imageId, props.is3D]);
     React.useLayoutEffect(() => {
-        if (!compact || !sheet) return;
+        if (!compact || !sheet) {
+            sheetReturn.current = null;
+            return;
+        }
         const root = dock.current;
         const panel = root?.querySelector<HTMLElement>('.mx-tool-sheet');
-        if (panel) panel.scrollTop = 0;
-        root?.querySelector<HTMLButtonElement>('.mx-sheet-header button')?.focus({preventScroll:true});
+        const previous = !open && sheetReturn.current;
+        const origin = previous && panel?.querySelector<HTMLButtonElement>('[data-sheet-page="' + previous.page + '"]');
+        if (panel) panel.scrollTop = previous && origin ? previous.top : 0;
+        if (origin) {
+            sheetReturn.current = null;
+            origin.focus({preventScroll:true});
+        } else {
+            panel?.querySelector<HTMLButtonElement>('.mx-sheet-header button')?.focus({preventScroll:true});
+        }
         const outside = (event:Event) => {
             if (!root?.contains(event.target as Node)) { setSheet(false); setOpen(null); }
         };
@@ -233,7 +248,7 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
                 <select aria-label={owned("Appearance")} value={props.widgetThemePreference ?? ""}
                     onChange={event => { const theme = event.currentTarget.value; if (theme === "") props.onWidgetThemeChange?.(); else if (isWidgetTheme(theme)) props.onWidgetThemeChange?.(theme); }}>
                     <option value="">{owned("Use app default")}</option>
-                    <option value="graphite">{owned("Graphite GIS")}</option>
+                    <option value="graphite">{owned("Graphite")}</option>
                     <option value="green">{owned("Mapillary Green")}</option>
                     <option value="dark">{owned("Dark")}</option>
                     <option value="light">{owned("Porcelain")}</option>
@@ -249,7 +264,7 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
     </>;
     if (compact) {
         const action = (label:string, icon:React.ReactNode, run:()=>void, disabled=false, pressed?:boolean) =>
-            <button type="button" disabled={disabled} aria-pressed={pressed} onClick={() => { dismissSheet(); run(); }}>
+            <button className="mly-text-action mly-compact-action" type="button" disabled={disabled} aria-pressed={pressed} onClick={() => { dismissSheet(); run(); }}>
                 {icon}<span>{label}</span>
             </button>;
         const center = !props.hideCenterMapButton && action(t('centerMap'), <Icons.Crosshair size={17}/>, props.onCenterMap);
@@ -280,7 +295,7 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
                     {props.mapFollowEnabled && !props.hideMapFollowButton && action(t('lockImage'),<span aria-hidden="true">⌖</span>,()=>props.onToggleImageLock?.(),false,!!props.lockToImage)}
                     {props.is3D && !props.hideSyncHeadingButton && action(t('followHeading'),<Icons.CompassUnlocked color="currentColor"/>,props.onToggleSyncHeading,false,props.syncHeading)}
                     {cloudMode && action(cloudLabel,<Icons.PointCloud size={17}/>,props.onTogglePointCloud,cloudBlocked,cloudOn || !!props.pointCloudLoading)}
-                    {cloudMode && <button type="button" onClick={() => setOpen('cloud')}>{t('cloudMode')} ›</button>}
+                    {cloudMode && <button className="mly-text-action mly-compact-action" type="button" data-sheet-page="cloud" onClick={() => enterPage('cloud')}>{t('cloudMode')} ›</button>}
                     {!props.hideTimeTravel && props.hasTimeTravel && action(t('timeTravel'),<Icons.TimeTravel size={17}/>,()=>{
                         if (!currentImage || !props.imageId) return;
                         if (props.loadTimeTravelPreview) { setComparison(undefined); setTravelOpen(true); }
@@ -288,7 +303,7 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
                     },!currentImage)}
                     {!props.hideShareButton && action(t('shareView'),<Icons.Share size={17}/>,props.onShare)}
                     {!props.hideImageDownload && action(props.isDownloading?t('downloading'):t('downloadImage'),<Icons.Download size={17}/>,props.onDownload,!!props.isDownloading)}
-                    {preferences && <button type="button" onClick={() => setOpen('more')}>{props.onWidgetThemeChange?owned('Appearance'):t('moreActions')} ›</button>}
+                    {preferences && <button className="mly-text-action mly-compact-action" type="button" data-sheet-page="more" onClick={() => enterPage('more')}>{props.onWidgetThemeChange?owned('Appearance'):t('moreActions')} ›</button>}
                 </div>}
             </section>}
             {travelPreview}

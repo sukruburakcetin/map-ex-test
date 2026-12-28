@@ -505,7 +505,7 @@ class Setting extends React.PureComponent<AllWidgetSettingProps<IMConfig>, any> 
                 const theme = event.target.value;
                 if (isWidgetTheme(theme)) this.props.onSettingChange({ id: this.props.id, config: config.set("widgetTheme", theme) });
               }}>
-              <Option value="graphite">{this.context.owned("Graphite GIS")}</Option>
+              <Option value="graphite">{this.context.owned("Graphite")}</Option>
               <Option value="green">{this.context.owned("Mapillary Green")}</Option>
               <Option value="dark">{this.context.owned("Dark")}</Option>
               <Option value="light">{this.context.owned("Porcelain")}</Option>

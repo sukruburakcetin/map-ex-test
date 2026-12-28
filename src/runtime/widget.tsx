@@ -323,7 +323,7 @@ function WidgetChoices({children}:{children:React.ReactNode}) {
   const open=(event:React.SyntheticEvent)=>{
     const field=event.target;
     if (!(field instanceof HTMLSelectElement) || field.disabled || field.multiple || field.size>1) return;
-    const root=field.closest<HTMLElement>('.widget-mapillary,.mly-fullscreen-viewer');
+    const root=field.closest<HTMLElement>('.widget-mapillary,.mly-fullscreen-viewer,.mly-travel-dialog');
     if (!root || !field.options.length || !('showPopover' in HTMLElement.prototype)) return;
     const rect=field.getBoundingClientRect(), box=root.getBoundingClientRect();
     const left=Math.max(0,box.left)+4,right=Math.min(window.innerWidth,box.right)-4;
@@ -332,6 +332,7 @@ function WidgetChoices({children}:{children:React.ReactNode}) {
     event.preventDefault();
     if (close.current) close.current();
     const list=document.createElement('div');
+    list.className='mx-choice-list';
     list.setAttribute('popover','auto');
     list.setAttribute('role','listbox');
     list.setAttribute('aria-label',field.getAttribute('aria-label') || field.title || field.labels?.[0]?.firstChild?.textContent || field.value);
@@ -352,7 +353,11 @@ function WidgetChoices({children}:{children:React.ReactNode}) {
       document.removeEventListener('scroll',scrolled,true);
       list.remove();
     };
-    const scrolled=(e:Event)=>{if (!list.contains(e.target as Node)) dismiss();};
+    const scrolled=(e:Event)=>{
+      if (!(e.target instanceof Node) || !e.target.contains(field)) return;
+      const current=field.getBoundingClientRect();
+      if (Math.abs(current.top-rect.top)>1 || Math.abs(current.left-rect.left)>1) dismiss();
+    };
     const observer=new MutationObserver(()=>{if (!list.isConnected || !field.isConnected || field.disabled) dismiss();});
     for (const option of Array.from(field.options)) {
       if (option.hidden) continue;
@@ -376,10 +381,26 @@ function WidgetChoices({children}:{children:React.ReactNode}) {
       list.appendChild(button);
       if (!button.disabled) buttons.push(button);
     }
+    // Keep the search local to this popup. Typing moves focus without committing.
+    let prefix='', lastKey=-Infinity;
     list.onkeydown=e=>{
+      if (e.isComposing) return;
       const i=buttons.indexOf(document.activeElement as HTMLButtonElement);
       const next=e.key==='ArrowDown'?i+1:e.key==='ArrowUp'?i-1:e.key==='Home'?0:e.key==='End'?buttons.length-1:null;
-      if (next!==null) buttons[Math.min(buttons.length-1,Math.max(0,next))]?.focus();
+      if (e.key.length===1 && e.key!==' ' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        const key=e.key.toLocaleLowerCase();
+        const continuing=e.timeStamp-lastKey<650 && prefix!==key;
+        prefix=continuing ? prefix+key : key;
+        lastKey=e.timeStamp;
+        const start=Math.max(0,continuing ? i : i+1);
+        for (let offset=0;offset<buttons.length;offset++) {
+          const candidate=buttons[(start+offset)%buttons.length];
+          if (candidate.textContent?.trim().toLocaleLowerCase().startsWith(prefix)) {
+            candidate.focus();
+            break;
+          }
+        }
+      } else if (next!==null) buttons[Math.min(buttons.length-1,Math.max(0,next))]?.focus();
       else if (e.key==='Escape'||e.key==='Tab') {
         dismiss();field.focus({preventScroll:true});
         if (e.key==='Tab') return;
@@ -390,6 +411,7 @@ function WidgetChoices({children}:{children:React.ReactNode}) {
     close.current=dismiss;
     list.addEventListener('toggle',()=>{if (!list.matches(':popover-open')) dismiss();});
     observer.observe(root,{childList:true,subtree:true});
+    observer.observe(field,{attributes:true,attributeFilter:['disabled']});
     window.addEventListener('resize',dismiss);
     document.addEventListener('scroll',scrolled,true);
     list.showPopover();
@@ -399,11 +421,32 @@ function WidgetChoices({children}:{children:React.ReactNode}) {
     if (selected) list.scrollTop=selected.offsetTop-list.clientHeight/2;
   };
   return <div style={{display:'contents'}}
-    onMouseDownCapture={e=>{if (e.button===0) open(e);}}
-    onClickCapture={e=>{if (e.target instanceof HTMLSelectElement && !e.target.multiple && e.target.size<=1) {
-      if (!close.current) open(e); else e.preventDefault();
-    }}}
+    onMouseDownCapture={e=>{
+      // Suppress native mouse activation, then open after pointer release so the
+      // originating gesture cannot light-dismiss the new popover.
+      const field=e.target;
+      if (e.button===0 && field instanceof HTMLSelectElement && !field.disabled &&
+          !field.multiple && field.size<=1 && field.options.length && 'showPopover' in HTMLElement.prototype &&
+          field.closest('.widget-mapillary,.mly-fullscreen-viewer,.mly-travel-dialog')) e.preventDefault();
+    }}
+    onClickCapture={open}
     onKeyDownCapture={e=>{if (['Enter',' ','F4'].includes(e.key) || (e.altKey && e.key==='ArrowDown')) open(e);}}>
+    <style>{`
+      .mx-choice-list[role=listbox] > button[role=option]:enabled {cursor:pointer}
+      .mx-choice-list[role=listbox] > button[role=option]:disabled {opacity:.5;cursor:not-allowed}
+      .mx-choice-list[role=listbox] > button[role=option][aria-selected=true] {font-weight:600!important}
+      .mx-choice-list[role=listbox] > button[role=option]:focus-visible {outline:2px solid var(--mly-theme-accent,#53dc9b)!important}
+      .mx-choice-list[role=listbox] > button[role=option][aria-selected=true] {
+        border-inline-start:3px solid var(--mly-theme-accent,#53dc9b)!important;
+        padding-inline-start:6px!important
+      }
+      @media (hover:hover) and (pointer:fine) {
+        .mx-choice-list[role=listbox] > button[role=option]:enabled:hover {
+          background:var(--mly-theme-hover,#304046)!important;
+          box-shadow:inset 0 0 0 1px var(--mly-theme-accent,#53dc9b)!important
+        }
+      }
+    `}</style>
     {children}
   </div>;
 }
@@ -1434,7 +1477,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this._coverageSegmentTiers = coverage.segmentTiers;
       const view = this.state.jimuMapView?.view;
       const renderRevision = this._coverageRenderRevision;
-      this.setState({ coverageResult: coverage, coverageSegmentsVisible: !!view }, () => {
+      this.setState({ coverageResult: coverage, hiddenCoverageTiers: [], coverageSegmentsVisible: !!view }, () => {
         if (view && this.state.jimuMapView?.view === view && this._coverageRenderRevision === renderRevision &&
             this.state.coverageResult === coverage && this.state.coverageSegmentsVisible) {
           void this.drawCoverageSegments();
@@ -1517,6 +1560,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       const paths = groups[tier];
       for (let i = 0; i < paths.length; i += 512) graphics.push(new this.ArcGISModules.Graphic({
         geometry: { type: "polyline", paths: paths.slice(i, i + 512), spatialReference: { wkid: 4326 } },
+        visible: !this.state.hiddenCoverageTiers?.includes(tier),
         symbol: { type: "simple-line", ...styles[tier] }, attributes: { coverage_tier: tier },
       }));
     }
@@ -8704,6 +8748,20 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   }
 
   /** Toggles the road network coverage overlay on the map. */
+  private toggleCoverageTier = (tier: import('../components/types').SegmentTier) => {
+    this.setState(({hiddenCoverageTiers = []}) => ({
+      hiddenCoverageTiers: hiddenCoverageTiers.includes(tier)
+        ? hiddenCoverageTiers.filter(value => value !== tier) : [...hiddenCoverageTiers, tier]
+    }), () => {
+      const visible = !this.state.hiddenCoverageTiers?.includes(tier);
+      const update = (graphic: __esri.Graphic) => {
+        if (graphic.attributes?.coverage_tier === tier) graphic.visible = visible;
+      };
+      this._coverageSegmentsLayer?.graphics.forEach(update);
+      this._coveragePreview?.graphics.forEach(update);
+    });
+  };
+
   private toggleCoverageSegments = () => {
     if (this.state.coverageSegmentsVisible) this.clearCoverageSegments(false);
     else this.drawCoverageSegments();
@@ -14896,7 +14954,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           selectedNearbyId={this._nearbySelectedId} formatLocale={this._runtimeLocale?.formatLocale}
           t={this._runtimeLocale?.t ?? this._t} owned={this._runtimeLocale?.owned ?? this._owned}
           onChangeTab={tab => { this.highlightNearbyPin(null); if (tab === 'object') this.revealDetectionTools(); this.setState({ imageTrayTab: tab }); }}
-          onSearchMore={() => this.refreshNearbyAfterPause(true, true)}
+          onSearchMore={(expanded = true) => this.refreshNearbyAfterPause(true, expanded)}
           onClose={() => { this.highlightNearbyPin(null); this.setState({ nearbyStripOpen: false }); }}
           onNearbyPointerEnter={event => { if (event.pointerType === 'mouse' || event.pointerType === 'pen') this._nearbyPointerInside = true; }}
           onNearbyPointerLeave={() => { this._nearbyPointerInside = false; this._nearbyDiscovery?.flush(); }}
@@ -15237,6 +15295,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             coverageSegmentsVisible={this.state.coverageSegmentsVisible}
             turboPointsAvailable={!!this.turboCoverageLayer && !this.state.turboLoading}
             turboMinZoom={ZOOM.TURBO_MIN}
+            hiddenCoverageTiers={this.state.hiddenCoverageTiers}
+            onToggleCoverageTier={this.toggleCoverageTier}
             onToggleCoverageSegments={this.toggleCoverageSegments}
             onRunCoverageAnalysis={this.runCoverageAnalysis}
             onRunRegionalCoverageAnalysis={this.runRegionalCoverageAnalysis}

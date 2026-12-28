@@ -22,7 +22,7 @@ export function nearestNearbyImages(images:readonly NearbyImage[],lat:number,lon
 
 export interface NearbyDiscoveryDependencies {
   getState: () => { imageId: string | null; nearbyLoading?: boolean };
-  update: (patch: { nearbyLoading?: boolean; nearbyImages?: NearbyImage[]; nearbyCanExpand?: boolean }) => void;
+  update: (patch: { nearbyFailure?: {imageId:string;expanded:boolean}|null; nearbyLoading?: boolean; nearbyImages?: NearbyImage[]; nearbyCanExpand?: boolean }) => void;
   isPaused: () => boolean;
   isVisible?: () => boolean;
   isInteracting?: () => boolean;
@@ -78,7 +78,7 @@ export class NearbyImageDiscovery {
     const first=this.dependencies.isInitialLoad();if(first)this.dependencies.markInitialLoadComplete();
     const current=()=>this.identity===identity&&this.dependencies.getState().imageId===imageId&&this.dependencies.getToken()===token&&this.visible()&&this.dependencies.isPaused();
     const apply=(images:NearbyImage[],candidateLimit:number)=>{
-      const publish=()=>{if(current())this.dependencies.update({nearbyImages:nearestNearbyImages(images,lat,lon,imageId),nearbyLoading:false,nearbyCanExpand:candidateLimit<100&&images.length>=candidateLimit});};
+      const publish=()=>{if(current())this.dependencies.update({nearbyFailure:null,nearbyImages:nearestNearbyImages(images,lat,lon,imageId),nearbyLoading:false,nearbyCanExpand:candidateLimit<100&&images.length>=candidateLimit});};
       if(this.dependencies.isInteracting?.()){this.pendingApply=publish;this.dependencies.update({nearbyLoading:false});}
       else {this.pendingApply=null;publish();}
     };
@@ -90,7 +90,7 @@ export class NearbyImageDiscovery {
     const doFetch=()=>{
       this.timer=null;if(!current())return;
       const ctrl=new AbortController();this.controller=ctrl;
-      this.dependencies.update({nearbyLoading:true});
+      this.dependencies.update({nearbyFailure:null,nearbyLoading:true});
       const url=GRAPH_API.nearbyImages(lat,lon,50,limit)+`&access_token=${token}`;
       const request=async(signal:AbortSignal)=>{
         if(signal.aborted||ctrl.signal.aborted||this.controller!==ctrl||!current())throw new DOMException('Cancelled','AbortError');
@@ -116,7 +116,10 @@ export class NearbyImageDiscovery {
         for(const [cacheKey,entry]of this.cache)if(this.now()-entry.at>=120000)this.cache.delete(cacheKey);
         while(this.cache.size>12)this.cache.delete(this.cache.keys().next().value!);
         apply(images,limit);
-      }).catch(()=>{/* Optional failure retains loaded thumbnails. */}).finally(()=>{
+      }).catch(error=>{
+        if (!ctrl.signal.aborted && this.controller===ctrl && current() && error?.name!=='AbortError')
+          this.dependencies.update({nearbyFailure:{imageId,expanded}});
+      }).finally(()=>{
         if(this.controller!==ctrl)return;this.controller=null;
         if(!ctrl.signal.aborted)this.dependencies.update({nearbyLoading:false});
       });

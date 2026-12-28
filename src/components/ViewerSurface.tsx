@@ -187,7 +187,7 @@ export function ViewerSurface({
               {waiting ? t("uiPreparingYourTools") : guidance?.text || t("appClickAPointToViewImagery")}
             </div>
             {guidance?.action && guidance.label && !guidance.busy &&
-              <button type="button" className="mx-find" onClick={()=>{
+              <button type="button" className="mly-text-action mx-find" onClick={()=>{
                 if (guidance.action) onGuideAction?.(guidance.action);
               }}>{guidance.label}</button>}
           </div>

@@ -102,6 +102,7 @@ export interface WidgetState {
   coverageAnalysisMeter?: CoverageAnalysisMeter;
   coverageResult?: import("../components/types").CoverageResult | null;
   coverageSegmentsVisible?: boolean;
+  hiddenCoverageTiers?: import('../components/types').SegmentTier[];
   turboFilterStartDate?: string; // ISO yyyy-mm-dd
   turboFilterEndDate?: string; // ISO yyyy-mm-dd
   turboFilterOnFoot?: boolean;
@@ -258,6 +259,7 @@ export interface WidgetState {
   sightTargets: __esri.Point[];
   isViewshedMode: boolean;
   nearbyImages?: NearbyImage[];
+  nearbyFailure?: { imageId: string; expanded: boolean } | null;
   nearbyLoading?: boolean;
   nearbyStripOpen?: boolean;
   nearbyCanExpand?: boolean;

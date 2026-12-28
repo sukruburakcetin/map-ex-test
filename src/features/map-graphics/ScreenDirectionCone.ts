@@ -122,7 +122,10 @@ export class ScreenDirectionCone {
   const fan=this.element?.querySelector('[data-direction-fan]') as SVGElement|null;
   const marker=this.element?.querySelector('[data-current-image-marker]') as SVGElement|null;
   if(fan)fan.style.display=this.fanVisible?'':'none';
-  if(marker){marker.style.display=this.markerVisible?'':'none';marker.setAttribute('fill',this.markerFill);marker.setAttribute('fill-opacity',this.markerOpacity);}
+  if(marker){marker.style.display=this.markerVisible?'':'none';
+   if(marker.getAttribute('fill')!==this.markerFill)marker.setAttribute('fill',this.markerFill);
+   if(marker.getAttribute('fill-opacity')!==this.markerOpacity)marker.setAttribute('fill-opacity',this.markerOpacity);
+  }
  }
  private start(view:any):void {
   if(this.frame!=null)return;

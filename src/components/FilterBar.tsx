@@ -81,7 +81,7 @@ function CoverageFilters(p:FilterBarProps) {
         </select>
       </label>
       <label className="mx-color"><input type="checkbox" checked={!!p.turboColorByDate}
-        onChange={e=>p.onTurboColorByDateChange(e.currentTarget.checked)}/>{t('dateColor')}</label>
+        onChange={e=>p.onTurboColorByDateChange(e.currentTarget.checked)}/>{t('dateColor').replace(/\s*[:：]\s*$/, '')}</label>
     </div>;
 }
 
@@ -104,8 +104,10 @@ const coverageCss = `
 .mx-fields small {display:block;margin-top:3px;font-size:.8125rem}
 .mx-dates {display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
 .mx-dates > div {min-width:0;display:flex!important;flex-wrap:wrap}
-.mx-dates > div > button:first-child {flex:1;min-width:0;justify-content:flex-start!important}
-.mx-dates > div > button:first-child span {font-size:13px!important;line-height:1.35!important;white-space:normal;overflow-wrap:anywhere}
+.mx-dates > div > button:first-child {flex:1;min-width:0;justify-content:flex-start!important;align-items:center!important;gap:8px!important;text-align:start}
+.mx-dates > div > button:first-child svg {display:block;flex:none;width:16px;height:16px;margin:0;align-self:center}
+
+.mx-dates > div > button:first-child span {display:block;font-size:14px!important;line-height:20px!important;padding-block-start:1px;white-space:normal;overflow-wrap:anywhere}
 .mx-dates > div > button {min-height:var(--mx-target)!important}
 .mx-dates > div:has(.mly-date-popup) {grid-column:1/-1}
 .mx-dates .mly-date-popup {
@@ -160,14 +162,14 @@ const DetectionFilters: React.FC<PanelProps> = ({
     return (
         <div className="mx-detection">
           <div className="mx-switch" role="group" aria-label={showTrafficSignsFilterBox?t('signFilters'):t('objectFilters')}>
-            <button type="button" autoFocus aria-pressed={!display} onClick={()=>setDisplay(false)}>{owned('Categories')}</button>
-            {onSpriteScaleChange && <button type="button" aria-pressed={display} onClick={()=>setDisplay(true)}>{t('featureDisplay')}</button>}
+            <button className="mly-text-action mly-compact-action" type="button" autoFocus aria-pressed={!display} onClick={()=>setDisplay(false)}>{owned('Categories')}</button>
+            {onSpriteScaleChange && <button className="mly-text-action mly-compact-action" type="button" aria-pressed={display} onClick={()=>setDisplay(true)}>{t('featureDisplay')}</button>}
           </div>
             {/* TRAFFIC SIGN FILTERS */}
             {showTrafficSignsFilterBox && (
                 <div className="mx-editor" role="group" aria-label={t('signFilters')}>
                     <div hidden={display}>
-                    {onTrafficSignCategoriesChange ? <CategoryMultiSelect onDismiss={onDismiss} kind="signs" areaView={detectionAreaView} loadAreaCategories={loadAreaDetectionCategories} loadThumbnails={loadDetectionThumbnails} appearanceStyle={appearanceStyle} label={t('signFilters')} allLabel={t('uiAllSigns')} options={signOptions} selected={trafficSignsSelectedCodes} onChange={onTrafficSignCategoriesChange}/> : <GlassSelect floatingMenu compact
+                    {onTrafficSignCategoriesChange ? <CategoryMultiSelect onDismiss={onDismiss} kind="signs" areaView={detectionAreaView} loadAreaCategories={loadAreaDetectionCategories} loadThumbnails={loadDetectionThumbnails} appearanceStyle={appearanceStyle} label={t('signFilters')} allLabel={t('uiAllSigns')} options={signOptions} selected={trafficSignsSelectedCodes} onChange={onTrafficSignCategoriesChange}/> : <GlassSelect label={t('signFilters')} floatingMenu compact
                         value={trafficSignsFilterValue}
                         onChange={onTrafficSignsFilterChange}
                         options={signOptions}
@@ -183,7 +185,7 @@ const DetectionFilters: React.FC<PanelProps> = ({
             {showObjectsFilterBox && (
                 <div className="mx-editor" role="group" aria-label={t('objectFilters')}>
                     <div hidden={display}>
-                    {onObjectCategoriesChange ? <CategoryMultiSelect onDismiss={onDismiss} kind="objects" areaView={detectionAreaView} loadAreaCategories={loadAreaDetectionCategories} loadThumbnails={loadDetectionThumbnails} appearanceStyle={appearanceStyle} label={t('objectFilters')} allLabel={t('featureAllObjects')} options={pointOptions} selected={objectsSelectedCodes} onChange={onObjectCategoriesChange}/> : <GlassSelect floatingMenu compact
+                    {onObjectCategoriesChange ? <CategoryMultiSelect onDismiss={onDismiss} kind="objects" areaView={detectionAreaView} loadAreaCategories={loadAreaDetectionCategories} loadThumbnails={loadDetectionThumbnails} appearanceStyle={appearanceStyle} label={t('objectFilters')} allLabel={t('featureAllObjects')} options={pointOptions} selected={objectsSelectedCodes} onChange={onObjectCategoriesChange}/> : <GlassSelect label={t('objectFilters')} floatingMenu compact
                         value={objectsFilterValue}
                         onChange={onObjectsFilterChange}
                         options={pointOptions}

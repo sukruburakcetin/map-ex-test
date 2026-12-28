@@ -153,6 +153,8 @@ export interface InfoBoxProps {
   /** If true, hides the coverage analysis button entirely */
   hideCoverageAnalysis?: boolean;
   onToggleCoverageSegments: () => void;
+  hiddenCoverageTiers?: SegmentTier[];
+  onToggleCoverageTier?: (tier: SegmentTier) => void;
   onRunCoverageAnalysis: () => void;
   onRunRegionalCoverageAnalysis?: () => void;
   onRetryFailedCoverageTiles?: () => void;

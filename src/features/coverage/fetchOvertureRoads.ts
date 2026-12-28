@@ -3,7 +3,6 @@ import type { TurboBbox } from '../../utils/turboCoverageUtils';
 import { maxRegionalTileSegments } from './regionalCoverage';
 import { overtureRoadWorkerSource } from './overtureRoadWorkerSource';
 
-const release = '2026-10-21.0';
 export const maxViewportSpanDegrees = 0.20;
 
 function areaLimitError(message: string): Error {
@@ -72,7 +71,7 @@ export function createOvertureRoadReader(signal: AbortSignal, walking: boolean, 
           resolve(segments);
         } catch (error) { fail(error); }
       };
-      try { reader.postMessage({ release, bbox, walking, regional, segmentLimit: maxRegionalTileSegments }); }
+      try { reader.postMessage({ bbox, walking, regional, segmentLimit: maxRegionalTileSegments }); }
       catch (error) { fail(error); }
     });
   }

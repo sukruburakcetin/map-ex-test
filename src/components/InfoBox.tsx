@@ -132,7 +132,7 @@ function SceneDraw({start,mode,visibleOnly}: {visibleOnly:boolean;start:NonNulla
     if (armed) return start(mode,()=>setArmed(false),visibleOnly);
   },[armed,start,mode,visibleOnly]);
   return <React.Fragment>
-    <button type="button" aria-pressed={armed} onClick={()=>setArmed(!armed)}
+    <button className="mly-text-action" type="button" aria-pressed={armed} onClick={()=>setArmed(!armed)}
       style={{borderInlineStart:'3px solid '+lassoModes[mode].color}}>
       {owned(armed?'Cancel':'Draw in 3D')}
     </button>
@@ -207,7 +207,7 @@ function CloudBrush({start,scene,restore=false,operation,changeOperation}:{start
     </select>
     {!!size && <CloudRange label={owned('Radius')} min={4} max={64} step={1} value={radius}
       display={radius+' px'} change={setRadius} disabled={armed}/>}
-    <button type="button" aria-pressed={armed} onClick={()=>setStroke(armed?0:1)}
+    <button className="mly-text-action" type="button" aria-pressed={armed} onClick={()=>setStroke(armed?0:1)}
       style={{borderInlineStart:'3px solid '+(restore?'#ff86be':action==='hide'?'#ff806c':'#ffe344')}}>
       {owned(armed?'Cancel':size?'Brush':'Restore area')} · {owned(scene?'Scene':'Photo')}
     </button>
@@ -323,10 +323,10 @@ function NoiseReview({scan,selection,review,pick,sceneOnly}:{pick:InfoBoxProps['
       change={setMinimum} display={String(minimum)} disabled={busy || waiting}/>}
     {sizes ? null : seeded && !busy && !waiting ?
       <div style={{display:'grid',gridTemplateColumns:sceneOnly?'1fr':'repeat(2,minmax(0,1fr))',gap:2}}>
-        {(sceneOnly?[true]:[false,true]).map(scene=><button key={String(scene)} type="button"
+        {(sceneOnly?[true]:[false,true]).map(scene=><button className="mly-text-action mly-compact-action" key={String(scene)} type="button"
           onClick={()=>{setResult(undefined);setError(false);setArmed(scene);}}>{owned(scene?'Scene':'Photo')}</button>)}
       </div> :
-      <button type="button" onClick={()=>waiting?setArmed(undefined):void run()}>{owned(busy || waiting?'Cancel':'Scan selection')}</button>}
+      <button className="mly-text-action" type="button" onClick={()=>waiting?setArmed(undefined):void run()}>{owned(busy || waiting?'Cancel':'Scan selection')}</button>}
     {error && <small role="alert">{owned('Unavailable')}</small>}
     {result && <React.Fragment>
       {sizes ? <React.Fragment>
@@ -359,10 +359,10 @@ function NoiseReview({scan,selection,review,pick,sceneOnly}:{pick:InfoBoxProps['
       {connected && !result.count && <small>{owned('No linked points. Increase the radius.')}</small>}
       {!connected && result.count>0 && <small>{owned('Check wires and edges before hiding.')}</small>}
       {kept===result.total ? <small>{owned('All selected points match.')}</small> :
-        result.count>0 && <button type="button" onClick={()=>{
+        result.count>0 && <button className="mly-text-action" type="button" onClick={()=>{
           if (result.select(chosen)) review(); else {setResult(undefined);setError(true);}
         }}>{owned(chosen && chosen.length>1?'Keep groups':connected?'Keep group':'Select isolated')}</button>}
-      {result.preview && <button type="button" onClick={()=>setResult(undefined)}>{owned('Cancel')}</button>}
+      {result.preview && <button className="mly-text-action" type="button" onClick={()=>setResult(undefined)}>{owned('Cancel')}</button>}
     </React.Fragment>}
   </React.Fragment>;
 }
@@ -407,7 +407,7 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
   return <div className="mly-lasso-workspace">
     <div className="mly-lasso-header" role="group" aria-label={t('uiLasso')}>
       <div className="mly-lasso-summary">
-        <button type="button" className="mly-lasso-exit" ref={exitRef} data-cloud-tool-toggle=""
+        <button type="button" className="mly-text-action mly-compact-action mly-lasso-exit" ref={exitRef} data-cloud-tool-toggle=""
           title={t('uiToggleLassoPointSelection')} onClick={tools.onToggleLassoMode}>
           {count!=null || tools.hasLassoDrawing ? t('uiClear') : owned('Back')} <span aria-hidden="true">{direction==='rtl'?'←':'→'}</span> {owned('Tools')}
         </button>
@@ -441,7 +441,7 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
     <div className="mly-lasso-body" key={active}>
         {(active==='Select' || active==='Brush') && tools.onSceneLasso && tools.cloudDisplay?.target!=='scene' &&
           <div role="group" aria-label={owned('Draw on')} style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:2}}>
-            {[false,true].map(scene=><button key={String(scene)} type="button"
+            {[false,true].map(scene=><button className="mly-text-action mly-compact-action" key={String(scene)} type="button"
               aria-pressed={scene===!!tools.sceneLasso} onClick={()=>{if (scene!==!!tools.sceneLasso) tools.onLassoSurface?.(scene);}}
               style={{paddingInline:1,background:scene===!!tools.sceneLasso?'var(--mly-theme-primary,#087451)':undefined,
                 color:scene===!!tools.sceneLasso?'white':undefined}}>
@@ -480,7 +480,7 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
               </label>;
             })}
           </div>}
-          {report && active!=='View' && <button type="button" className="mly-depth-report"
+          {report && active!=='View' && <button type="button" className="mly-text-action mly-compact-action mly-depth-report"
             onClick={()=>setSection('Depth')} title={owned('Latest stroke')}>
             {owned(depthLabels[report.mode])} · {presentation.number(report.count)} / {presentation.number(report.total)}
             {report.range && <bdi>{presentation.number(report.range[0])}–{presentation.number(report.range[1])} m</bdi>}
@@ -499,7 +499,7 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
             {(['replace','add','subtract','intersect'] as const).map(mode=>{
               const {label,symbol,color}=lassoModes[mode];
               const pressed=next===lassoModes[mode];
-              return <button key={mode} type="button" title={owned(label)} aria-label={owned(label)}
+              return <button className="mly-text-action mly-compact-action" key={mode} type="button" title={owned(label)} aria-label={owned(label)}
                 aria-pressed={pressed} onClick={()=>tools.onLassoOperation?.(mode)}
                 style={{background:pressed?color:'#122b27',color:pressed?'#102520':color}}>
                 {symbol}<span>{owned(label)}</span>
@@ -601,7 +601,7 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
               </span>
             </label>
             {index>0 && tools.onRestoreLasso &&
-              <button type="button" style={{width:'100%',font:'inherit',padding:2,minHeight:24,whiteSpace:'normal'}}
+              <button className="mly-text-action mly-compact-action" type="button" style={{width:'100%',font:'inherit',padding:2,minHeight:24,whiteSpace:'normal'}}
                 onClick={()=>tools.onRestoreLasso?.(id)}>
                 {owned('Restore')}
               </button>}
@@ -614,10 +614,10 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
         <strong>{owned('This browser')}</strong>
         <small>{owned('Selected')} · {presentation.number(count ?? 0)}<br/>
           {owned('Hidden')} · {presentation.number(tools.hiddenPointCount ?? 0)}</small>
-        <button type="button" disabled={!count && !tools.hiddenPointCount}
+        <button className="mly-text-action" type="button" disabled={!count && !tools.hiddenPointCount}
           onClick={()=>tools.onEditSession?.('save')}>{owned('Save edits')}</button>
-        <button type="button" onClick={()=>tools.onEditSession?.('restore')}>{owned('Restore edits')}</button>
-        <button type="button" onClick={()=>tools.onEditSession?.('delete')}>{owned('Delete saved edits')}</button>
+        <button className="mly-text-action" type="button" onClick={()=>tools.onEditSession?.('restore')}>{owned('Restore edits')}</button>
+        <button className="mly-text-action" type="button" onClick={()=>tools.onEditSession?.('delete')}>{owned('Delete saved edits')}</button>
         <small>{owned('Restore on the same image and crop.')}</small>
       </React.Fragment>}
       {active==='Export' && <React.Fragment>
@@ -626,7 +626,7 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
           <small>{owned('Hidden')} · {presentation.number(tools.hiddenPointCount ?? 0)}</small>
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(58px,100%),1fr))",gap:3}} role="group" aria-label={owned('Cleaned crop')}>
             {(['las','ply','csv','geojson'] as const).map(format=>
-              <button key={format} type="button" disabled={!tools.cleanCropCount || tools.pointCloudExportLoading}
+              <button className="mly-text-action mly-compact-action" key={format} type="button" disabled={!tools.cleanCropCount || tools.pointCloudExportLoading}
                 onClick={()=>tools.onExportCleanCrop?.(format)}>
                 {format==='geojson'?'GeoJSON':format.toUpperCase()}
               </button>)}
@@ -637,7 +637,7 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
           <strong>{owned('Export selection')} · {presentation.number(count)}</strong>
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(58px,100%),1fr))",gap:3}} role="group" aria-label={owned('Export selection')}>
             {(['csv','geojson'] as const).map(format=>
-              <button key={format} type="button" disabled={tools.pointCloudExportLoading}
+              <button className="mly-text-action mly-compact-action" key={format} type="button" disabled={tools.pointCloudExportLoading}
                 onClick={()=>tools.onExportLasso?.(format)}>
                 {format==='csv'?'CSV':'GeoJSON'}
               </button>)}
@@ -1394,7 +1394,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
             <section className="mly-info-coverage" aria-label={this.context.t('uiStreetCoverage')}>
               {showCoverageTrigger && <CoverageAnalysisTrigger coverageAnalysisOfferRegion={this.props.coverageAnalysisOfferRegion} onRunRegionalCoverageAnalysis={this.props.onRunRegionalCoverageAnalysis} coverageAnalysisOfferSmallerArea={this.props.coverageAnalysisOfferSmallerArea} onRunSmallerCoverageAnalysis={this.props.onRunSmallerCoverageAnalysis} coverageAnalysisMeter={coverageAnalysisMeter} currentZoom={currentZoom} jimuMapViewZoom={jimuMapViewZoom} turboPointsAvailable={turboPointsAvailable} coverageAnalysisLoading={coverageAnalysisLoading} coverageResult={coverageResult} onRunCoverageAnalysis={onRunCoverageAnalysis} turboMinZoom={turboMinZoom} />}
               {(coverageAnalysisLoading || coverageResult) && (
-                <CoverageAnalysisResults onRetryFailedCoverageTiles={this.props.onRetryFailedCoverageTiles} coverageAnalysisLoading={coverageAnalysisLoading} coverageAnalysisProgress={coverageAnalysisProgress} coverageAnalysisMeter={coverageAnalysisMeter} onCancelCoverageAnalysis={onCancelCoverageAnalysis} coverageResult={coverageResult} coverageSegmentsVisible={coverageSegmentsVisible} onToggleCoverageSegments={onToggleCoverageSegments} />
+                <CoverageAnalysisResults hiddenCoverageTiers={this.props.hiddenCoverageTiers} onToggleCoverageTier={this.props.onToggleCoverageTier} onRetryFailedCoverageTiles={this.props.onRetryFailedCoverageTiles} coverageAnalysisLoading={coverageAnalysisLoading} coverageAnalysisProgress={coverageAnalysisProgress} coverageAnalysisMeter={coverageAnalysisMeter} onCancelCoverageAnalysis={onCancelCoverageAnalysis} coverageResult={coverageResult} coverageSegmentsVisible={coverageSegmentsVisible} onToggleCoverageSegments={onToggleCoverageSegments} />
               )}
               {canPlanRoute && taskButton('route')}
               {coverageResult && !coverageAnalysisLoading && (

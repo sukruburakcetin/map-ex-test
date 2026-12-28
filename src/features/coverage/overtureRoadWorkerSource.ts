@@ -15,27 +15,59 @@ function areaLimit(message) {
 const stacMaxBytes = 8 * 1024 * 1024;
 const roadBucket = 'overturemaps-us-west-2';
 
-async function loadRoadIndex(release, metrics) {
-  const response = await fetch('https://stac.overturemaps.org/' + encodeURIComponent(release) + '/collections.parquet');
-  if (!response.ok || !response.body) throw new Error('Overture STAC index returned HTTP ' + response.status + '.');
+const stacRoot = 'https://stac.overturemaps.org/';
+
+async function readIndexBytes(response, limit, label) {
+  if (!response.ok || !response.body) throw new Error('Overture ' + label + ' returned HTTP ' + response.status + '.');
   const reader = response.body.getReader();
   const chunks = [];
+  let size = 0;
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
-    metrics.indexBytesReceived += value.byteLength;
-    if (metrics.indexBytesReceived > stacMaxBytes) {
+    size += value.byteLength;
+    if (size > limit) {
       await reader.cancel();
-      throw new Error('Overture STAC index exceeded the 8 MiB test budget.');
+      throw new Error('Overture ' + label + ' exceeded its download limit.');
     }
     chunks.push(value);
   }
-  const file = await new Blob(chunks).arrayBuffer();
-  const rows = await parquetReadObjects({ file, compressors, columns: ['type', 'collection', 'bbox', 'assets'] });
-  const segments = rows.filter(row => row.type === 'Feature' && row.collection === 'segment');
-  if (!segments.length) throw new Error('The Overture STAC index lists no segment files.');
-  metrics.indexedSegmentFiles = segments.length;
-  return segments;
+  return new Blob(chunks).arrayBuffer();
+}
+
+async function loadRoadIndex(metrics) {
+  const bytes = await readIndexBytes(await fetch(stacRoot + 'catalog.json'), 2 * 1024 * 1024, 'STAC catalog');
+  const catalog = JSON.parse(new TextDecoder().decode(bytes));
+  const releases = new Set();
+  function add(id) {
+    if (typeof id === 'string' && /^\d{4}-\d{2}-\d{2}\.\d+$/.test(id)) releases.add(id);
+  }
+  add(catalog.latest);
+  for (const link of catalog.links || []) {
+    if (!['child','latest'].includes(link?.rel) || typeof link.href !== 'string') continue;
+    let url;
+    try { url = new URL(link.href, stacRoot); } catch { continue; }
+    if (url.origin === new URL(stacRoot).origin) url.pathname.split('/').forEach(add);
+  }
+  const candidates = [...releases].sort((a,b) => b.localeCompare(a,'en',{numeric:true}));
+  if (!candidates.length) throw new Error('Overture STAC catalog contains no dated releases.');
+  // Pin one working release for the entire regional run, including its S3 prefix.
+  for (const release of candidates.slice(0,3)) {
+    const response = await fetch(stacRoot + release + '/collections.parquet');
+    if (response.status === 404 || response.status === 410) {
+      await response.body?.cancel();
+      continue;
+    }
+    const file = await readIndexBytes(response, stacMaxBytes, 'STAC index');
+    metrics.indexBytesReceived += file.byteLength;
+    const rows = await parquetReadObjects({ file, compressors, columns: ['type', 'collection', 'bbox', 'assets'] });
+    const segments = rows.filter(row => row.type === 'Feature' && row.collection === 'segment');
+    if (!segments.length) throw new Error('The Overture STAC index lists no segment files.');
+    metrics.indexedSegmentFiles = segments.length;
+    metrics.release = release;
+    return {release, segments};
+  }
+  throw new Error('No road index is available for the latest Overture releases. Try again later.');
 }
 
 function selectRoadFiles(segments, release, bbox) {
@@ -194,7 +226,7 @@ const openFiles = new Map();
 const decodedGroups = new Map();
 let roadIndex;
 
-self.onmessage = async ({ data: { release, bbox, walking, regional, segmentLimit } }) => {
+self.onmessage = async ({ data: { bbox, walking, regional, segmentLimit } }) => {
   const columns = ['id', 'class', 'subtype', 'bbox', 'geometry'];
   if (walking) columns.push('access_restrictions');
   const elements = [];
@@ -209,8 +241,8 @@ self.onmessage = async ({ data: { release, bbox, walking, regional, segmentLimit
     batchVertices = 0;
   };
   try {
-    roadIndex ??= await loadRoadIndex(release, metrics);
-    const files = selectRoadFiles(roadIndex, release, bbox);
+    roadIndex ??= await loadRoadIndex(metrics);
+    const files = selectRoadFiles(roadIndex.segments, roadIndex.release, bbox);
     for (const url of files) {
       let opened = openFiles.get(url);
       if (!opened) {
