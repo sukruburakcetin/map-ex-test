@@ -7,6 +7,8 @@ interface Props { onDismiss: () => void; mapView?: __esri.MapView | __esri.Scene
 export function DetectionDisplayControls({onDismiss:close,zoom,label,scale,opacity,onScale,onOpacity,onReset,mode='selected',onMode,reduceOverlap=false,onOverlap,labels=false,onLabels}: Props) {
   const {t,owned,direction,formatLocale}=useWidgetLocale();
   const percent=(v:number)=>new Intl.NumberFormat(formatLocale,{style:'percent',maximumFractionDigits:0}).format(v);
+  const opacityPct=Math.round(opacity*100);
+  const opacityName=label+' · '+owned('Opacity');
   const button:React.CSSProperties={minHeight:36,padding:'5px 7px',border:'1px solid var(--mly-theme-border, #648b7366)',borderRadius:5,color:'inherit',background:'var(--mly-theme-control, #244633)',font:'inherit',cursor:'pointer'};
   return <div role="group" aria-label={label} dir={direction} className="mly-detection-display-menu" style={{padding:12}}>
       <style>{`.mly-detection-display-menu button{font:inherit!important;min-width:0;white-space:normal;overflow-wrap:anywhere}.mly-detection-display-menu .mly-detection-size-options button{white-space:nowrap;overflow-wrap:normal;padding-inline:3px!important}.mly-detection-display-menu input{box-sizing:border-box;max-width:100%}
@@ -20,7 +22,17 @@ export function DetectionDisplayControls({onDismiss:close,zoom,label,scale,opaci
         @media(any-pointer:coarse){.mly-detection-display-menu button{min-height:44px!important}}`}</style>
       <div style={{marginTop:10}}>{t('size')}</div>
       <div role="group" aria-label={t('iconSize',{label})} className="mly-detection-size-options" style={{display:'grid',gridTemplateColumns:'repeat(5,minmax(0,1fr))',gap:4,marginTop:4}}>{[.75,1,1.25,1.5,2].map(value=><button key={value} type="button" className="mly-text-action" aria-pressed={value===scale} onClick={()=>onScale(value)} style={{...button,background:value===scale?'var(--mly-theme-selected, #347852)':'var(--mly-theme-control, #244633)'}}>{percent(value)}</button>)}</div>
-      <label style={{display:'block',marginTop:12}}>{owned('Opacity')} <output>{percent(opacity)}</output><input aria-label={`${label}: ${owned('Opacity')}`} type="range" min="20" max="100" step="5" value={Math.round(opacity*100)} onChange={event=>onOpacity(Number(event.target.value)/100)} style={{display:'block',width:'100%',minHeight:32,accentColor:'var(--mly-theme-check, #63c38e)'}}/></label>
+      <div role="group" aria-label={opacityName} style={{marginBlock:10}}>
+        <div>{owned('Opacity')} <output>{percent(opacity)}</output></div>
+        <div style={{display:'grid',gridTemplateColumns:'auto minmax(0,1fr) auto',gap:6,alignItems:'center',marginTop:4}}>
+          <button type="button" style={{...button,minWidth:'var(--mx-target,36px)'}} aria-label={opacityName+' − '+percent(.05)}
+            disabled={opacityPct<=20} onClick={()=>onOpacity(Math.max(20,opacityPct-5)/100)}>−</button>
+          <input aria-label={opacityName} aria-valuetext={percent(opacity)} type="range" min="20" max="100" step="5" value={opacityPct}
+            onChange={event=>onOpacity(Number(event.target.value)/100)} style={{margin:0,width:'100%',minWidth:0,minHeight:32,accentColor:'var(--mly-theme-check, #63c38e)'}}/>
+          <button type="button" style={{...button,minWidth:'var(--mx-target,36px)'}} aria-label={opacityName+' + '+percent(.05)}
+            disabled={opacityPct>=100} onClick={()=>onOpacity(Math.min(100,opacityPct+5)/100)}>+</button>
+        </div>
+      </div>
       <div style={{paddingTop:10,borderTop:'1px solid var(--mly-theme-border, #648b73)'}}>{owned('Category display')}</div>
       <div role="group" aria-label={owned('Category display')} style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6,marginTop:8}}>
         {(['selected','highlight'] as const).map(value=><button key={value} type="button" className="mly-text-action" aria-pressed={mode===value} onClick={()=>{try{if(sessionStorage.getItem('mlyDisplayDebug')==='1')console.info('[Mapillary display mode]',JSON.stringify({stage:'button',requested:value,current:mode,hasCallback:typeof onMode==='function'}));}catch{}onMode?.(value);}} style={{...button,background:mode===value?'var(--mly-theme-selected, #347852)':'var(--mly-theme-control, #244633)'}}>{mode===value && <span aria-hidden="true">✓ </span>}{owned(value==='selected'?'Selected only':'Highlight matches')}</button>)}

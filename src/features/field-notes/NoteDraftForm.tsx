@@ -44,7 +44,7 @@ export const NoteDraftForm: React.FC<NoteDraftFormProps> = props => {
                         style={noteDraftTextStyle}
                     /></label>
                     {props.sharingEnabled && <label style={noteDraftShareStyle}><input type="checkbox" checked={share} onChange={event => setShare(event.target.checked)} /> {t('uiAlsoShareWithYourOrganization')} </label>}
-                    <div style={noteDraftActionsStyle}>
+                    <div className="mx-note-save" style={noteDraftActionsStyle}>
                         <button type="button" className="mly-text-action"
                             onClick={onCancelPending}
                             style={noteDraftCancelStyle}

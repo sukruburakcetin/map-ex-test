@@ -14,7 +14,7 @@ export const controlBarCompactCss = `
   scrollbar-color: var(--mly-theme-border, #6c9c83) transparent; overscroll-behavior: contain;
   border: 1px solid var(--mly-theme-rail-border, var(--mly-theme-border, rgba(170,205,188,.24))); border-radius: 10px;
   background: var(--mly-theme-rail-surface, var(--mly-theme-chrome, rgba(18,31,27,.68)));
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: var(--mly-theme-text, #e7f3ec);
+  backdrop-filter: var(--mly-theme-control-filter, blur(8px)); -webkit-backdrop-filter: var(--mly-theme-control-filter, blur(8px)); color: var(--mly-theme-text, #e7f3ec);
   box-shadow: 0 3px 12px rgba(0,0,0,.24);
 }
 .glass-control-panel.mly-control-rail::-webkit-scrollbar { display: block; width: 3px; }
@@ -92,20 +92,75 @@ export const imageUtilityPanelStyle = {
             gap: "3px",
             padding: "1px 3px 1px 2px",
             background: "rgba(20, 20, 20, 0.4)",
-            backdropFilter: "blur(1px)",
-            WebkitBackdropFilter: "blur(1px)",
+            backdropFilter: "var(--mly-theme-control-filter, blur(1px))",
+            WebkitBackdropFilter: "var(--mly-theme-control-filter, blur(1px))",
             borderRadius: "12px",
             boxShadow: "0 8px 32px 0 rgba(0, 0, 0, 0.30)",
         } as const;
 
 /** Scoped dock rules take precedence over legacy utility grids and fullscreen offsets. */
 export const utilityDockCss = `
+.mx-image-tools {
+  position:absolute;inset:0;pointer-events:none;z-index:10000;
+  display:flex;align-items:end;color:var(--mly-theme-text);font-size:13px;
+}
+.mx-image-tools button {
+  display:flex;align-items:center;justify-content:center;gap:5px;min-height:44px;
+  border:0;border-radius:4px;background:transparent;font:inherit;color:inherit;
+  cursor:pointer;overflow-wrap:anywhere;line-height:1.25;padding:4px 7px
+}
+.mx-image-tools button:enabled:is(:hover,:active,[aria-pressed=true]) {
+  background:var(--mly-theme-selected);color:var(--mx-action)
+}
+.mx-image-tools button:disabled {opacity:.55;cursor:default}
+.mx-image-tools button:focus-visible {outline:2px solid var(--mx-action);outline-offset:-3px}
+.mx-tools-launch {
+  position:absolute;left:6px;bottom:24px;display:flex;pointer-events:auto;
+  max-width:calc(100% - 66px);background:var(--mly-theme-panel);border:1px solid var(--mx-line);border-radius:6px
+}
+.mx-tools-launch button {min-width:44px}
+.mx-image-tools .mx-tools-launch {
+  background:transparent;border:0;isolation:isolate
+}
+.mx-tools-launch::before {
+  content:"";position:absolute;inset:4px;z-index:-1;background:var(--mly-theme-panel);
+  border:1px solid var(--mx-line);border-radius:6px
+}
+.mx-tools-launch button[data-active] {color:var(--mx-action)}
+.mx-image-tools[data-open] .mx-tools-launch {display:none}
+.mx-shell:has(.mx-image-tools[data-open]) .mx-inspector:not(.is-open) {visibility:hidden}
+.mx-tool-sheet {
+  pointer-events:auto;box-sizing:border-box;width:100%;max-height:100%;overflow:auto;
+  scrollbar-color:var(--mx-line) transparent;scrollbar-width:thin;overscroll-behavior:contain;
+  background:var(--mly-theme-panel);border-top:1px solid var(--mx-line)
+}
+.mx-sheet-header {
+  display:flex;align-items:center;gap:6px;padding-inline-start:10px;position:sticky;top:0;
+  background:var(--mly-theme-panel);border-bottom:1px solid var(--mx-line);z-index:1
+}
+.mx-sheet-header button {min-width:44px;font-size:21px}
+.mx-sheet-header strong {flex:1;min-width:0;overflow-wrap:anywhere}
+.mx-tools-launch button {width:44px}
+.mx-tools-launch button[data-active]::after {
+  content:"";position:absolute;top:8px;right:8px;width:6px;height:6px;border-radius:50%;background:currentColor
+}
+.mx-tool-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:4px;gap:3px}
+.mx-tool-grid button {flex-direction:column;gap:3px;min-width:0;font-size:12px}
+.mx-tool-grid button svg {width:17px;height:17px}
+.mx-image-tools .mx-sheet-page {position:static!important;width:100%!important;max-height:none!important;
+  overflow:visible;border:none;box-shadow:none;background:transparent}
+.mx-sheet-page select,.mx-sheet-page button {min-height:44px!important}
+@container mly-viewer-pane (width < 260px) {
+  .mx-tool-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container mly-viewer-pane (height <= 200px) {.mx-tool-sheet {height:100%}}
+
 .glass-image-utility-panel.mly-utility-dock {
   position: absolute; z-index: 10000; top: auto !important; left: auto !important; right: 56px !important; bottom: 44px !important;
   display: flex !important; flex-wrap: wrap; align-items: center; justify-content: center; grid-template-columns: none !important;
   width: max-content; max-width: calc(100% - 100px); box-sizing: border-box;
   gap: 2px !important; padding: 3px !important; border: 1px solid var(--mly-theme-border, #95bea044); border-radius: 9px !important;
-  background: var(--mly-theme-chrome, rgba(20,40,31,.83)) !important; backdrop-filter: blur(8px); box-shadow: 0 3px 12px #0003 !important;
+  background: var(--mly-theme-chrome, rgba(20,40,31,.83)) !important; backdrop-filter: var(--mly-theme-control-filter, blur(8px)); box-shadow: 0 3px 12px #0003 !important;
 }
 .glass-image-utility-panel.mly-utility-dock .utility-button {
   position: relative; flex: 0 0 auto; width: 30px !important; height: 30px !important; box-sizing: border-box; margin: 0;
@@ -124,7 +179,7 @@ export const utilityDockCss = `
 @keyframes mly-dock-spin { to { transform: rotate(360deg); } }
 .mly-dock-spinner { flex: 0 0 8px; width: 8px; height: 8px; border: 1px solid #b5d4bd55; border-top-color: var(--mly-theme-accent, #d7f4df); border-radius: 50%; animation: mly-dock-spin 1s linear infinite; }
 .mly-utility-popover { box-sizing: border-box; overflow: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--mly-theme-border, #648b73); border-radius: 8px; background: var(--mly-theme-panel, #192f24); box-shadow: 0 5px 18px #0005; color: var(--mly-theme-text, #e1eee5); font-family: "Segoe UI",sans-serif; }
-.mly-utility-popover button { width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 5px; min-height: 30px; padding: 4px 5px; margin: 0; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; font-size: 12px; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+.mly-utility-popover button { width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 5px; min-height: 30px; padding: 4px 5px; margin: 0; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; font-size: var(--mly-theme-utility-size, 12px); text-align: start; cursor: pointer; overflow-wrap: anywhere; }
 .mly-utility-popover .mly-dock-heading {
   display:flex; align-items:center; justify-content:space-between; gap:4px;
   padding-inline-start:5px; margin-bottom:3px; padding-bottom:3px;
@@ -133,6 +188,26 @@ export const utilityDockCss = `
 }
 .mly-utility-popover .mly-dock-close { width:28px; min-height:28px; padding:0; justify-content:center; flex:none; }
 .mly-utility-popover button > svg { flex:none; }
+.mly-utility-popover[role=dialog] {
+  scrollbar-width:thin;scrollbar-color:var(--mly-theme-border) transparent;
+  padding:0 8px 8px;overflow-x:hidden;scroll-padding-top:46px;
+  background:var(--mly-theme-panel);border-radius:6px
+}
+.mly-utility-popover[role=dialog] .mly-dock-heading {
+  position:sticky;top:0;z-index:1;background:inherit;min-height:38px;
+  padding:2px 0 2px 5px;margin-bottom:4px;font-size:13px
+}
+.mly-utility-popover[role=dialog] button.mly-text-action {
+  padding:5px 6px!important;gap:9px;min-height:34px;font-size:13px!important
+}
+.mly-utility-popover[role=dialog] .mly-utility-preference {
+  margin-top:4px;gap:4px;padding:4px 5px;font-size:12px;color:var(--mly-theme-muted)
+}
+.mly-utility-popover[role=dialog] .mly-utility-preference select {
+  width:100%;min-width:0;box-sizing:border-box;font-size:13px
+}
+.mly-utility-popover[role=dialog]::-webkit-scrollbar {width:5px}
+.mly-utility-popover[role=dialog]::-webkit-scrollbar-thumb {background:var(--mly-theme-border);border-radius:4px}
 @media (pointer:coarse) {
   .mly-utility-popover .mly-dock-close { width:36px; min-height:36px; }
   .mly-utility-popover button.mly-text-action { min-height:38px; }
@@ -242,6 +317,53 @@ export const utilityDockCss = `
     width: auto !important;
     height: auto !important;
   }
+}
+/* Keep the compact launcher reachable while the viewer reserves space for native controls. */
+.mx-shell .glass-image-utility-panel.mly-utility-dock[data-mobile="true"] {
+  --mx-dock-size:32px;
+  max-width:calc(100% - 64px);
+  max-height:calc(100% - 32px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  scrollbar-color:var(--mly-theme-border) transparent;
+}
+.mx-shell .glass-image-utility-panel.mly-utility-dock[data-mobile="true"] .utility-button {
+  min-width:var(--mx-dock-size)!important;min-height:var(--mx-dock-size)!important;
+}
+.mx-shell .glass-image-utility-panel.mly-utility-dock[data-mobile="true"] .utility-button:not(.mly-dock-mode-trigger) svg {
+  width:16px!important;height:16px!important;
+}
+@media(any-pointer:coarse) {
+  .mx-shell .glass-image-utility-panel.mly-utility-dock[data-mobile="true"] {--mx-dock-size:44px}
+  .mly-utility-popover :is(button,select) {min-height:44px!important;min-width:44px!important}
+}
+/* Embedded image tools share the command bar's sizing and states.
+   Fullscreen has separate minimap and idle positioning. */
+.mx-shell .mly-viewer-workspace:not(.mly-fullscreen-viewer) .glass-image-utility-panel.mly-utility-dock {
+  display:flex!important; flex-flow:row wrap; align-content:flex-start;
+  width:max-content; max-width:calc(100% - 64px); max-height:max(calc(var(--mx-target) + 6px),100% - 80px);
+  bottom:26px!important; right:54px!important; overflow:auto; overscroll-behavior:contain;
+  padding:2px!important; gap:2px!important; border:1px solid var(--mx-line);
+  border-radius:6px!important; background:var(--mly-theme-panel)!important;
+  backdrop-filter:none!important; box-shadow:0 2px 6px #0003!important
+}
+.mx-shell .mly-viewer-workspace:not(.mly-fullscreen-viewer) .mly-utility-dock .utility-button {
+  min-width:var(--mx-target)!important; min-height:var(--mx-target)!important;
+  border-radius:4px; color:var(--mly-theme-text)
+}
+.mx-shell .mly-viewer-workspace .mly-utility-dock .mly-dock-cloud-group {flex:none}
+.mx-shell .mly-viewer-workspace .glass-image-utility-panel.mly-utility-dock .utility-button.mly-dock-cloud:not(.is-loading) {
+  width:auto!important;min-width:46px!important;height:auto!important;padding:2px 4px;gap:1px
+}
+.mx-shell .mly-viewer-workspace .mly-utility-dock .mly-dock-mode {
+  font-size:10px;line-height:14px;flex:none;max-width:8em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
+.mx-shell .mly-viewer-workspace .mly-utility-dock .utility-button:enabled:is(:active,[aria-pressed=true],[aria-expanded=true]:not(.mly-dock-collapse)) {
+  background:var(--mly-theme-selected)!important; color:var(--mx-action)!important
+}
+.mx-shell .mly-viewer-workspace .mly-utility-dock .utility-button:focus-visible {
+  outline:2px solid var(--mx-action)!important; outline-offset:-2px
 }
 .mly-dock-collapsed-active { position: absolute; right: 1px; bottom: 1px; width: 4px; height: 4px; border-radius: 50%; background: var(--mly-theme-accent, #8ae7ab); }
 .mly-fullscreen-viewer .glass-image-utility-panel.mly-utility-dock.mly-dock-direct {
@@ -570,7 +692,7 @@ export const viewerCompactPlaybackCss = `
 
 /** Native select in the viewer's More menu. The menu carries the active theme across its portal. */
 export const utilityPreferenceCss = `
-.mly-utility-preference { display:grid; gap:4px; min-inline-size:0; margin:0; padding:4px; font-size:11px; }
+.mly-utility-preference { display:grid; gap:var(--mly-theme-utility-gap, 4px); min-inline-size:0; margin:0; padding:4px; font-size:var(--mly-theme-utility-size, 11px); }
 .mly-utility-preference > label { display:grid; gap:4px; min-inline-size:0; }
 .mly-utility-preference select {
   width: 100%; min-width: 0; box-sizing: border-box; min-height: 30px;

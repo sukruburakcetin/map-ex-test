@@ -115,6 +115,18 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ onD
     !areaRows.length ? owned('No categories found in this map area.') : undefined;
   const numbers = React.useMemo(() => new Intl.NumberFormat(formatLocale), [formatLocale]);
   const currentPage = Math.min(page, Math.max(0, Math.ceil(matches.length / PAGE_SIZE) - 1)), offset = currentPage * PAGE_SIZE;
+  const focusPage = React.useRef(false);
+  const goToPage = (next:number) => {
+    focusPage.current=true;
+    setPage(next);
+  };
+  React.useLayoutEffect(()=>{
+    if (!focusPage.current) return;
+    focusPage.current=false;
+    const first=menu.current?.querySelector<HTMLInputElement>('.mly-category-options input[type=checkbox]');
+    first?.focus({preventScroll:true});
+    first?.closest('label')?.scrollIntoView({block:'nearest'});
+  },[currentPage]);
   const visibleRows = React.useMemo(() => matches.slice(offset, offset + PAGE_SIZE), [matches, offset]);
   const selectedRows = React.useMemo(() => draft ? rows.filter(row => draft.has(row.code)) : [], [draft, rows]);
   const selectedRowCount = Math.ceil(selectedRows.length / SELECTED_COLUMNS);
@@ -241,8 +253,14 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ onD
             setPage(0);
           }}>{local ? owned('This map area') : t('featureAllCategories')}</button>)}
       </div>}
-      <div style={{display:'flex',gap:6,flexShrink:0}}>
-        <input ref={search} type="search" maxLength={256} aria-label={t('featureSearchCategories')} placeholder={t('featureSearchCategories')} value={query} onChange={event=>{setQuery(event.target.value);setPage(0);}} style={{flexShrink:0,minWidth:0,flex:1,padding:6,border:'1px solid var(--mly-theme-border, #648b73)',borderRadius:4,background:'var(--mly-theme-input, #0e2118)',color:'inherit',font:'inherit'}}/>
+      <div className="mx-category-search" style={{display:'flex',gap:6,flexShrink:0}}>
+        <input ref={search} onKeyDown={event=>{
+          if(event.key==='Escape' && query && !event.nativeEvent.isComposing){
+            event.preventDefault();event.stopPropagation();setQuery('');setPage(0);
+          }
+        }} type="search" maxLength={256} aria-label={t('featureSearchCategories')} placeholder={t('featureSearchCategories')} value={query} onChange={event=>{setQuery(event.target.value);setPage(0);}} style={{flexShrink:0,minWidth:0,flex:1,padding:6,border:'1px solid var(--mly-theme-border, #648b73)',borderRadius:4,background:'var(--mly-theme-input, #0e2118)',color:'inherit',font:'inherit'}}/>
+        {query && <button type="button" aria-label={t('appWorkspaceClearSearch')} style={action}
+          onClick={()=>{setQuery('');setPage(0);search.current?.focus()}}>×</button>}
         {(group || Array.from(groups.keys()).some(key => Object.prototype.hasOwnProperty.call(groupNames,key))) &&
           <select aria-label={t('featureAllGroups')} value={group} onChange={event=>{setGroup(event.target.value);setPage(0);}}
             style={{width:'44%',minWidth:0,padding:4,border:'1px solid var(--mly-theme-border, #648b73)',borderRadius:4,background:'var(--mly-theme-input, #0e2118)',color:'var(--mly-theme-text, #e0eee5)',font:'inherit'}}>
@@ -307,6 +325,9 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ onD
       </div>}
       {thumbnailError && thumbnailCodes.length > 0 && <button type="button" className="mly-text-action" style={action}
         onClick={()=>setThumbnailRetry(value=>value+1)}>{owned('Retry thumbnails')}</button>}
+      {scoped && matches.length>0 && matches.length<=PAGE_SIZE && <small role="status">
+        {t('featureCategoryPage',{start:numbers.format(1),end:numbers.format(matches.length),total:numbers.format(matches.length)})}
+      </small>}
       <div className="mly-category-options" role="group" aria-label={label} style={{overflowY:'auto',overscrollBehavior:'contain',minHeight:48,maxHeight:220,flex:'1 1 auto',scrollbarGutter:'stable',paddingInlineEnd:4}} onKeyDown={event=>{if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){const inputs=Array.from(event.currentTarget.querySelectorAll<HTMLInputElement>('input[type=checkbox]')),index=inputs.indexOf(event.target as HTMLInputElement);if(index>=0){event.preventDefault();inputs[event.key==='Home'?0:event.key==='End'?inputs.length-1:Math.max(0,Math.min(inputs.length-1,index+(event.key==='ArrowDown'?1:-1)))]?.focus();}}}}>
         {!rows.length ? <span role="status">{t('featureLoadingCategories')}</span> : areaMessage ? <div>
           <span role="status">{areaMessage}</span>
@@ -318,9 +339,9 @@ export const CategoryMultiSelect = React.memo(function CategoryMultiSelect({ onD
         </label>)}
       </div>
       {matches.length > PAGE_SIZE && <div className="mly-category-pagination" style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) auto minmax(0,1fr)',alignItems:'stretch',gap:6,flexShrink:0}}>
-        <button type="button" className="mly-text-action" style={action} disabled={currentPage===0} onClick={()=>{setPage(currentPage-1);if(menu.current)menu.current.querySelector('.mly-category-options')!.scrollTop=0;}}>{t('featurePreviousPage')}</button>
-        <small style={{display:'flex',alignItems:'center',justifyContent:'center',textAlign:'center'}}>{t('featureCategoryPage',{start:numbers.format(matches.length?offset+1:0),end:numbers.format(Math.min(offset+PAGE_SIZE,matches.length)),total:numbers.format(matches.length)})}</small>
-        <button type="button" className="mly-text-action" style={action} disabled={offset+PAGE_SIZE>=matches.length} onClick={()=>{setPage(currentPage+1);if(menu.current)menu.current.querySelector('.mly-category-options')!.scrollTop=0;}}>{t('featureNextPage')}</button>
+        <button type="button" className="mly-text-action" style={action} disabled={currentPage===0} onClick={()=>goToPage(currentPage-1)}>{t('featurePreviousPage')}</button>
+        <small role="status" style={{display:'flex',alignItems:'center',justifyContent:'center',textAlign:'center'}}>{t('featureCategoryPage',{start:numbers.format(matches.length?offset+1:0),end:numbers.format(Math.min(offset+PAGE_SIZE,matches.length)),total:numbers.format(matches.length)})}</small>
+        <button type="button" className="mly-text-action" style={action} disabled={offset+PAGE_SIZE>=matches.length} onClick={()=>goToPage(currentPage+1)}>{t('featureNextPage')}</button>
       </div>}
       <div className="mly-category-actions" style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:6,paddingTop:6,borderTop:'1px solid var(--mly-theme-border, #ffffff18)',flexShrink:0}}>
         <button type="button" className="mly-text-action" style={action} onClick={onDismiss}>{t('uiCancel')}</button>

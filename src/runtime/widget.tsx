@@ -37,7 +37,7 @@ import { StationaryUrlBindings } from "../features/navigation/StationaryUrlBindi
 import { TurboViewBindings } from "../features/coverage/TurboViewBindings";
 import { ViewZoomBindings } from "../features/navigation/ViewZoomBindings";
 import type { WidgetState as State } from "./widgetState";
-import { ViewerSurface } from "../components/ViewerSurface";
+import { ViewerSurface, showsOpening } from "../components/ViewerSurface";
 import { PointCloudProgressToast } from "../components/PointCloudProgressToast";
 import { FullscreenViewer } from "../components/FullscreenViewer";
 import { ImageTray } from "../features/imagery/ImageTray";
@@ -315,6 +315,255 @@ interface CoverageZoomDiscovery {
   image?: { id: string; sequenceId: string; geometry: __esri.Point };
 }
 
+// Native select popups can extend beyond the Experience Builder frame.
+// Keep the original form control and its change handlers as the source of truth.
+function WidgetChoices({children}:{children:React.ReactNode}) {
+  const close=React.useRef<(()=>void)|null>(null);
+  React.useEffect(()=>()=>close.current?.(),[]);
+  const open=(event:React.SyntheticEvent)=>{
+    const field=event.target;
+    if (!(field instanceof HTMLSelectElement) || field.disabled || field.multiple || field.size>1) return;
+    const root=field.closest<HTMLElement>('.widget-mapillary,.mly-fullscreen-viewer');
+    if (!root || !field.options.length || !('showPopover' in HTMLElement.prototype)) return;
+    const rect=field.getBoundingClientRect(), box=root.getBoundingClientRect();
+    const left=Math.max(0,box.left)+4,right=Math.min(window.innerWidth,box.right)-4;
+    const top=Math.max(0,box.top)+4,bottom=Math.min(window.innerHeight,box.bottom)-4;
+    if (right<=left || bottom<=top) return;
+    event.preventDefault();
+    if (close.current) close.current();
+    const list=document.createElement('div');
+    list.setAttribute('popover','auto');
+    list.setAttribute('role','listbox');
+    list.setAttribute('aria-label',field.getAttribute('aria-label') || field.title || field.labels?.[0]?.firstChild?.textContent || field.value);
+    const width=Math.min(right-left,Math.max(168,rect.width));
+    const above=rect.top-top-4,below=bottom-rect.bottom-4;
+    const up=above>below;
+    const overlap=Math.max(above,below)<96;
+    const limit=Math.min(300,overlap?bottom-top:Math.max(above,below));
+    const x=Math.max(left,Math.min(right-width,getComputedStyle(field).direction==='rtl'?rect.right-width:rect.left));
+    list.style.cssText='position:fixed;inset:auto;margin:0;box-sizing:border-box;padding:3px;border:1px solid var(--mly-theme-border,#536369);border-radius:6px;background:var(--mly-theme-chrome,#182127);color:var(--mly-theme-text,#fff);font:inherit;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--mly-theme-muted,#90a4aa) transparent;';
+    Object.assign(list.style,{width:width+'px',maxHeight:limit+'px',left:x+'px',top:(overlap?top:up?rect.top-4-limit:rect.bottom+4)+'px'});
+    const buttons:HTMLButtonElement[]=[];
+    const dismiss=()=>{
+      if (close.current!==dismiss) return;
+      close.current=null;
+      observer.disconnect();
+      window.removeEventListener('resize',dismiss);
+      document.removeEventListener('scroll',scrolled,true);
+      list.remove();
+    };
+    const scrolled=(e:Event)=>{if (!list.contains(e.target as Node)) dismiss();};
+    const observer=new MutationObserver(()=>{if (!list.isConnected || !field.isConnected || field.disabled) dismiss();});
+    for (const option of Array.from(field.options)) {
+      if (option.hidden) continue;
+      const button=document.createElement('button');
+      button.type='button';
+      button.setAttribute('role','option');
+      button.setAttribute('aria-selected',String(option.selected));
+      button.textContent=option.label;
+      button.disabled=option.disabled || !!option.closest('optgroup[disabled]');
+      button.style.cssText='display:block;width:100%;height:auto;min-height:36px;padding:6px 9px;text-align:start;font:inherit;white-space:normal;overflow-wrap:anywhere;border:0;border-radius:4px;color:inherit;background:transparent;outline-offset:-2px';
+      if (option.selected) button.style.background='var(--mly-theme-selected,#31543d)';
+      button.onclick=e=>{
+        e.preventDefault();e.stopPropagation();
+        dismiss();
+        field.focus({preventScroll:true});
+        if (!option.selected) {
+          field.selectedIndex=option.index;
+          field.dispatchEvent(new Event('change',{bubbles:true}));
+        }
+      };
+      list.appendChild(button);
+      if (!button.disabled) buttons.push(button);
+    }
+    list.onkeydown=e=>{
+      const i=buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const next=e.key==='ArrowDown'?i+1:e.key==='ArrowUp'?i-1:e.key==='Home'?0:e.key==='End'?buttons.length-1:null;
+      if (next!==null) buttons[Math.min(buttons.length-1,Math.max(0,next))]?.focus();
+      else if (e.key==='Escape'||e.key==='Tab') {
+        dismiss();field.focus({preventScroll:true});
+        if (e.key==='Tab') return;
+      } else return;
+      e.stopPropagation();e.preventDefault();
+    };
+    field.after(list);
+    close.current=dismiss;
+    list.addEventListener('toggle',()=>{if (!list.matches(':popover-open')) dismiss();});
+    observer.observe(root,{childList:true,subtree:true});
+    window.addEventListener('resize',dismiss);
+    document.addEventListener('scroll',scrolled,true);
+    list.showPopover();
+    if (up && !overlap) list.style.top=(rect.top-4-list.offsetHeight)+'px';
+    const selected=buttons.find(b=>b.getAttribute('aria-selected')==='true') ?? buttons[0];
+    selected?.focus({preventScroll:true});
+    if (selected) list.scrollTop=selected.offsetTop-list.clientHeight/2;
+  };
+  return <div style={{display:'contents'}}
+    onMouseDownCapture={e=>{if (e.button===0) open(e);}}
+    onClickCapture={e=>{if (e.target instanceof HTMLSelectElement && !e.target.multiple && e.target.size<=1) {
+      if (!close.current) open(e); else e.preventDefault();
+    }}}
+    onKeyDownCapture={e=>{if (['Enter',' ','F4'].includes(e.key) || (e.altKey && e.key==='ArrowDown')) open(e);}}>
+    {children}
+  </div>;
+}
+
+// The portal target stays stable while the sheet changes its physical parent.
+// Only move our own host, never the SDK canvas or an Experience Builder panel.
+function MobileViewerPane({children, active, label, theme, memory, notes}: {
+  notes?:boolean;
+  memory?: {level:number; direction:number};
+  children: React.ReactNode; active: boolean; label: string; theme: React.CSSProperties
+}) {
+  const [host] = React.useState(() => {
+    const node = document.createElement('div');
+    node.style.cssText = 'position:relative;width:100%;height:100%;display:flex;flex-direction:column';
+    return node;
+  });
+  const slot = React.useRef<HTMLDivElement|null>(null);
+  const attach = React.useCallback((node:HTMLDivElement|null) => {
+    slot.current = node;
+    if (node) node.appendChild(host);
+    else host.remove();
+  }, [host]);
+  const [viewerMode,setViewerMode] = React.useState(memory?.level ?? -1);
+  const viewerDirection=React.useRef(memory?.direction ?? 1);
+  const [notesMode,setNotesMode]=React.useState<number|null>(null);
+  const notesDirection=React.useRef(1);
+  const mode=notes ? notesMode ?? viewerMode : viewerMode;
+  const direction=notes ? notesDirection : viewerDirection;
+  React.useLayoutEffect(()=>{
+    if (!notes) {
+      setNotesMode(null);
+      notesDirection.current=viewerMode===1?-1:1;
+    }
+  },[notes,viewerMode]);
+  const [layout,setLayout]=React.useState<{low:number;mid:number;high:number}|null>(null);
+  const [visible,setVisible]=React.useState(true);
+  const gesture = React.useRef<{id:number;y:number}|null>(null);
+  const suppress = React.useRef(false);
+  const grip = React.useRef<HTMLButtonElement>(null);
+  const enabled = active && visible && !!layout;
+  React.useLayoutEffect(()=>{
+    host.toggleAttribute('data-mobile-notes',!!notes && enabled);
+  },[host,notes,enabled]);
+  React.useLayoutEffect(() => {
+    const node = slot.current;
+    if (!node || !active) { setLayout(null); return; }
+    setVisible(true);
+    const measure = () => {
+      const box = node.getBoundingClientRect();
+      const available = window.innerHeight;
+      const high=Math.round(available*.90);
+      if (window.innerWidth>768 || !box.width || !box.height || box.height>high-48 ||
+          box.bottom<=0 || box.top>=available) { setLayout(null); return; }
+      // Always begin in the authored ExB slot, independent of map load timing.
+      const low=box.height;
+      const mid=Math.round(Math.max(available*.5,low+(high-low)*.35));
+      setLayout(prev=>prev && prev.low===low && prev.mid===mid && prev.high===high
+        ? prev : {low,mid,high});
+    };
+    measure();
+    const observer = typeof ResizeObserver==='undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(node);
+    const visibility = typeof IntersectionObserver==='undefined' ? null : new IntersectionObserver(entries=>{
+      setVisible(!!entries[0]?.isIntersecting);
+      measure();
+    });
+    visibility?.observe(node);
+    window.addEventListener('resize',measure);
+    return () => { visibility?.disconnect(); observer?.disconnect(); window.removeEventListener('resize',measure); };
+  },[active]);
+  React.useLayoutEffect(() => {
+    const node=slot.current;
+    if (!node) return;
+    const height=enabled && layout ? (mode<0?layout.low:mode>0?layout.high:layout.mid) : 0;
+    const box=node.getBoundingClientRect();
+    const floating=height>box.height+1;
+    const target=floating?document.body:node;
+    const start=host.getBoundingClientRect().top;
+    const destination=floating?window.innerHeight-height:height?box.bottom-height:box.top;
+    const animate=enabled && typeof host.animate==='function' &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const settle=()=>{
+      const focused=document.activeElement===grip.current;
+      const style=floating?window.getComputedStyle(node):null;
+      if (host.parentElement!==target) target.appendChild(host);
+      Object.assign(host.style,{
+        fontFamily:style?.fontFamily ?? '',fontSize:style?.fontSize ?? '',
+        position:floating?'fixed':height && height<box.height?'absolute':'relative',
+        bottom:height?'0':'',left:height?'0':'',zIndex:floating?'9998':'',
+        height:height?height+'px':'100%'
+      });
+      if (focused) grip.current?.focus({preventScroll:true});
+    };
+    // Resize WebGL only once per snap. Shrink after sliding, grow before.
+    const distance=destination-start;
+    if (!animate || Math.abs(distance)<1) { settle(); return; }
+    if (distance<0) settle();
+    const move=(y:number)=>({transform:'translateY('+y+'px)'});
+    const motion=host.animate(distance>0?[move(0),move(distance)]:[move(-distance),move(0)],
+      {duration:320,easing:'cubic-bezier(.22,.72,.22,1)'});
+    if (distance>0) motion.onfinish=settle;
+    return ()=>{motion.onfinish=null;motion.cancel();};
+  },[host,mode,layout,enabled]);
+  const step=(delta:number)=>{
+    const level=Math.max(-1,Math.min(1,mode+delta));
+    direction.current=level===1?-1:level===-1?1:delta;
+    if (notes) setNotesMode(level);
+    else {
+      if (memory) Object.assign(memory,{level,direction:direction.current});
+      setViewerMode(level);
+    }
+  };
+  const cancel=()=>{gesture.current=null;grip.current?.style.removeProperty('transform');};
+  return <React.Fragment>
+    <div ref={attach} style={{position:'relative',width:'100%',height:'100%'}}/>
+    {ReactDOM.createPortal(<React.Fragment>
+      {enabled && <button type="button" ref={grip} aria-label={label} title={label}
+        style={{...theme,position:'relative',zIndex:3,flex:'0 0 14px',minHeight:14,display:'grid',placeItems:'center',border:0,
+          color:'var(--mly-theme-muted,#b9c6c8)',
+          background:'var(--mly-theme-chrome,#182127)',padding:0,touchAction:'none',cursor:'ns-resize'}}
+        onPointerDown={e=>{
+          if (!e.isPrimary || e.button!==0) return;
+          suppress.current=false;
+          gesture.current={id:e.pointerId,y:e.clientY};
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={e=>{
+          const start=gesture.current;
+          if (!start || start.id!==e.pointerId) return;
+          const dy=e.clientY-start.y;
+          if (Math.abs(dy)>8) suppress.current=true;
+          e.currentTarget.style.transform='translateY('+Math.max(-8,Math.min(8,dy))+'px)';
+        }}
+        onPointerUp={e=>{
+          const start=gesture.current;
+          if (!start || start.id!==e.pointerId) return;
+          const dy=e.clientY-start.y;
+          cancel();
+          if (Math.abs(dy)>8) suppress.current=true;
+          if (Math.abs(dy)>=20) step(dy<0?1:-1);
+        }}
+        onLostPointerCapture={cancel} onPointerCancel={cancel}
+        onClick={e=>{
+          if (!e.detail || !suppress.current) step(direction.current);
+          suppress.current=false;
+        }}
+        onKeyDown={e=>{
+          if (e.key==='Escape' && mode!==0) step(-mode);
+          else if (e.key==='ArrowUp'||e.key==='ArrowDown') step(e.key==='ArrowUp'?1:-1);
+          else return;
+          e.preventDefault();e.stopPropagation();
+        }}>
+        <span aria-hidden="true" style={{position:'absolute',width:76,height:24,top:-5,left:'50%',marginLeft:-38}}/>
+        <span aria-hidden="true" style={{width:40,height:4,borderRadius:3,background:'currentColor'}}/>
+      </button>}
+      {children}
+    </React.Fragment>,host)}
+  </React.Fragment>;
+}
+
 /**
  * Experience Builder runtime coordinator. Feature modules own bounded resources;
  * this class supplies live host adapters, React state and cross-feature intent.
@@ -322,6 +571,7 @@ interface CoverageZoomDiscovery {
  * request ownership; optional enrichment must not delay foreground imagery.
  */
 export default class Widget extends React.PureComponent<AllWidgetProps<any>, State> {
+  private viewerSnap={level:-1,direction:1};
   private readonly _ownedMapResources = new OwnedMapResources<__esri.Graphic, __esri.Layer>();
   private _startupDisposed = false;
   /** Invalidates asynchronous widget startup independently of image or map-selection requests. */
@@ -6823,21 +7073,21 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (this.state.turboFilterOnFoot !== undefined) context.push(this.state.turboFilterOnFoot ? this._t('uiTravelFoot') : this._t('uiTravelOther'));
     if (this.state.turboFilterIsPano === true) context.push(this._t('uiPanoOnly'));
     else if (this.state.turboFilterIsPano === false) context.push(this._t('uiNonPanoOnly'));
-    if (this.state.turboColorByDate) context.push(this.state.selectedTurboYear ? this._t('uiYear', { year: this.state.selectedTurboYear }) : this._t('uiColorYear'));
+    if (this.state.turboColorByDate && this.state.selectedTurboYear) context.push(this._t('uiYear', { year: this.state.selectedTurboYear }));
     if (this.state.qualityViewActive) {
       const selection = this.state.selectedQualityBand;
       const labels = { good: this._t('uiGood'), fair: this._t('uiFair'), poor: this._t('uiPoor'), unscored: this._t('uiUnscored') };
-      context.push(selection ? this._t('uiQualityBand', { band: (Array.isArray(selection) ? selection : [selection]).map(b => labels[b]).join(', ') }) : this._t('uiQualityOn'));
+      if (selection && selection.length) context.push(this._t('uiQualityBand', { band: (Array.isArray(selection) ? selection : [selection]).map(b => labels[b]).join(', ') }));
     }
     if (this.state.trafficSignsActive) {
       const code = this._mapFeatureFilterCodes.get("signs");
       const codes = selectedCategoryCodes(code, DEFAULT_FILTER_LABELS.TRAFFIC_SIGNS);
-      context.push(codes === null ? this._t('uiSignsOn') : this._t('uiSigns', { name: codes.length === 1 ? formatTrafficSignName(codes[0]) : codes.length ? this._t('featureSelectedCount', { count: codes.length }) : this._t('featureNoneSelected') }));
+      if (codes !== null) context.push(this._t('uiSigns', { name: codes.length === 1 ? formatTrafficSignName(codes[0]) : codes.length ? this._t('featureSelectedCount', { count: codes.length }) : this._t('featureNoneSelected') }));
     }
     if (this.state.objectsActive) {
       const code = this._mapFeatureFilterCodes.get("objects");
       const codes = selectedCategoryCodes(code, DEFAULT_FILTER_LABELS.OBJECTS);
-      context.push(codes === null ? this._t('uiObjectsOn') : this._t('uiObjectsFilter', { name: codes.length === 1 ? objectNameMap[codes[0]] || codes[0] : codes.length ? this._t('featureSelectedCount', { count: codes.length }) : this._t('featureNoneSelected') }));
+      if (codes !== null) context.push(this._t('uiObjectsFilter', { name: codes.length === 1 ? objectNameMap[codes[0]] || codes[0] : codes.length ? this._t('featureSelectedCount', { count: codes.length }) : this._t('featureNoneSelected') }));
     }
     return context;
   }
@@ -14558,7 +14808,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const lassoFeedback=this.lassoSelections.feedback(this._filteredPointCloudPoints);
     const coveragePresentation = this.getCoverageBarPresentation();
     const viewerSurface = (
-      <ViewerSurface guidance={mapWidgetId && !this.state.imageId ? coveragePresentation : undefined}
+      <ViewerSurface folderUrl={this.props.context?.folderUrl}
+        preparing={this.state.showIntro && !this.state.filtersLoaded}
+        guidance={mapWidgetId && !this.state.imageId ? coveragePresentation : undefined}
         onGuideAction={action => void this.handleTurboWarningAction(action)}
         viewerRef={this.viewerContainer} measurementRef={this.measureLabelRef}
         t={this._t} imageId={this.state.imageId} isLoading={this.state.isLoading}
@@ -14785,9 +15037,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           />
     );
     const normalMode = (
+      <MobileViewerPane memory={this.viewerSnap} notes={this.state.fieldNotesListOpen} active={(!!this.state.imageId || this.state.fieldNotesListOpen) && this.props.state !== 'CLOSED'}
+        theme={appearanceStyle}
+        label={this.state.fieldNotesListOpen ? this._t("uiNotes") + " · " + this._owned("Resize image viewer") : this._owned("Resize image viewer")}>
       <div
         dir={this._runtimeLocale?.direction || "ltr"} lang={this._runtimeLocale?.formatLocale || "en-US"} className={`widget-mapillary jimu-widget ${this.state.showAiTags ? "" : "hide-mly-tags"}`}
-        style={{ ...widgetLayout.widgetContainer, ...appearanceStyle }}
+        style={{ ...widgetLayout.widgetContainer, ...appearanceStyle, minHeight:0, flex:"1 1 0" }}
       >
         {/* wraping this logic component in display:none so it doesn't break the Flex layout */}
         <div style={widgetLayout.mapConnectionHost}>{mapWidgetId ? <JimuMapViewComponent useMapWidgetId={mapWidgetId} onActiveViewChange={this.onActiveViewChange} /> : null}</div>
@@ -14828,7 +15083,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         <div className="mx-frame">
         <div className="mx-shell">
           {/* Control Bar */}
-          <ControlBar
+          <ControlBar filterCount={guideContext.length}
             detectionPanel={done=>filterView(false,done)}
             onDismissDetection={dismissDetection}
             coveragePanel={this.state.showTurboFilterBox ? filterView(true) : null}
@@ -15236,6 +15491,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         </div>
         </div>
         <CoverageGuide
+          openingGuidance={!!mapWidgetId && showsOpening(this.state, !!this.state.coverageFrameResolving)
+            && !(this.state.showIntro && !this.state.filtersLoaded && !coveragePresentation.action && !coveragePresentation.busy)}
           t={this._t} visible={coverageBarVisible} version={this.props.manifest?.version} status={coveragePresentation}
           stage={this.state.imageId ? "image" : (this.state.jimuMapView?.view?.zoom ?? 0) < 6 ? "overview" :
             (this.state.jimuMapView?.view?.zoom ?? 0) < ZOOM.TILE_FETCH ? "sequences" : "points"}
@@ -15257,6 +15514,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           onDismissImageError={() => this.setState({ selectionError: undefined })}
         />
       </div>
+      </MobileViewerPane>
     );
 
     /**
@@ -15290,6 +15548,6 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       document.body,
     );
     /** Return either normal or fullscreen layout */
-    return this.state.isFullscreen ? fullscreenMode : normalMode;
+    return <WidgetChoices>{this.state.isFullscreen ? fullscreenMode : normalMode}</WidgetChoices>;
   }
 }

@@ -3,6 +3,7 @@ import { useWidgetLocale } from '../i18n/WidgetLocale';
 import { React, jsx } from "jimu-core";
 import { DetectionDisplayControls } from '../features/detections/DetectionDisplayControls';
 import { CategoryMultiSelect } from '../features/detections/CategoryMultiSelect';
+import { GlassDatePicker } from './GlassDatePicker';
 import { GlassSelect } from "../components/GlassSelect";
 
 import { FilterBarProps } from "./types";
@@ -11,6 +12,16 @@ import { organizationFilterId } from "../utils/organizationFilter";
 type PanelProps = FilterBarProps & {onDismiss:()=>void};
 export const FilterBar: React.FC<PanelProps> = props => props.showTurboFilterBox
     ? <CoverageFilters {...props}/> : <DetectionFilters {...props}/>;
+
+// Coverage filters represent local calendar days, not UTC instants.
+function localDate(key:string) {
+    const value = new Date(key+'T00:00:00');
+    return Number.isFinite(value.getTime()) ? value : null;
+}
+function dateKey(date:Date|null) {
+    return date ? [String(date.getFullYear()).padStart(4,'0'),String(date.getMonth()+1).padStart(2,'0'),
+        String(date.getDate()).padStart(2,'0')].join('-') : '';
+}
 
 function CoverageFilters(p:FilterBarProps) {
     const {t,owned} = useWidgetLocale();
@@ -51,10 +62,10 @@ function CoverageFilters(p:FilterBarProps) {
       {textField(false)}
       {textField(true)}
       <div className="mx-dates">
-        <label>{t('start')}<input type="date" value={from} max={to || undefined}
-          onChange={e=>p.onTurboStartDateChange(e.currentTarget.value)}/></label>
-        <label>{t('end')}<input type="date" value={to} min={from || undefined}
-          onChange={e=>p.onTurboEndDateChange(e.currentTarget.value)}/></label>
+        <GlassDatePicker selected={localDate(from)} maxDate={localDate(to)} isClearable
+          placeholderText={t('start')} onChange={date=>p.onTurboStartDateChange(dateKey(date))}/>
+        <GlassDatePicker selected={localDate(to)} minDate={localDate(from)} isClearable
+          placeholderText={t('end')} onChange={date=>p.onTurboEndDateChange(dateKey(date))}/>
       </div>
       {from && to && from>to && <small role="alert">{owned('End date must be on or after start date.')}</small>}
       <div role="group" aria-label={t('pano')}>
@@ -80,8 +91,6 @@ const coverageCss = `
 .mx-fields {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:10px 14px;overflow:auto;overscroll-behavior:contain;font-size:.875rem;line-height:1.4;overflow-wrap:anywhere}
 .mx-fields label {display:block;margin:0;font:inherit;color:inherit;min-width:0}
 .mx-fields :is(input:not([type=checkbox]),select) {display:block;box-sizing:border-box;min-width:0;width:100%;min-height:var(--mx-target);margin-top:4px;padding:4px 7px;background:var(--mly-theme-input);color:inherit;border:1px solid var(--mx-line);border-radius:4px;font:inherit}
-.mx-fields input[type=date] {font-variant-numeric:tabular-nums}
-.mx-fields input[type=date]::-webkit-calendar-picker-indicator {background-color:transparent;padding:3px}
 .mx-fields input[readonly] {background:var(--mly-theme-control)}
 .mx-fields :is(input,select):focus-visible {outline:2px solid var(--mx-action);outline-offset:1px}
 .mx-fields .mx-entry,.mx-fields .mx-pano,.mx-fields .mx-color {display:flex;align-items:center;gap:4px}
@@ -93,7 +102,21 @@ const coverageCss = `
 .mx-fields .mx-color {min-height:var(--mx-target);gap:8px;cursor:pointer}
 .mx-fields input[type=checkbox] {width:18px;height:18px;accent-color:var(--mly-theme-check)}
 .mx-fields small {display:block;margin-top:3px;font-size:.8125rem}
-.mx-dates {display:grid;gap:10px}
+.mx-dates {display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
+.mx-dates > div {min-width:0;display:flex!important;flex-wrap:wrap}
+.mx-dates > div > button:first-child {flex:1;min-width:0;justify-content:flex-start!important}
+.mx-dates > div > button:first-child span {font-size:13px!important;line-height:1.35!important;white-space:normal;overflow-wrap:anywhere}
+.mx-dates > div > button {min-height:var(--mx-target)!important}
+.mx-dates > div:has(.mly-date-popup) {grid-column:1/-1}
+.mx-dates .mly-date-popup {
+  position:static!important;transform:none!important;width:100%!important;box-sizing:border-box;
+  margin-top:4px;box-shadow:none!important;min-width:0;font-variant-numeric:tabular-nums
+}
+.mx-shell .mx-dates .mly-date-popup button {padding:0;min-inline-size:0;min-block-size:30px;touch-action:manipulation}
+.mx-dates .mly-date-popup [aria-disabled=true] {opacity:.4;cursor:default}
+.mx-dates .mly-date-popup button:not([aria-disabled=true]):hover {background:var(--mly-theme-hover)!important}
+.mx-dates .mly-date-popup button:focus-visible {outline:2px solid currentColor;outline-offset:-2px}
+.mx-dates .mly-date-popup span {font-size:13px!important}
 .mx-fields {scrollbar-width:thin;scrollbar-color:var(--mly-theme-muted) transparent;scroll-padding-block:8px}
 @container mx (height < 420px) {
   .mx-fields {padding:6px 10px;gap:8px}

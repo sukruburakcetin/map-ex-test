@@ -91,7 +91,7 @@ export const ImageryLoading: React.FC<{ loading: boolean; hasImage: boolean; rep
       <div ref={cardRef} role="status" aria-live="polite" style={resolving ? imageryResolvingCardStyle : imageryLoadingCardStyle}>
         <span aria-hidden="true" className="mly-imagery-spinner" style={resolving ? imageryResolvingSpinnerStyle : imagerySpinnerStyle} />
         <span style={imageryLoadingTextStyle}>
-          {slow ? t('uiOpeningImageryTakingLongerThanUsual')
+          {slow ? <React.Fragment>{t('uiOpeningImageryTakingLongerThanUsual')}{resolving && progress && <bdi> · {progress}</bdi>}</React.Fragment>
             : resolving ? <OwnedMessage source="Finding nearest frame{value0}" values={{ value0: progress ? ` · ${progress}` : "…" }} />
             : representative ? representativeText
             : t('uiOpeningStreetImagery')}

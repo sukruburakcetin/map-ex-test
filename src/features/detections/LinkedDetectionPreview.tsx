@@ -22,6 +22,12 @@ function SavedDetectionCrop({id,load,place}:{id:string;load?:DetectionAttachment
 }
 export function LinkedDetectionNoteText({value,load,loadAttachment}:{value:string;load?:DetectionPreviewLoader;loadAttachment?:DetectionAttachmentLoader}){
  const {owned:text}=useWidgetLocale(),parsed=attachmentMetadata(value),[open,setOpen]=React.useState(false);
- return <div style={{display:'grid',gap:6,minWidth:0}}><div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{parsed.text}</div>{parsed.reference?.attachmentId&&<details onClick={event=>event.stopPropagation()} onToggle={event=>setOpen(event.currentTarget.open)}><summary style={{cursor:'pointer',color:'#b9ddc8',fontSize:11}}>{text(parsed.reference?.placeId?'Place image attachment':'Detection image attachment')}</summary>{open&&<SavedDetectionCrop id={parsed.reference.attachmentId} load={loadAttachment} place={!!parsed.reference.placeId}/>}</details>}
- {!parsed.reference?.attachmentId&&readDetectionPreview(value).preview&&<details onClick={event=>event.stopPropagation()} onToggle={event=>setOpen(event.currentTarget.open)}><summary style={{cursor:'pointer',color:'#b9ddc8',fontSize:11}}>{text('Detection preview')}</summary>{open&&<DetectionCrop preview={readDetectionPreview(value).preview!} load={load}/>}</details>}</div>;
+ // Only compact the generated three-line record. Preserve authored line breaks.
+ const fields = /^(Detected object: [^\r\n]+)\r?\n(Mapillary image: \d+)\r?\n(Detection ID: \d+)$/.exec(parsed.text);
+ return <div style={{display:'grid',gap:6,minWidth:0}}>
+ {fields ? <div style={{display:'flex',flexWrap:'wrap',gap:'2px 12px',overflowWrap:'anywhere',fontSize:'.75rem'}}>
+   {fields.slice(1).map(field => <span key={field}>{field}</span>)}
+ </div> : <div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{parsed.text}</div>}
+ {parsed.reference?.attachmentId&&<details onClick={event=>event.stopPropagation()} onToggle={event=>setOpen(event.currentTarget.open)}><summary style={{cursor:'pointer',color:'var(--mly-theme-muted, #b9ddc8)',fontSize:'.75rem'}}>{text(parsed.reference?.placeId?'Place image attachment':'Detection image attachment')}</summary>{open&&<SavedDetectionCrop id={parsed.reference.attachmentId} load={loadAttachment} place={!!parsed.reference.placeId}/>}</details>}
+ {!parsed.reference?.attachmentId&&readDetectionPreview(value).preview&&<details onClick={event=>event.stopPropagation()} onToggle={event=>setOpen(event.currentTarget.open)}><summary style={{cursor:'pointer',color:'var(--mly-theme-muted, #b9ddc8)',fontSize:'.75rem'}}>{text('Detection preview')}</summary>{open&&<DetectionCrop preview={readDetectionPreview(value).preview!} load={load}/>}</details>}</div>;
 }

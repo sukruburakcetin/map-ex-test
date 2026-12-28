@@ -71,7 +71,7 @@ export const CoverageAnalysisResults: React.FC<CoverageAnalysisResultsProps> = p
                   const nonePct = Math.round((r.noneCount / total) * 100);
 
                   const row = (color: string, label: string, age: string, pct: number, km: number) => (
-                    <div style={coverageResultsTierRowStyle}>
+                    <div className="mx-coverage-tier" style={coverageResultsTierRowStyle}>
                       <div className="mly-coverage-tier-line" style={coverageResultsTierLineStyle}>
                         <div className="mly-coverage-tier-label" style={coverageResultsTierLabelGroupStyle}>
                           <div style={getCoverageResultsTierDotStyle(color)} />
@@ -102,20 +102,20 @@ export const CoverageAnalysisResults: React.FC<CoverageAnalysisResultsProps> = p
                         )}
                       </div> : <>
                       {/* Totals */}
-                      <div style={coverageResultsTotalsStyle}>
+                      <div className="mx-coverage-total" role="status" aria-atomic="true" style={coverageResultsTotalsStyle}>
                         <div style={coverageResultsCoveredStyle}>{r.percentCovered} {t('uiCovered')} </div>
                         <div style={coverageResultsSegmentsStyle}>
-                          {r.coveredCount} / {r.totalCount}  {t('uiSegments')} </div>
+                          {presentation.number(r.coveredCount)} / {presentation.number(r.totalCount)}  {t('uiSegments')} </div>
                       </div>
 
                       {/* Segmented Colored Bar */}
                       <div
-                        style={coverageResultsBarStyle}
+                        aria-hidden="true" style={coverageResultsBarStyle}
                       >
-                        {freshPct > 0 && <div style={getCoverageResultsBarPartStyle(freshPct, "#37d582")} />}
-                        {agingPct > 0 && <div style={getCoverageResultsBarPartStyle(agingPct, "#ffc107")} />}
-                        {stalePct > 0 && <div style={getCoverageResultsBarPartStyle(stalePct, "#ff6e32")} />}
-                        {nonePct > 0 && <div style={getCoverageResultsBarPartStyle(nonePct, "#dc3232")} />}
+                        {r.freshCount > 0 && <div style={getCoverageResultsBarPartStyle(100 * r.freshCount / total, "#37d582")} />}
+                        {r.agingCount > 0 && <div style={getCoverageResultsBarPartStyle(100 * r.agingCount / total, "#ffc107")} />}
+                        {r.staleCount > 0 && <div style={getCoverageResultsBarPartStyle(100 * r.staleCount / total, "#ff6e32")} />}
+                        {r.noneCount > 0 && <div style={getCoverageResultsBarPartStyle(100 * r.noneCount / total, "#dc3232")} />}
                       </div>
 
                       {/* Data Rows */}

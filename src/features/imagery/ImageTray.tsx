@@ -1,9 +1,11 @@
 /** @jsx jsx */
+import { browseButtons } from '../../utils/browseButtons';
 import { React, jsx } from "jimu-core";
 import * as styles from "../../styles/imageTray";
 import { OwnedMessage, type LocaleValue } from "../../i18n/WidgetLocale";
 import type { NearbyImage, AssociatedImage } from "../../components/types";
 /** Only the image-tray fields; SDK, request and selection ownership stay in the widget. */
+const browseImages = browseButtons('button.mapillary-nearby-card,button.mapillary-associated-card');
 export interface ImageTrayState {
   imageTrayTab?: "nearby" | "object";
   selectedFeatureMetadata?: {
@@ -33,6 +35,34 @@ export interface ImageTrayProps {
   onSelectAssociated(image: AssociatedImage): void | Promise<void>;
   onRetryAssociated(): void;
 }
+function validBox(box: AssociatedImage["detectionBounds"]) {
+  return box && box.x >= 0 && box.y >= 0 && box.width > 0 && box.height > 0 &&
+    box.x + box.width <= 1 && box.y + box.height <= 1 ? box : undefined;
+}
+
+function ObjectPreview({image, zoom, fallback}: {image:AssociatedImage; zoom:boolean; fallback:string}) {
+  const [ratio,setRatio] = React.useState(0);
+  const box = validBox(image.detectionBounds);
+  const failed = ratio < 0 || !image.thumbUrl;
+  return <span className="mx-object-photo" style={styles.associatedPreview}>
+    {failed ? <span className="mx-missing-photo">{fallback}</span> :
+      <span style={styles.associatedImageFrame(ratio,zoom ? box : undefined)}>
+        <span className="mx-object-hover" style={{transformOrigin: box
+          ? `${(box.x + box.width / 2) * 100}% ${(box.y + box.height / 2) * 100}%`
+          : "center"}}>
+          <img src={image.thumbUrl} alt="" loading="lazy" decoding="async"
+            onError={()=>setRatio(-1)}
+            onLoad={({currentTarget:img})=>setRatio(img.naturalHeight ? img.naturalWidth/img.naturalHeight : -1)}
+            style={styles.associatedThumbnail}/>
+          {box && ratio > 0 && <svg aria-hidden="true" viewBox="0 0 1 1" preserveAspectRatio="none" style={styles.detectionOutline}>
+            <rect {...box} fill="none" stroke="#111" strokeWidth={4} vectorEffect="non-scaling-stroke"/>
+            <rect {...box} fill="none" stroke="#ffe45e" strokeWidth={2} vectorEffect="non-scaling-stroke"/>
+          </svg>}
+        </span>
+      </span>}
+  </span>;
+}
+
 /** Present nearby/associated captures; keep both rows mounted to retain their scroll positions. */
 export function ImageTray({
   state,
@@ -50,10 +80,74 @@ export function ImageTray({
   onSelectAssociated,
   onRetryAssociated,
 }: ImageTrayProps) {
-  const isNearby = state.imageTrayTab !== "object";
+  const trayId = React.useId();
+  const tray = React.useRef<HTMLDivElement>(null);
+  const opener = React.useRef<HTMLElement | null>(null);
+  React.useLayoutEffect(() => {
+    const host = tray.current?.closest(".mx-shell, .mly-fullscreen-imagery");
+    const active = host?.ownerDocument.activeElement;
+    if (active && host?.contains(active) && !tray.current?.contains(active)) opener.current = active as HTMLElement;
+  }, []);
+  const closeTray = () => {
+    const node = tray.current;
+    if (node?.contains(node.ownerDocument.activeElement)) {
+      const host = node.closest(".mx-shell, .mly-fullscreen-imagery");
+      const target = opener.current;
+      if (target && host?.contains(target)) target.focus({preventScroll:true});
+      if (node.contains(node.ownerDocument.activeElement))
+        host?.querySelector<HTMLElement>(".mly-info-toggle, .mx-commands .mx-size")?.focus({preventScroll:true});
+    }
+    onClose();
+  };
+  const isNearby = !state.selectedFeatureMetadata || state.imageTrayTab !== "object";
   // Both rows stay mounted for scroll continuity. Rebuild each row independently.
   const { nearbyImages, alternateImages, imageId } = state;
   const currentNearbyId = selectedNearbyId || imageId;
+  const strip = React.useRef<HTMLDivElement>(null);
+  const objects = React.useRef<HTMLDivElement>(null);
+  const [zoom,setZoom] = React.useState(true);
+  const count = isNearby ? nearbyImages?.length ?? 0 : alternateImages.length;
+  const activeId = isNearby ? currentNearbyId : imageId;
+  const [edges, setEdges] = React.useState(0);
+  React.useEffect(() => {
+    const row = isNearby ? strip.current : objects.current;
+    if (!row || count < 2) return;
+    const sync = () => {
+      const offset = Math.abs(row.scrollLeft);
+      setEdges((offset > 1 ? 1 : 0) | (row.scrollWidth - row.clientWidth - offset > 1 ? 2 : 0));
+    };
+    sync();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(sync);
+    observer?.observe(row);
+    row.addEventListener("scroll", sync, {passive:true});
+    return () => { observer?.disconnect(); row.removeEventListener("scroll",sync); };
+  }, [isNearby,count]);
+  React.useEffect(() => {
+    const row = isNearby ? strip.current : objects.current;
+    if (!row || !activeId) return;
+    const active = row.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!active) return;
+    const bounds = row.getBoundingClientRect(), item = active.getBoundingClientRect();
+    if (item.left < bounds.left || item.right > bounds.right)
+      row.scrollLeft += item.left - bounds.left - (row.clientWidth - item.width)/2;
+  }, [activeId,isNearby,isNearby ? nearbyImages : alternateImages]);
+  const page = (forward:boolean) => {
+    const row = isNearby ? strip.current : objects.current;
+    if (!row) return;
+    const direction = getComputedStyle(row).direction === 'rtl' ? -1 : 1;
+    const stride = (row.querySelector(".mapillary-nearby-card,.mapillary-associated-card")?.getBoundingClientRect().width || 1) + 5;
+    row.scrollLeft += direction * (forward ? 1 : -1) * stride * Math.max(1,Math.floor(row.clientWidth/stride));
+  };
+  const edge = (forward:boolean) => {
+    const label = forward ? owned("Next results") : owned("Previous results");
+    const inactive = !(edges & (forward ? 2 : 1));
+    return <button type="button" className="mx-film-edge" aria-label={label} title={label}
+      aria-disabled={inactive} tabIndex={inactive ? -1 : 0} aria-controls={trayId+(isNearby ? "-panel-nearby" : "-panel-object")} onClick={()=>{ if (!inactive) page(forward); }}>
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6">
+        <path d={forward ? "M6 3l5 5-5 5" : "M10 3L5 8l5 5"}/>
+      </svg>
+    </button>;
+  };
   const nearbyCards = React.useMemo(() => {
     let month: Intl.DateTimeFormat | undefined;
     return (nearbyImages ?? []).map((img, index) => {
@@ -61,25 +155,36 @@ export function ImageTray({
       const isCurrent = img.id === currentNearbyId;
       const creator = img.creator?.username ?? "";
       const captured = new Date(img.captured_at);
-      const date = Number.isFinite(captured.getTime())
-        ? (month ??= new Intl.DateTimeFormat(formatLocale, { year: "numeric", month: "short" })).format(captured)
-        : captured.toLocaleDateString(formatLocale);
+      const date = Number.isFinite(img.captured_at) && Number.isFinite(captured.getTime())
+        ? (month ??= new Intl.DateTimeFormat(formatLocale, { year: "numeric", month: "short", day: "numeric" })).format(captured)
+        : t("appDateUnavailable");
       return (
         <button type="button"
           aria-current={isCurrent ? "true" : undefined}
           aria-label={[t("appNearbyImages"), index + 1, creator, date].filter(Boolean).join(" · ")}
           key={img.id}
+          title={[creator,date].filter(Boolean).join(" · ")}
           className="mapillary-nearby-card"
           onClick={() => {
             void onSelectNearby(img);
           }}
+          onFocus={() => onHighlightNearby(img)}
+          onBlur={() => onHighlightNearby(null)}
           onMouseEnter={() => onHighlightNearby(img)}
           onMouseLeave={() => onHighlightNearby(null)}
           style={styles.nearbyCard(isCurrent)}
         >
           <span style={styles.nearbyPhoto}>
             <img
-              src={img.thumb_512_url ?? img.thumb_256_url}
+              key={img.thumb_256_url || img.thumb_512_url}
+              src={img.thumb_256_url || img.thumb_512_url || undefined}
+              decoding="async"
+              onError={event => {
+                const node = event.currentTarget;
+                if (img.thumb_512_url && node.getAttribute("src") !== img.thumb_512_url)
+                  node.src = img.thumb_512_url;
+                else node.hidden = true;
+              }}
               alt=""
               loading="lazy"
               style={styles.nearbyThumbnail}
@@ -112,50 +217,16 @@ export function ImageTray({
           type="button"
           key={img.id}
           onClick={() => void onSelectAssociated(img)}
-          aria-label={owned("Open associated image {value0}", {
+          aria-label={[owned("Open associated image {value0}", {
             value0: String(img.id),
-          })}
-          title={`${img.detectionLabel || "Detected object"} · ${titleDate}`}
+          }), captionDate, img.detectionLabel, validBox(img.detectionBounds) ? t("appOutlined") : t("appOutlineUnavailable")].filter(Boolean).join(" · ")}
+          title={`${img.detectionLabel || t("appAssociatedCameraCapture")} · ${titleDate}`}
           style={styles.associatedCard(img.id === imageId)}
         >
-          <span style={styles.associatedPreview}>
-            <span style={styles.associatedImageFrame(
-              img.detectionBounds ? img.detectionBounds.y + img.detectionBounds.height / 2 : 0.5,
-            )}>
-              <img
-                src={img.thumbUrl}
-                alt={t("appAssociatedCameraCapture")}
-                loading="lazy"
-                style={styles.associatedThumbnail}
-              />
-              {img.detectionBounds && (
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 1 1"
-                  preserveAspectRatio="none"
-                  style={styles.detectionOutline}
-                >
-                  <rect
-                    {...img.detectionBounds}
-                    fill="none"
-                    stroke="#111"
-                    strokeWidth={4}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                  <rect
-                    {...img.detectionBounds}
-                    fill="none"
-                    stroke="#ffe45e"
-                    strokeWidth={2}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                </svg>
-              )}
-            </span>
-          </span>
+          <ObjectPreview key={img.thumbUrl} image={img} zoom={zoom} fallback={t("appAssociatedCameraCapture")}/>
           <span style={styles.caption}>
             <span dir="auto" style={styles.creator}>
-              {img.detectionBounds ? t("appOutlined") : t("appOutlineUnavailable")}
+              {validBox(img.detectionBounds) ? t("appOutlined") : t("appOutlineUnavailable")}
             </span>
             <span style={styles.captureDate}>
               {captionDate}
@@ -164,7 +235,7 @@ export function ImageTray({
         </button>
       );
     });
-  }, [alternateImages, imageId, formatLocale, t, owned, onSelectAssociated]);
+  }, [alternateImages, imageId, formatLocale, t, owned, onSelectAssociated, zoom]);
   const handleTabKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const { key, currentTarget } = event;
@@ -180,21 +251,27 @@ export function ImageTray({
   };
   const nearbyLabel = <OwnedMessage source="Nearby ({value0})" values={{ value0: String(state.nearbyImages?.length ?? 0) }} />;
   return (
-    <div className="mapillary-image-tray" style={styles.nearbyContainer}
+    <div ref={tray} className="mapillary-image-tray" style={styles.nearbyContainer}
       onKeyDown={event => {
         if (event.key !== "Escape" || event.defaultPrevented) return;
         event.preventDefault();
         event.stopPropagation();
-        onClose();
+        closeTray();
       }}>
-      <style>{styles.responsiveCss}</style>
-      <div style={styles.nearbyHeader}>
+      <style>{styles.responsiveCss}{`
+        .mapillary-image-tray .mx-film > div > :is([role=status],[role=alert]) {
+          font-size:.8125rem!important;line-height:1.35;white-space:normal;overflow-wrap:anywhere;max-height:100%;overflow:auto;box-sizing:border-box
+        }
+        .mapillary-image-tray [role=alert] button {min-height:var(--mx-target,32px);color:var(--mly-theme-accent);text-decoration:underline}
+        .mapillary-image-tray .mx-film > div button:focus-visible {outline:3px solid var(--mly-theme-accent,#53dc9b);outline-offset:-4px;box-shadow:inset 0 0 0 5px #10231c}
+      `}</style>
+      <div className="mx-film-header" style={styles.nearbyHeader}>
         {state.selectedFeatureMetadata ? (
           <div role="tablist" onKeyDown={handleTabKey} aria-label={t("appImageSources")} style={styles.tabs}>
             {(["nearby", "object"] as const).map((tab) => {
               const selected = (state.imageTrayTab || "nearby") === tab;
               return (
-                <button className="mly-text-action" key={tab} type="button" role="tab" tabIndex={selected ? 0 : -1} aria-selected={selected}
+                <button className="mly-text-action" key={tab} type="button" role="tab" id={trayId+"-tab-"+tab} aria-controls={trayId+"-panel-"+tab} tabIndex={selected ? 0 : -1} aria-selected={selected}
                   onClick={() => onChangeTab(tab)} style={styles.tab(selected)}>
                   {tab === "nearby" ? nearbyLabel :
                     <OwnedMessage source="Selected object ({value0})" values={{ value0: String(state.alternateImages.length) }} />}
@@ -203,6 +280,13 @@ export function ImageTray({
             })}
           </div>
         ) : <span style={styles.nearbyTitle}>{nearbyLabel}</span>}
+        {!isNearby && alternateImages.some(img=>validBox(img.detectionBounds)) &&
+          <button className="mx-object-zoom" type="button" onClick={()=>setZoom(value=>!value)}
+            title={t(zoom?"uiMiniZoomOut":"uiMiniZoomIn")} aria-label={t(zoom?"uiMiniZoomOut":"uiMiniZoomIn")}>
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+              <circle cx="8" cy="8" r="6"/><path d="M12.5 12.5L18 18M5 8H11"/>{!zoom && <path d="M8 5V11"/>}
+            </svg>
+          </button>}
         {isNearby && state.nearbyCanExpand && (
           <button
             className="mly-text-action"
@@ -215,30 +299,41 @@ export function ImageTray({
             {t("appNearbySearchMore")}
           </button>
         )}
-        <button type="button" onClick={onClose} style={styles.nearbyClose} aria-label={t("uiClose")} title={t("uiClose")}>
+        <button type="button" onClick={closeTray} style={styles.nearbyClose} aria-label={t("uiClose")} title={t("uiClose")}>
           ✕
         </button>
       </div>
 
       {/* Rows stay mounted while switching tabs, preserving independent scroll positions. */}
-      <div
-        role="tabpanel"
-        aria-label={t("appNearbyImages")}
+      <div className="mx-film" hidden={!isNearby}>
+        {isNearby && count > 1 && edge(false)}
+      <div ref={strip}
+        role={state.selectedFeatureMetadata ? "tabpanel" : "group"} onKeyDown={browseImages}
+        id={trayId+"-panel-nearby"} aria-labelledby={state.selectedFeatureMetadata ? trayId+"-tab-nearby" : undefined}
+        aria-label={state.selectedFeatureMetadata ? undefined : t("appNearbyImages")}
         aria-busy={!!state.nearbyLoading}
         onPointerEnter={onNearbyPointerEnter}
         onPointerLeave={onNearbyPointerLeave}
-        style={styles.nearbyRow(state.imageTrayTab === "object")}
+        style={styles.nearbyRow(!isNearby)}
       >
         {state.nearbyLoading && !state.nearbyImages?.length && (
           <span role="status" style={styles.nearbyLoading}>
             {t("appNearbyLoadingCaptures")}
           </span>
         )}
+        {!state.nearbyLoading && !state.nearbyImages?.length && (
+          <span role="status" style={styles.associatedStatus}>{t("appNoNearbyMapillaryImageryFound")}</span>
+        )}
         {nearbyCards}
       </div>
-      <div
-        role="tabpanel"
-        aria-label={t("appSelectedObjectImages")}
+        {isNearby && count > 1 && edge(true)}
+      </div>
+      <div className="mx-film" hidden={isNearby || !state.selectedFeatureMetadata}>
+        {!isNearby && count > 1 && edge(false)}
+      <div ref={objects}
+        role={state.selectedFeatureMetadata ? "tabpanel" : "group"} onKeyDown={browseImages}
+        id={trayId+"-panel-object"} aria-labelledby={state.selectedFeatureMetadata ? trayId+"-tab-object" : undefined}
+        aria-label={state.selectedFeatureMetadata ? undefined : t("appSelectedObjectImages")}
         aria-busy={state.isFetchingAlternates}
         style={styles.nearbyRow(isNearby || !state.selectedFeatureMetadata)}
       >
@@ -248,7 +343,7 @@ export function ImageTray({
             {t("appLoadingAssociatedImages")}{" "}
           </span>
         )}
-        {state.alternateImagesError && (
+        {!state.isFetchingAlternates && state.alternateImagesError && (
           <span style={styles.associatedStatus} role="alert">
             {<OwnedMessage source={String(state.alternateImagesError ?? "")} />}{" "}
             <button className="mly-text-action" type="button" onClick={onRetryAssociated}>
@@ -260,12 +355,14 @@ export function ImageTray({
         {!state.isFetchingAlternates &&
           !state.alternateImagesError &&
           !state.alternateImages.length && (
-            <span>
+            <span role="status" style={styles.associatedStatus}>
               {" "}
               {t("appNoAssociatedImagesAvailableSelectASignOrObject")}{" "}
             </span>
           )}
         {associatedCards}
+      </div>
+        {!isNearby && count > 1 && edge(true)}
       </div>
     </div>
   );

@@ -15,6 +15,7 @@ import { noteListActionStyle } from '../../styles/fieldNotes';
 import { notesSourceHintStyle, enterprisePanelStyle, enterpriseContentStyle, enterpriseRowsStyle, enterpriseRowStyle, enterpriseActionsStyle, notesRowHeadingStyle, notesRowHeaderContentStyle, notesWorkflowStatusStyle, notesRowMetaStyle, notesRowButtonsStyle, notesAttachmentHintStyle } from '../../styles/enterpriseNotes';
 
 export interface LocalNotesListProps {onLoadDetectionPreview?:DetectionPreviewLoader;onLoadDetectionAttachment?:(note:FieldNote,id:string,signal:AbortSignal)=>Promise<string>;
+  currentImageId?: string | null;
   notes: FieldNote[];
   fileInputRef: { current: HTMLInputElement | null };
   isConfirmingClear: boolean;
@@ -41,9 +42,13 @@ export const LocalNotesList: React.FC<LocalNotesListProps> = props => {
   const { notes, fileInputRef, isConfirmingClear, setIsConfirmingClear, onDeleteNote, onClearAll, onExport, onImportFile, onFocusNote } = props;
   const [query, setQuery] = React.useState('');
   const [sort, setSort] = React.useState<NoteSort>('date-desc');
-  const visibleNotes = React.useMemo(() => sortNotes(filterNotes(notes, query, locale, {
+  const [imageOnly,setImageOnly] = React.useState(false);
+  const image = imageOnly ? props.currentImageId : null;
+  const filtered = !!image || !!query.trim();
+  const scopedNotes = React.useMemo(() => image ? notes.filter(note => note.imageId === image) : notes, [notes,image]);
+  const visibleNotes = React.useMemo(() => sortNotes(filterNotes(scopedNotes, query, locale, {
     open: t('uiStatusOpen'), in_progress: t('uiStatusProgress'), completed: t('uiStatusCompleted'), dismissed: t('uiStatusDismissed'),
-  }), sort, locale, note => ({ name: note.title?.trim() || note.category, date: note.createdAt, status: note.status })), [notes, query, locale, t, sort]);
+  }), sort, locale, note => ({ name: note.title?.trim() || note.category, date: note.createdAt, status: note.status })), [scopedNotes, query, locale, t, sort]);
   return (
 <div role="tabpanel" aria-label={t('uiLocalNotes')} className="mly-notes-scroll" tabIndex={0} style={enterprisePanelStyle}>
                     <div style={enterpriseContentStyle}>
@@ -73,7 +78,7 @@ export const LocalNotesList: React.FC<LocalNotesListProps> = props => {
                                 onClick={onExport}
                                 style={noteListExportStyle}
                                 > {t('uiExport')} </button>
-                            {notes.length > 0 && (
+                            {notes.length > 0 && !filtered && (
                                 <button className="mly-text-action"
                                     onClick={() => {
                                         if (notes.some(note => note.sharedStatus === "saving")) return;
@@ -106,9 +111,15 @@ export const LocalNotesList: React.FC<LocalNotesListProps> = props => {
                         </div>
                     </div>
 
-                    <NotesSearchControls sort={sort} onSort={setSort} query={query} onChange={setQuery} shown={visibleNotes.length} total={notes.length} />
-                    {query.trim() && notes.length > 0 && visibleNotes.length === 0 && <div style={noteListEmptyStyle}>{t('notesSearchEmpty')}</div>}
-                    {isConfirmingClear && <div role="status" style={notesSourceHintStyle}> {t('uiLocalRecordsWillBeRemovedEnterpriseNotesWill')} </div>}
+                    {props.currentImageId && notes.length > 0 && <div className="mx-note-scope" role="group" aria-label={t('uiLocalNotes')}>
+                      {[false,true].map(current=><button key={String(current)} type="button" aria-pressed={imageOnly===current}
+                        onClick={()=>{setIsConfirmingClear(false);setImageOnly(current)}}>
+                        {t(current ? 'currentImage' : 'all')}
+                      </button>)}
+                    </div>}
+                    <NotesSearchControls sort={sort} onSort={setSort} query={query} onChange={value=>{setIsConfirmingClear(false);setQuery(value)}} shown={visibleNotes.length} total={notes.length} />
+                    {filtered && notes.length > 0 && visibleNotes.length === 0 && <div style={noteListEmptyStyle}>{t('notesSearchEmpty')}</div>}
+                    {!filtered && isConfirmingClear && <div role="status" style={notesSourceHintStyle}> {t('uiLocalRecordsWillBeRemovedEnterpriseNotesWill')} </div>}
                     <div style={enterpriseRowsStyle}>
                         {notes.length === 0 && (
                             <div style={noteListEmptyStyle}>
@@ -135,7 +146,7 @@ export const LocalNotesList: React.FC<LocalNotesListProps> = props => {
                                 </div>
                                 <div style={enterpriseActionsStyle}>
                                   <div style={notesWorkflowStatusStyle}><span>{t('uiStatus')}:</span><span style={getNoteStatusBadgeStyle(n.status)}>{t(n.status==='in_progress'?'uiStatusProgress':n.status==='completed'?'uiStatusCompleted':n.status==='dismissed'?'uiStatusDismissed':'uiStatusOpen')}</span></div>
-                                  <div style={notesRowButtonsStyle}>
+                                  <div className="mx-note-actions" style={notesRowButtonsStyle}>
                                   <button className="mly-text-action" type="button" style={noteListActionStyle} disabled={!Number.isFinite(n.lon) || !Number.isFinite(n.lat)} onClick={() => onFocusNote(n)}> {t('uiShowOnMap')} </button>
                                   {n.imageId&&props.onOpenLinkedImage&&<button className="mly-text-action" type="button" style={noteListActionStyle} onClick={()=>props.onOpenLinkedImage?.(n)}>{owned('Open linked image')}</button>}
                                   <button className="mly-text-action" type="button" disabled={n.sharedStatus === "saving" || !!props.editorBusy} onClick={event => { event.stopPropagation(); props.onEditNote?.(n.id); }} style={{ ...noteListActionStyle, opacity: n.sharedStatus === "saving" || props.editorBusy ? 0.45 : 1 }}> {t('uiEditLocal')} </button>

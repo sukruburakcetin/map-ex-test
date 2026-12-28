@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 
-export type WidgetTheme = "green" | "dark" | "light" | "high-contrast" | "sandstone" | "slate";
+export type WidgetTheme = "graphite" | "green" | "dark" | "light" | "high-contrast" | "sandstone" | "slate";
 /** Scope an override to its experience and widget instance. Ignore map and selection query parameters. */
 export function widgetThemeStorageKey(widgetId: string): string {
   const location = typeof window === "undefined" ? undefined : window.location;
@@ -8,7 +8,7 @@ export function widgetThemeStorageKey(widgetId: string): string {
   return "mapillary-explorer:theme:" + JSON.stringify([location?.pathname ?? "", experienceId, widgetId]);
 }
 export function isWidgetTheme(value: unknown): value is WidgetTheme {
-  return value === "green" || value === "dark" || value === "light" || value === "high-contrast" || value === "sandstone" || value === "slate";
+  return value === "graphite" || value === "green" || value === "dark" || value === "light" || value === "high-contrast" || value === "sandstone" || value === "slate";
 }
 export function readWidgetTheme(storageKey: string): WidgetTheme | undefined {
   try {
@@ -30,7 +30,7 @@ export function canUseVisitorTheme(allowed: boolean | undefined): boolean {
 
 export function resolveWidgetTheme(configured: unknown, allowOverride: boolean, preference?: WidgetTheme): WidgetTheme {
   if (allowOverride && preference) return preference;
-  return isWidgetTheme(configured) ? configured : "green";
+  return isWidgetTheme(configured) ? configured : "graphite";
 }
 
 export function saveWidgetTheme(storageKey: string, theme?: WidgetTheme): void {
@@ -43,6 +43,29 @@ export function saveWidgetTheme(storageKey: string, theme?: WidgetTheme): void {
 
 type ThemeVariables = CSSProperties & Record<`--mly-theme-${string}`, string>;
 export const widgetThemeStyles: Record<WidgetTheme, ThemeVariables> = {
+  graphite: {
+    "--mly-theme-color-scheme": "dark",
+    "--mly-theme-panel": "#14191d",
+    "--mly-theme-chrome": "#181e22",
+    "--mly-theme-control": "#20292e",
+    "--mly-theme-input": "#101518",
+    "--mly-theme-selected": "#203b35",
+    "--mly-theme-text": "#f1f5f4",
+    "--mly-theme-muted": "#b9c6c8",
+    "--mly-theme-accent": "#60e6b3",
+    "--mly-theme-border": "#73858e",
+    "--mly-theme-hover": "#303c40",
+    "--mly-theme-check": "#60e6b3",
+    "--mly-theme-danger": "#ffac9f",
+    "--mly-theme-primary": "#006b50",
+    "--mly-theme-rail-divider": "#415059",
+    "--mly-theme-rail-border": "#415059",
+    "--mly-theme-idle-border": "#415059",
+    "--mly-theme-idle-pulse": "transparent",
+    "--mly-theme-control-filter": "none",
+    "--mly-theme-utility-size": "0.8125rem",
+    "--mly-theme-utility-gap": "6px",
+  },
   green: {
     "--mly-theme-color-scheme": "dark",
     "--mly-theme-panel": "#10231c",
@@ -70,7 +93,7 @@ export const widgetThemeStyles: Record<WidgetTheme, ThemeVariables> = {
     "--mly-theme-text": "#f1f4f9",
     "--mly-theme-muted": "#bac4d4",
     "--mly-theme-accent": "#b8d3ff",
-    "--mly-theme-border": "#6c788b",
+    "--mly-theme-border": "#7b889c",
     "--mly-theme-hover": "#465165",
     "--mly-theme-check": "#b8d3ff",
     "--mly-theme-danger": "#ffbfb0",
@@ -115,7 +138,7 @@ export const widgetThemeStyles: Record<WidgetTheme, ThemeVariables> = {
     "--mly-theme-border": "#8ba6bd",
     "--mly-theme-hover": "#405d76",
     "--mly-theme-check": "#a9dcff",
-    "--mly-theme-danger": "#ffbeaf",
+    "--mly-theme-danger": "#ffc8ba",
     "--mly-theme-primary": "#2f5774",
     "--mly-theme-rail-divider": "#7894ab",
     "--mly-theme-idle-pulse": "rgba(169, 220, 255, 0.55)",

@@ -10,6 +10,8 @@ interface GlassDatePickerProps {
     floatingMenu?: boolean;
     appearanceStyle?: React.CSSProperties;
     selected: Date | null;
+    minDate?: Date | null;
+    maxDate?: Date | null;
     onChange: (date: Date | null) => void;
     placeholderText?: string;
     isClearable?: boolean;
@@ -133,7 +135,9 @@ export class GlassDatePicker extends React.PureComponent<GlassDatePickerProps, G
         e.stopPropagation();
         if (this.props.disabled) return;
         this.openingScrollLeft = this.wrapperRef.current?.closest(".mly-filter-scroll")?.scrollLeft;
-        const date = this.props.selected ?? new Date();
+        const now = new Date();
+        const date = this.props.selected ?? (this.outsideRange(now) ?
+            (this.props.minDate && now < this.props.minDate ? this.props.minDate : this.props.maxDate ?? now) : now);
         this.setState({ open: !this.state.open, cursorDay: date.getDate(), viewYear: date.getFullYear(), viewMonth: date.getMonth() },
             () => { if (this.state.open) this.focusDay(); });
     };
@@ -173,9 +177,16 @@ export class GlassDatePicker extends React.PureComponent<GlassDatePickerProps, G
         this.setState(prev => ({ viewYear: prev.viewYear + 1 }));
     };
 
+    private outsideRange(date: Date) {
+        const {minDate,maxDate} = this.props;
+        const day = new Date(date.getFullYear(),date.getMonth(),date.getDate());
+        return !!((minDate && day < minDate) || (maxDate && day > maxDate));
+    }
+
     private selectDay = (e: React.MouseEvent, day: number) => {
         e.stopPropagation();
         const d = new Date(this.state.viewYear, this.state.viewMonth, day);
+        if (this.outsideRange(d)) return;
         this.props.onChange(d);
         this.setState({ open: false, cursorDay: 1 }, this.focusTrigger);
     };
@@ -274,6 +285,7 @@ export class GlassDatePicker extends React.PureComponent<GlassDatePickerProps, G
                                 return (
                                     <button type="button" className="day-cell" key={day}
                                         aria-label={dayLabel!.format(new Date(viewYear,viewMonth,day))}
+                                        aria-disabled={this.outsideRange(new Date(viewYear,viewMonth,day)) || undefined}
                                         aria-current={isToday ? "date" : undefined} aria-pressed={isSelected}
                                         tabIndex={day === Math.min(cursorDay,totalDays) ? 0 : -1}
                                         onClick={e => this.selectDay(e, day)}
@@ -289,7 +301,7 @@ export class GlassDatePicker extends React.PureComponent<GlassDatePickerProps, G
                         <div style={dateTodaySectionStyle}>
                             <button
                                 type="button"
-                                className="today-btn mly-text-action"
+                                disabled={this.outsideRange(today)} className="today-btn mly-text-action"
                                 onClick={e => {
                                     e.stopPropagation();
                                     const t = new Date();

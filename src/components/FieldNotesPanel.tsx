@@ -132,7 +132,10 @@ export const FieldNotesPanel: React.FC<Props> = (props) => {
     },[props.onWorkspacePickLocation]);
     React.useEffect(()=>()=>cancelWorkspacePick.current?.(),[]);
     React.useEffect(()=>{if(!workspacePicking)return;const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();cancelWorkspacePick.current?.();}};window.addEventListener('keydown',escape,true);return()=>window.removeEventListener('keydown',escape,true);},[workspacePicking]);
-    const [notesExpanded, setNotesExpanded] = React.useState(false);
+    // The compact pane supplies its own grip. Larger panes resize locally.
+    const [stop,setStop]=React.useState(0);
+    const notesExpanded=stop>1;
+    const notesHeight=stop===0 ? notesSheetStyle.height : stop===2 ? '92%' : '78%';
     const [isConfirmingClear, setIsConfirmingClear] = React.useState(false);
     const [noteSource, setNoteSource] = React.useState<"local" | "enterprise" | "workspace">("local");
     const enterpriseAvailable = !!props.enterpriseEnabled && !!props.onLoadEnterpriseNotes;
@@ -175,13 +178,13 @@ export const FieldNotesPanel: React.FC<Props> = (props) => {
             </div>}
             {/* Notes list: bottom-sheet with fixed header and scrollable notes */}
             {(listOpen || workspaceVisited) && (
-                <div className="mly-notes-sheet" hidden={!listOpen||workspacePicking} style={{ ...notesSheetStyle, display: listOpen&&!workspacePicking ? 'flex' : 'none', ...(notesExpanded ? { height: '92%' } : {}) }}>
+                <div className="mly-notes-sheet" hidden={!listOpen||workspacePicking} style={{ ...notesSheetStyle, animation:'none', display: listOpen&&!workspacePicking ? 'flex' : 'none', height:notesHeight }}>
                     <div className="mx-notes-heading" style={notesSheetHeaderStyle}>
                     <strong>{t('uiNotes')}</strong>
                     {/* Native button supports touch, Enter and Space without stealing list scrolling. */}
                     <button className="mx-notes-expand" type="button" aria-expanded={notesExpanded} aria-label={owned(notesExpanded ? 'Collapse notes panel' : 'Expand notes panel')}
                       title={owned(notesExpanded ? 'Collapse notes panel' : 'Expand notes panel')} style={notesSheetHandleStyle}
-                      onClick={event => { event.stopPropagation(); setNotesExpanded(value => !value); }}
+                      onClick={event => { event.stopPropagation(); setStop(value => (value+1)%4); }}
                       onPointerDown={event => event.stopPropagation()}>
                       <span aria-hidden="true" style={notesSheetGripStyle} />
                     </button>
@@ -223,7 +226,7 @@ export const FieldNotesPanel: React.FC<Props> = (props) => {
                         </React.Suspense>
                       </WorkspaceBoundary>
                     </div>}
-                    {listOpen && activeSource !== 'workspace' && (activeSource === "enterprise" && props.onLoadEnterpriseNotes ? <EnterpriseNotesList onOpenLinkedImage={props.onOpenLinkedImage} onLoadDetectionAttachment={props.onLoadDetectionAttachment} onLoadDetectionPreview={props.onLoadDetectionPreview} loadPage={props.onLoadEnterpriseNotes} context={props.enterpriseContext} layerUrl={props.enterpriseLayerUrl} onFocus={onFocusNote} onEdit={props.sharingEnabled ? props.onEditSharedNote : undefined} onAttachments={props.onAttachments} editorBusy={!!props.editor?.saving} attachmentsBusy={!!props.attachments?.busy} /> : <LocalNotesList onOpenLinkedImage={props.onOpenLinkedImage} onLoadDetectionAttachment={props.onLoadDetectionAttachment} onLoadDetectionPreview={props.onLoadDetectionPreview} notes={notes} fileInputRef={fileInputRef} isConfirmingClear={isConfirmingClear} setIsConfirmingClear={setIsConfirmingClear}
+                    {listOpen && activeSource !== 'workspace' && (activeSource === "enterprise" && props.onLoadEnterpriseNotes ? <EnterpriseNotesList onOpenLinkedImage={props.onOpenLinkedImage} onLoadDetectionAttachment={props.onLoadDetectionAttachment} onLoadDetectionPreview={props.onLoadDetectionPreview} loadPage={props.onLoadEnterpriseNotes} context={props.enterpriseContext} layerUrl={props.enterpriseLayerUrl} onFocus={onFocusNote} onEdit={props.sharingEnabled ? props.onEditSharedNote : undefined} onAttachments={props.onAttachments} editorBusy={!!props.editor?.saving} attachmentsBusy={!!props.attachments?.busy} /> : <LocalNotesList currentImageId={props.currentImageId} onOpenLinkedImage={props.onOpenLinkedImage} onLoadDetectionAttachment={props.onLoadDetectionAttachment} onLoadDetectionPreview={props.onLoadDetectionPreview} notes={notes} fileInputRef={fileInputRef} isConfirmingClear={isConfirmingClear} setIsConfirmingClear={setIsConfirmingClear}
                       sharingEnabled={props.sharingEnabled} editorBusy={props.editor?.saving} attachmentsBusy={props.attachments?.busy}
                       onShareNote={props.onShareNote} onEditNote={props.onEditNote} onEditSharedNote={props.onEditSharedNote} onAttachments={props.onAttachments}
                       onDeleteNote={onDeleteNote} onClearAll={onClearAll} onExport={onExport} onImportFile={onImportFile} onFocusNote={onFocusNote} />)}

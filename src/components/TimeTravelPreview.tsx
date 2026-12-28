@@ -1,4 +1,5 @@
 /** @jsx jsx */
+import { browseButtons } from '../utils/browseButtons';
 import { React, jsx } from 'jimu-core';
 import { useWidgetLocale } from '../i18n/WidgetLocale';
 import ReactDOM from 'react-dom';
@@ -6,6 +7,7 @@ import { Maximize, Minimize } from './Icons';
 import type { SharedComparison, TravelCapture, TravelPreview } from '../features/imagery/timeTravelPreview';
 interface Props { imageId: string; load: (id: string, signal: AbortSignal, comparison?: SharedComparison) => Promise<TravelPreview>; onClose: () => void; onExternal?: () => void; noteLink?: {href?: string}; appearanceStyle?: React.CSSProperties; comparison?: SharedComparison; onShare?(comparison: SharedComparison): Promise<boolean>; onAddNote?(comparison: SharedComparison,title:string,description:string): boolean; }
 
+const browseDates = browseButtons('button.mly-travel-date-mark');
 export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExternal,noteLink,appearanceStyle,comparison,onShare,onAddNote}) => {
  const {t,owned,formatLocale:locale,direction} = useWidgetLocale();
  const date = (value:number) => Number.isFinite(value) ? new Intl.DateTimeFormat(locale,{year:'numeric',month:'short',day:'numeric'}).format(value) : t('dateUnavailable');
@@ -63,6 +65,8 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
  const timelineIndex=Math.max(0,datedCaptures.findIndex(capture=>capture.id===(timelineCaptureId??data?.current.id)));
  const timelineCapture=datedCaptures[timelineIndex];
  const hasModes=datedCaptures.length>1;
+ const previewFailures=(timeline ? [timelineCapture] : [starting,candidate])
+   .filter(item=>item && failed.includes(item.url)).map(item=>item.url);
  React.useEffect(()=>{
   if(timeline)activeDateMark.current?.scrollIntoView({block:'nearest',inline:'nearest'});
  },[timeline,timelineCapture?.id]);
@@ -128,7 +132,10 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
 .mly-travel-slider{display:block;width:100%;accent-color:var(--mly-theme-accent,#8bdbb7)}
 .mly-travel-missing,.mly-travel-status{display:grid;place-items:center}
 .mly-travel-missing{height:100%;color:white}
-.mly-travel-status{min-height:100px}
+.mly-travel-status{min-height:68px}
+.mx-preview-retry{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;color:var(--mly-theme-danger)}
+.mly-travel-dialog :is(.mx-preview-retry,[role=alert]) button{min-height:32px}
+@media(any-pointer:coarse){.mly-travel-dialog :is(.mx-preview-retry,[role=alert]) button{min-height:44px;min-width:44px}}
 .mly-travel-modes{display:inline-flex;align-self:start;gap:2px;flex-wrap:wrap;padding:2px;border:1px solid var(--mly-theme-border,#648b73);border-radius:9px;background:var(--mly-theme-input,#14281f)}
 .mly-travel-modes button{border-color:transparent}
 @media(max-width:420px){.mly-travel-dialog header > .mly-travel-modes{order:3;flex-basis:100%}}
@@ -138,6 +145,8 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
 .mly-travel-date-marks{display:flex;overflow-x:auto;scrollbar-width:thin;gap:4px;padding:4px;overscroll-behavior-x:contain}
 .mly-travel-dialog .mly-travel-date-mark{position:relative;flex:1 0 auto;white-space:nowrap;padding:5px 9px}
 .mly-travel-dialog .mly-travel-date-mark[aria-current="date"]{background:var(--mly-theme-selected,#31543d);border-color:var(--mly-theme-accent,#c5f6d6)}
+@media(any-pointer:coarse){.mly-travel-dialog .mly-travel-date-mark,.mly-travel-dialog .mly-travel-slider{min-height:44px}}
+.mly-travel-dialog .mly-travel-date-mark:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 .mly-travel-date-mark::before{content:"";display:block;margin:0 auto 4px;width:7px;height:7px;border:1px solid currentColor;border-radius:50%}
 .mly-travel-date-mark[aria-current="date"]::before{background:currentColor}
 `}</style>
@@ -160,12 +169,20 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
    </div></header>
    {!data&&!error&&<div role="status" className="mly-travel-status">{t('loadingCaptures')} </div>}
    {error&&<div role="alert"><p>{comparison?t('travelSharedError'):t('travelError')}</p><button className="mly-text-action" type="button" onClick={()=>setRetry(v=>v+1)}>{t('retry')} </button></div>}
+   {previewFailures.length>0 && <div className="mx-preview-retry">
+    <span role="status">{t('previewUnavailable')}</span>
+    <button type="button" onClick={()=>{
+      const target=dialog.current?.querySelector<HTMLElement>(timeline ? '.mly-travel-timeline input' : compare ? '.mly-travel-slider-field input' : '.mly-travel-related select');
+      (target ?? dialog.current?.querySelector<HTMLButtonElement>('button'))?.focus({preventScroll:true});
+      setFailed(previous=>previous.filter(url=>!previewFailures.includes(url)));
+    }}>{t('retry')}</button>
+   </div>}
    {data&&!candidate&&<React.Fragment>
     <div dir="ltr" className="mly-travel-frame">
      {image(data.current.url,t('travelStartingImage'))}
      {attribution(data.current,'left',t('travelStartingImage'))}
     </div>
-    <p>{t('noCaptures')}</p>
+    <p role="status">{t('noCaptures')}</p>
    </React.Fragment>}
    {timeline&&timelineCapture&&<React.Fragment>
     <div dir="ltr" className="mly-travel-frame">
@@ -177,7 +194,7 @@ export const TimeTravelPreview: React.FC<Props> = ({imageId,load,onClose,onExter
      <input className="mly-travel-slider" type="range" min="0" max={datedCaptures.length-1} value={timelineIndex}
       aria-label={t('travelBrowseDates')} aria-valuetext={date(timelineCapture.capturedAt)}
       onChange={event=>setTimelineCaptureId(datedCaptures[Number(event.target.value)].id)}/>
-     <div className="mly-travel-date-marks">
+     <div className="mly-travel-date-marks" onKeyDown={browseDates} role="group" aria-label={t('travelBrowseDates')}>
       {datedCaptures.map((capture,index)=><button key={capture.id} type="button" className="mly-travel-date-mark"
        ref={index===timelineIndex?activeDateMark:undefined} aria-current={index===timelineIndex?'date':undefined}
        onClick={()=>setTimelineCaptureId(capture.id)}>{date(capture.capturedAt)}</button>)}

@@ -156,9 +156,15 @@ export const responsiveCss = `
             .mly-fullscreen-viewer .mly-quality-prefix,
             .mly-fullscreen-viewer.mly-minimap-visible > .mly-capture-card > .mly-frame-summary { display: none; }
             .mly-fullscreen-viewer:not(.mly-minimap-visible) > .mly-capture-card > .mly-frame-summary {
-              top: calc(50px + env(safe-area-inset-top, 0px)); left: var(--mly-fullscreen-left);
-              width: min(180px, 45vw); max-width: none; flex-wrap: wrap;
-              gap: 2px 6px; font-size: 11px; padding: 5px 7px;
+              top: calc(8px + env(safe-area-inset-top, 0px)); left:auto;
+              right:calc(8px + env(safe-area-inset-right, 0px));
+              width:fit-content;max-width:min(138px,calc(50vw - 64px - env(safe-area-inset-right,0px)));
+              flex-wrap:wrap;gap:1px 5px;font-size:11px;line-height:1.3;padding:4px 6px;
+            }
+            @media (max-width:375px) {
+              .mly-fullscreen-viewer:not(.mly-minimap-visible) > .mly-capture-card > .mly-frame-summary {
+                top:calc(48px + env(safe-area-inset-top,0px));max-width:132px;
+              }
             }
             .mly-fullscreen-viewer:not(.mly-minimap-visible) > .mly-capture-card > .mly-frame-summary > span {
               overflow: visible; white-space: normal; overflow-wrap: anywhere;

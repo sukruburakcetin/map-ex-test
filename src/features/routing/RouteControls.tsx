@@ -138,7 +138,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
         </div>
       )}
       {!routeData ? (
-        <div style={routeDraftStyle}>
+        <div className="mx-route-draft" style={routeDraftStyle}>
           {/* Point A and B Selection Buttons */}
           <div className="mly-route-pick-buttons" style={routePointButtonsStyle}>
             <button className="mly-text-action mly-compact-action mly-route-action"
@@ -163,8 +163,8 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
           {/* CLEAR A / B */}
           {(routeStartPoint || routeEndPoint) && (
             <button className="mly-text-action"
-              onClick={onResetRoutePoints}
-              title={t('uiClearAAndBRoutePoints')}
+              type="button" onClick={onResetRoutePoints}
+              aria-label={t('uiClearAAndBRoutePoints')} title={t('uiClearAAndBRoutePoints')}
               style={routeClearPointsStyle}
             >
                {t('uiClearAB')} </button>
@@ -196,9 +196,9 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
       ) : (
         /* ROUTE RESULT PANEL */
         <div
-          style={routeResultStyle}
+          className="mx-route-result" style={routeResultStyle}
         >
-          <div style={routeResultHeaderStyle}>
+          <div className="mx-route-summary" role="status" aria-atomic="true" style={routeResultHeaderStyle}>
             <span>{t('uiABCapture')}</span>
             <div style={routeResultDurationStyle}>
               <span>{Math.round(routeData.duration / 60)} {t('uiMin')}</span>
@@ -214,7 +214,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
           {routeData.usefulCoverageMeters != null && (
             <div
               title={owned("Selected missing/stale road traversed by") + owned("the final route that was not already covered") + owned("by the normal A → B baseline.")}
-              style={routeUsefulCoverageStyle}
+              className="mx-route-gain" style={routeUsefulCoverageStyle}
             >
               <div
                 style={routeMetricLabelStyle}
@@ -257,7 +257,7 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
            * --------------------------------------------------------
            */}
           <div
-            style={routeBreakdownStyle}
+            className="mx-route-breakdown" style={routeBreakdownStyle}
           >
             {routeData.incrementalNoneMeters != null && (
               <div
@@ -329,14 +329,14 @@ export const RouteControls: React.FC<RouteControlsProps> = props => {
             className="mly-route-result-actions" style={routeResultActionsStyle}
           >
             <button className="mly-text-action"
-              onClick={onDownloadRouteGPX}
+              type="button" onClick={onDownloadRouteGPX}
               style={routeGpxStyle}
             >
                {t('uiGpx')} </button>
 
             <button
-              onClick={onResetRoutePoints}
-              title={owned("Clear route and A/B waypoints")}
+              type="button" onClick={onResetRoutePoints}
+              aria-label={owned("Clear route and A/B waypoints")} title={owned("Clear route and A/B waypoints")}
               style={routeResetStyle}
             >
               ✕
@@ -386,7 +386,7 @@ export const RoutePointControls: React.FC<RoutePointControlsProps> = props => {
 
       {/* Remove preserved A/B points */}
       <button className="mly-text-action"
-        onClick={onResetRoutePoints}
+        type="button" onClick={onResetRoutePoints}
         title={t('uiRemoveAAndBRoutePoints')}
         style={routePointsClearStyle}
       >

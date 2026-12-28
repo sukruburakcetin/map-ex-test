@@ -443,7 +443,7 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
           <div role="group" aria-label={owned('Draw on')} style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:2}}>
             {[false,true].map(scene=><button key={String(scene)} type="button"
               aria-pressed={scene===!!tools.sceneLasso} onClick={()=>{if (scene!==!!tools.sceneLasso) tools.onLassoSurface?.(scene);}}
-              style={{paddingInline:1,background:scene===!!tools.sceneLasso?'#087451':undefined,
+              style={{paddingInline:1,background:scene===!!tools.sceneLasso?'var(--mly-theme-primary,#087451)':undefined,
                 color:scene===!!tools.sceneLasso?'white':undefined}}>
               {owned(scene?'Scene':'Photo')}
             </button>)}
@@ -488,7 +488,7 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
         </React.Fragment>}
       {active==='Select' && <React.Fragment>
         {count==null && !tools.sceneLasso && <small className="mx-draw-hint">
-          <strong>{owned('View photo')} · </strong>{owned('Draw around points in the photo.')}
+          <strong>{owned('View imagery')} · </strong>{owned('Draw around points in the photo.')}
         </small>}
         {last && <div style={{borderInlineStart:'3px solid '+lassoModes[last.mode].color,paddingInlineStart:4}}>
           {owned(lassoModes[last.mode].label)} · {presentation.number(last.before)} → {presentation.number(count ?? 0)}
@@ -869,9 +869,14 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
  declare context: React.ContextType<typeof WidgetLocaleContext>;
 
   private taskBackRef = React.createRef<HTMLButtonElement>();
+  private imageParent: 'home'|'details' = 'details';
+  private toolsParent: 'home'|'cloud' = 'cloud';
   private routeParent: 'home'|'coverage' = 'coverage';
   private pageScroll: Partial<Record<InfoBoxPage, number>> = {};
   private showPage = (page: InfoBoxPage, returnTo?: InfoBoxPage, revealPanel = false) => {
+    // Returning from a metadata child preserves the entry point.
+    if (page === 'image-info' && !returnTo) this.imageParent = this.state.page === 'home' ? 'home' : 'details';
+    if (page === 'cloud-tools') this.toolsParent = this.state.page === 'home' ? 'home' : 'cloud';
     if (page === 'route') this.routeParent = this.state.page === 'home' ? 'home' : 'coverage';
     if (this.state.page === 'cloud-sources' && page !== 'cloud-sources') this.props.onPreviewSourceHeight?.(true);
     if (this.state.page === 'cloud-tools' && page !== 'cloud-tools' && this.props.lassoDepthPicking) {
@@ -1195,6 +1200,8 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     const hasCoverage = !!(showCoverageTrigger || coverageAnalysisLoading || coverageResult);
     const hasCloud = !!(pointCloudVisible || this.props.pointCloudSummary);
     const hasScene = this.props.enableSolar === true || !!(this.props.enableElevationProfile === true && imageId);
+    if (!imageId && !hasCoverage && !hasScene && !hasCloud && !trafficSignsActive && !objectsActive &&
+        !this.props.routeStartPoint && !this.props.routeEndPoint && !turboColorByDate) return null;
     const canPlanRoute = !!(coverageResult && !coverageAnalysisLoading && coverageSegmentsVisible &&
       !coverageResult.regionalTiles?.some(tile => tile.status !== 'complete'));
     const selectionIsolated = this.props.pointCloudSceneFocus?.mode === "selection";
@@ -1209,7 +1216,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       Object.prototype.hasOwnProperty.call(imageInformationPageLabels, target);
     if (isImageInformationPage(page) && (hideInfoBox || !this.props.imageInformationHost)) page = hasDetails ? 'details' : 'home';
     const imageInformationPage = isImageInformationPage(page) ? page : null;
-    const parentPage = isCloudToolPage(page) ? 'cloud' : page === 'route' ? this.routeParent : page === 'image-info' ? 'details' : imageInformationPage ? 'image-info' : 'home';
+    const parentPage = page === 'cloud-tools' ? this.toolsParent : isCloudToolPage(page) ? 'cloud' : page === 'route' ? this.routeParent : page === 'image-info' ? this.imageParent : imageInformationPage ? 'image-info' : 'home';
     const labels = {
       home: this.context.t('uiImageTools'),
       details: this.context.t('uiToolsDetails'),
@@ -1249,6 +1256,9 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               areaLoaded && !catalog?.partial && unlimited)}
             onClick={this.props.onMaxCoverage}>{this.context.t(this.props.canRestoreCoverage?'cloudRestoreArea':'cloudMaxArea')}</button>}
       </div>;
+    const resumeLabel = isLassoMode && this.props.lassoSelectionCount != null
+      ? activeCloudTool + ' · ' + this.context.presentation.number(this.props.lassoSelectionCount)
+      : activeCloudTool;
     const taskButton = (target: InfoBoxPage, activeTool?: string) => (
       <button className="mly-task-link" type="button" data-task-page={target} onClick={() => this.showPage(target)}>
         <span className="mly-task-caption"><span>{pageLabel(target)}</span>{activeTool && <small className="mly-cloud-active-tool">{activeTool}</small>}</span><span className="mly-task-chevron" aria-hidden="true">›</span>
@@ -1258,17 +1268,16 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     const inCloud = page === 'cloud' || isCloudToolPage(page);
     const opened = this.state.detailsOpen;
     const resumeLasso = page === 'cloud-tools' && isLassoMode;
-    const dismissLabel = imageId ? this.context.owned('View photo') : this.context.t('uiClose');
-    const caption = resumeLasso && this.props.lassoSelectionCount != null
-      ? this.context.t('uiLasso') + ' · ' + this.context.presentation.number(this.props.lassoSelectionCount)
-      : inCloud ? activeCloudTool || labels.cloud :
-      !hideInfoBox && address ? address : labels.home;
+    const dismissLabel = imageId ? this.context.owned('View imagery') : this.context.t('uiClose');
+    const caption = inCloud ? resumeLabel || labels.cloud :
+      !hideInfoBox && address ? address : labels.details;
     const title = resumeLasso ? caption : page === 'cloud-tools' && activeCloudTool ? activeCloudTool : pageLabel(page);
     const togglePanel = () => this.setState(previous => ({detailsOpen:!previous.detailsOpen}),
       () => this.panelToggleRef.current?.focus({preventScroll:true}));
     const back = () => this.showPage(parentPage, page);
     return (
       <div ref={this.panelRef} data-inspector-page={page}
+        data-short-menu={opened && !this.state.wide && (page==='home' || (page==='cloud-tools' && !activeCloudTool && !isLassoMode)) || undefined}
         className={`mly-info-panel mx-inspector${opened ? " is-open" : ""}${this.state.wide ? " is-wide" : ""}`}
         onKeyDown={event => {
           if (event.defaultPrevented || event.key !== "Escape" || !opened || !event.currentTarget.contains(event.target as Node)) return;
@@ -1287,7 +1296,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           </button>}
           {opened && <strong title={title} className={resumeLasso ? "mx-lasso-title" : undefined} role={resumeLasso ? 'status' : undefined} aria-atomic={resumeLasso}>{title}</strong>}
           <button ref={this.panelToggleRef} type="button" className="mly-info-toggle"
-            aria-expanded={opened} title={opened ? this.context.t('uiCloseImageDetailsAndTools') : caption}
+            aria-expanded={opened} title={opened ? this.context.t('uiCloseImageDetailsAndTools') : inCloud || caption===labels.details ? caption : labels.details+' · '+caption}
             aria-label={opened ? dismissLabel : this.context.t('uiOpenImageDetailsAndTools')+' · '+caption}
             onClick={togglePanel}>
             <span className="mly-info-location">{opened ? dismissLabel : caption}</span>
@@ -1313,7 +1322,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
         <div
           ref={this.scrollContainerRef}
           className="mly-info-scroll"
-          tabIndex={0} role="region" aria-label={imageInformationPage ? pageLabel(imageInformationPage) : this.context.t('uiToolsDetails')}
+          tabIndex={0} role="region" aria-label={title}
           onScroll={this.checkOverflow}
           style={infoControlsViewportStyle(isOverflowing)}
         >
@@ -1340,15 +1349,17 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           )}
 
           {page === 'home' && <nav className="mly-task-list mly-home-tasks" aria-label={labels.home}>
+            {activeCloudTool && taskButton('cloud-tools', resumeLabel)}
+            {!hideInfoBox && imageId && this.props.imageInformationHost && taskButton('image-info')}
             {hasDetails && taskButton('details')}
             {hasCoverage && taskButton('coverage')}
             {canPlanRoute && taskButton('route')}
-            {hasCloud && taskButton('cloud', activeCloudTool)}
+            {hasCloud && taskButton('cloud')}
             {hasScene && taskButton('scene')}
           </nav>}
 
           {page === 'details' && <section className="mly-task-content mly-info-more" aria-label={labels.details}>
-              {!hideInfoBox && <div className="info-box"><StatusSummary currentImg={currentImg} currentZoom={currentZoom} jimuMapViewZoom={jimuMapViewZoom} address={null} onCopyCoordinates={this.props.onCopyCoordinates} />{this.props.imageInformationHost && taskButton('image-info')}</div>}
+              {!hideInfoBox && <div className="info-box"><StatusSummary currentImg={currentImg} currentZoom={currentZoom} jimuMapViewZoom={jimuMapViewZoom} address={address} onCopyCoordinates={this.props.onCopyCoordinates} />{this.props.imageInformationHost && taskButton('image-info')}</div>}
 
 
           <div ref={this.detectionControlsRef} className="mly-info-detection-actions" style={{display:"grid",gap:4,minWidth:0,paddingInline:4,paddingBottom:4,boxSizing:"border-box"}}>
@@ -1590,7 +1601,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               {page === 'cloud-coverage' && coverageShortcut}
               {pointCloudVisible && page === 'cloud' && <>
                 <nav className="mly-task-list mly-cloud-navigation" aria-label={labels.cloud}>
-                  {taskButton('cloud-tools', activeCloudTool)}
+                  {taskButton('cloud-tools', resumeLabel)}
                   {this.props.pointCloudCatalog && !this.props.pointCloudPrevious && !this.props.pointCloudLoading && taskButton('cloud-sources')}
                   {this.props.changeCloudDisplay && taskButton('cloud-display')}
                   {taskButton('cloud-area',display.heightRange ? (display.heightRange[0] ?? '…') + ' – ' + (display.heightRange[1] ?? '…') + ' m' : undefined)}

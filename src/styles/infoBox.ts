@@ -13,8 +13,8 @@ export const infoStatusHeaderStyle: React.CSSProperties = {
 export const infoStatusTitleStyle: React.CSSProperties = { fontWeight: 600, fontSize: "10px" };
 export const infoStatusSearchStyle: React.CSSProperties = { marginRight: "2px", marginLeft: "2px" };
 export const infoStatusZoomStyle: React.CSSProperties = { fontSize: "10px" };
-export const infoStatusAddressStyle: React.CSSProperties = { marginBottom: "3px", color: "var(--mly-theme-accent, #37d582)", fontWeight: 500 };
-export const infoStatusGlobeStyle: React.CSSProperties = { marginInlineEnd: "4px" };
+export const infoStatusAddressStyle: React.CSSProperties = { display:"flex", alignItems:"flex-start", gap:6, padding:"6px 4px 2px", fontSize:".8125rem", lineHeight:1.4, overflowWrap:"anywhere", color: "var(--mly-theme-accent, #37d582)", fontWeight: 500 };
+export const infoStatusGlobeStyle: React.CSSProperties = { flex:"none", marginTop:"calc(.7em - 6px)" };
 export const infoStatusCoordinatesStyle: React.CSSProperties = { display: "flex", flexDirection: "column", gap: "2px", width: "100%", opacity: 0.9, padding: "2px 0", background: "transparent", border: "none", borderRadius: 3, color: "inherit", font: "inherit", textAlign: "left", cursor: "copy", userSelect: "text" };
 export const infoStatusCoordinateRowStyle: React.CSSProperties = { display: "flex", alignItems: "center" };
 export const infoStatusCoordinateLabelStyle: React.CSSProperties = { width: "25px", fontSize: "10px", color: "var(--mly-theme-muted, #aaa)" };
@@ -766,7 +766,7 @@ export const infoTaskNavigationCss = `
 }
 .mly-info-panel .mly-lasso-workspace :is(button,select) {
   box-sizing:border-box; min-width:0; max-width:100%; min-height:26px;
-  padding:2px 3px; border:1px solid #638377; border-radius:4px; font:inherit;
+  padding:2px 3px; border:1px solid var(--mly-theme-border,#638377); border-radius:4px; font:inherit;
   color:inherit; background:var(--mly-theme-chrome,#11271e); cursor:pointer; white-space:normal;
 }
 .mly-info-panel .mly-lasso-workspace button:disabled { opacity:.48; cursor:default; }
@@ -908,6 +908,14 @@ export const inspectorWorkspaceCss = `
   color:var(--mly-theme-text); background:var(--mly-theme-panel); box-shadow:none;
   --mly-info-inset:8px; --mly-action-gap:6px;
 }
+/* Opening artwork and native playback menus own the top edge. */
+.mx-shell:has(.mx-opening) > .mx-inspector:not(.is-open),
+.mx-shell:has(.mapillary-sequence-controls-expanded) > .mx-inspector:not(.is-open) {display:none!important}
+@container mx (width <= 600px) {
+  .mx-shell > .mx-inspector:not(.is-open) .mly-info-header button {
+    min-block-size:36px; font-size:.8125rem; padding:2px 4px
+  }
+}
 .mx-shell > .mx-inspector:not(.is-open) {
   place-self:start end; margin:4px; max-width:50%; border-radius:4px; border:1px solid var(--mx-line);
 }
@@ -926,7 +934,7 @@ export const inspectorWorkspaceCss = `
   font:inherit;font-weight:500;gap:4px;padding:4px;
 }
 .mx-inspector .mly-info-header .mly-info-toggle {flex:0 1 auto;max-width:100%;color:var(--mx-action)}
-.mx-inspector.is-open .mly-info-header .mly-info-toggle {max-width:46%}
+.mx-inspector.is-open .mly-info-header .mly-info-toggle {max-width:54%;font-size:.8125rem;line-height:1.4}
 .mx-inspector .mly-info-header .mly-info-width-toggle {display:none}
 .mx-shell > .mx-inspector:not(.is-open):has(.mx-undo) {width:max-content;max-width:calc(100% - 12px)}
 .mx-inspector .mx-undo {flex-shrink:0}
@@ -960,17 +968,25 @@ export const inspectorWorkspaceCss = `
 .mx-inspector .mly-info-scroll .mly-cloud-target button {flex:1 1 0;min-width:0}
 .mx-inspector .mly-info-scroll .mly-cloud-navigation {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:4px 12px}
 .mx-inspector .mly-info-scroll .mly-cloud-navigation .mly-task-link {padding:6px 4px;border-block-start:0;border-block-end:1px solid var(--mx-line)}
-.mx-shell > .mx-layers ~ .mx-inspector.mly-info-panel {display:none!important}
-@container mx (height < 420px) {
-  .mx-shell:not(:has(> .mx-layers)) > .mly-viewer-workspace:not(:has(.mly-notes-sheet:not([hidden]),.mx-draft)):has(~ .mx-inspector.is-open) {visibility:hidden;pointer-events:none}
+.mx-shell > .mx-layers:not(.mx-floating) ~ .mx-inspector.mly-info-panel {display:none!important}
+@container mx (height < 380px) or ((width < 800px) and (height < 420px)) {
+  .mx-shell:not(:has(> .mx-layers:not(.mx-floating))) > .mly-viewer-workspace:not(:has(.mly-notes-sheet:not([hidden]),.mx-draft)):has(~ .mx-inspector.is-open) {visibility:hidden;pointer-events:none}
 }
 @container mx (height >= 420px) {
   .mx-shell > .mx-inspector.is-open {grid-area:3/1;height:40cqh;border-block-start:1px solid var(--mx-line)}
 }
-@container mx (width >= 800px) and (height >= 440px) {
+/* The status bar takes up to 44px outside the measured frame. */
+@container mx (width >= 800px) and (height >= 380px) {
   .mx-shell > .mx-inspector.is-open {grid-area:2/2;width:clamp(288px,32cqw,352px)!important;height:auto;border-block-start:0;border-inline-start:1px solid var(--mx-line)}
   .mx-shell > .mx-inspector.is-open.is-wide {width:min(420px,calc(100cqw - 480px))!important}
   .mx-inspector .mly-info-header .mly-info-width-toggle {display:inline-flex}
+  .mx-shell > .mx-inspector.is-open[data-short-menu] {
+    grid-area:2/1;place-self:start end;margin:6px;box-sizing:border-box;
+    height:fit-content!important;max-height:calc(100% - 12px)!important;
+    width:clamp(254px,30cqw,300px)!important;border:1px solid var(--mx-line);
+    border-radius:6px;box-shadow:0 3px 12px #0003
+  }
+  .mx-shell > .mx-inspector[data-short-menu] .mly-info-scroll .mly-cloud-tool-card {padding-block:3px!important}
 }
 @media(any-pointer:coarse) {
   .mx-shell .mx-inspector .mly-info-point-cloud :is(button,select) {min-inline-size:44px}
@@ -1014,7 +1030,7 @@ export const inspectorWorkspaceCss = `
 }
 .mx-inspector .mx-draw-hint {font-size:.8125rem;line-height:1.4;color:var(--mly-theme-muted)}
 .mx-inspector .mx-draw-hint strong {display:none}
-@container mx (height < 420px) {
+@container mx (height < 380px) or ((width < 800px) and (height < 420px)) {
   .mx-inspector .mx-draw-hint strong {display:inline;color:var(--mly-theme-text)}
 }
 .mx-inspector .mly-lasso-summary .mly-lasso-exit {min-width:0;flex:1 1 auto;overflow-wrap:anywhere;white-space:normal}
@@ -1037,7 +1053,7 @@ export const inspectorWorkspaceCss = `
 .mx-inspector .mx-depth-axis,.mx-inspector .mx-depth-help {font-size:.75rem;color:var(--mly-theme-muted)}
 .mx-depth-axis {display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px}
 .mx-inspector .mly-lasso-actions button:last-child {color:var(--mly-theme-danger)}
-@container lasso (min-width:292px) {
+@container lasso (min-width:248px) {
   .mx-inspector .mly-info-scroll .mly-lasso-header:has(.mly-lasso-actions) {grid-template-columns:minmax(0,1fr) 144px!important}
   .mx-inspector .mly-lasso-header:has(.mly-lasso-actions) .mly-lasso-summary {grid-column:1}
   .mx-inspector .mly-lasso-header:has(.mly-lasso-actions) > select {grid-column:1/-1}
@@ -1081,5 +1097,113 @@ export const inspectorWorkspaceCss = `
 @container mx (width >= 800px) and (height >= 620px) {
   .mx-inspector .mx-analysis {gap:10px;font-size:.875rem!important}
   .mx-inspector .mx-analysis .mx-reading dd {font-size:1.125rem}
+}
+
+/* Use the actual inspector width, including in a stacked or widened pane. */
+.mx-inspector .mly-info-scroll .mly-home-tasks,
+.mx-inspector .mly-info-scroll .mly-info-quick {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));
+  gap:4px;min-width:0;padding-inline:0;
+}
+.mx-inspector .mly-info-scroll .mly-info-quick {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,6.5rem),1fr))
+}
+/* Four peers stay balanced at intermediate inspector widths. */
+.mx-shell .mx-inspector .mly-info-scroll .mly-info-quick:has(> button:nth-child(4):last-child) {
+  grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:1fr
+}
+.mx-shell .mx-inspector .mly-info-scroll .mly-info-quick button,
+.mx-shell .mx-inspector .mly-info-scroll :is(.mly-image-coordinates summary,.mly-coordinate-card) {
+  box-sizing:border-box;min-height:var(--mx-target)!important;
+  font-size:.8125rem!important;line-height:1.4;white-space:normal!important;overflow-wrap:anywhere
+}
+.mx-inspector .mly-info-scroll .mly-home-tasks .mly-task-link {
+  min-width:0;gap:6px;padding:6px 4px;border-block-start:0;
+  border-block-end:1px solid var(--mx-line);text-align:start
+}
+.mx-inspector .mly-home-tasks .mly-task-caption {min-width:0;flex:1}
+.mx-inspector .mly-home-tasks .mly-cloud-active-tool {font-size:.8125rem;color:var(--mx-action)}
+.mx-shell .mx-inspector .mly-task-content.mly-info-more {border-top:0;margin-top:0}
+.mx-inspector .mly-info-more .info-box {overflow-wrap:anywhere;font-size:.875rem;line-height:1.4}
+.mx-inspector .mly-image-coordinates summary {padding-block:calc((var(--mx-target) - 18px)/2);cursor:pointer}
+.mx-inspector .mly-info-scroll .mly-coordinate-card {background:var(--mly-theme-input);padding:6px 8px}
+.mx-inspector .mly-coordinate-card .mly-coordinate-value {font-size:.875rem;direction:ltr}
+.mx-inspector .mly-coordinate-card .mly-coordinate-direction {font-size:.8125rem}
+.mx-inspector .mly-image-information .mly-image-information-row {
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;
+  padding-block:5px;font-size:.8125rem;line-height:1.4;overflow-wrap:anywhere
+}
+.mx-inspector .mly-image-information .mly-image-information-row dt {color:var(--mly-theme-muted);font-size:.8125rem!important;min-width:0}
+.mx-inspector .mly-image-information .mly-image-information-row dd {
+  min-width:0;max-width:100%;margin:0;margin-inline-start:auto!important;text-align:end;
+  font-weight:600;font-variant-numeric:tabular-nums
+}
+
+.mx-inspector .mly-coverage-results {
+  --mly-coverage-copy-size:.8125rem;
+  --mly-coverage-total-size:1rem;
+  font-variant-numeric:tabular-nums;
+}
+.mx-inspector .mx-coverage-total,.mx-inspector .mx-coverage-tier {
+  display:flex;align-items:baseline;justify-content:space-between;
+  flex-wrap:wrap;gap:2px 12px;text-align:start!important
+}
+.mx-inspector .mx-coverage-tier {
+  padding-block:4px;border-block-end:1px solid var(--mx-line)
+}
+.mx-inspector .mx-coverage-tier > div {flex:1 1 12rem;min-width:0}
+.mx-inspector .mx-coverage-tier > div:last-child,
+.mx-inspector .mx-coverage-total > div:last-child {font-size:.8125rem!important;line-height:1.4}
+.mx-inspector .mx-route-draft {gap:6px!important}
+.mx-shell .mx-inspector .mly-route-pick-buttons {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,6.5rem),1fr))!important
+}
+.mx-inspector .mx-route-result {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:6px;
+  padding:0!important;border:0!important;background:transparent!important;line-height:1.4!important
+}
+.mx-inspector .mx-route-summary,.mx-inspector .mx-route-gain > div,
+.mx-inspector .mx-route-breakdown > div > div,.mx-inspector .mx-route-result .mly-route-metric-row {
+  font-size:.8125rem!important;overflow-wrap:anywhere
+}
+.mx-inspector .mx-route-summary > div,
+.mx-inspector .mx-route-gain > div:last-child {font-size:1rem!important;font-weight:650}
+.mx-inspector .mx-route-gain {padding:6px!important;text-align:start!important}
+.mx-inspector .mx-route-breakdown {
+  grid-auto-flow:row!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr));gap:6px!important
+}
+.mx-inspector .mx-route-breakdown:empty {display:none}
+.mx-inspector .mx-route-breakdown > div {padding:5px!important;text-align:start!important}
+.mx-inspector .mx-route-result .mly-route-result-actions > button:last-child {
+  min-width:var(--mx-target)!important;color:var(--mly-theme-danger)!important
+}
+@container mx (width >= 800px) and (height >= 620px) {
+  .mx-inspector .mx-route-result,.mx-inspector .mx-route-draft {gap:10px!important}
+  .mx-inspector .mx-coverage-tier {padding-block:7px}
+  .mx-inspector .mly-coverage-results {--mly-coverage-total-size:1.125rem;--mly-coverage-copy-size:.875rem}
+}
+
+/* Keep the active analysis easy to resume without adding another toolbar. */
+.mx-inspector .mly-info-scroll :is(.mly-home-tasks,.mly-cloud-navigation) .mly-task-link:has(.mly-cloud-active-tool) {
+  border-inline-start:3px solid var(--mx-action); padding-inline:8px;
+  background:var(--mly-theme-selected); color:var(--mly-theme-text)
+}
+.mx-inspector .mly-home-tasks [data-task-page="cloud-tools"] {grid-column:1/-1}
+.mx-inspector .mly-info-scroll .mly-task-link .mly-cloud-active-tool {
+  color:var(--mx-action);font-size:.8125rem;line-height:1.35;white-space:normal;overflow-wrap:anywhere
+}
+.mx-inspector .mly-info-scroll .mly-task-link:hover {background:var(--mly-theme-hover)}
+.mx-inspector .mly-info-scroll .mly-task-chevron {font-size:1.125rem}
+.mx-inspector .mly-info-scroll :is(.mly-home-tasks,.mly-cloud-navigation) .mly-task-link {
+  border-block-end-color:var(--mly-theme-rail-divider,var(--mx-line))
+}
+.mx-inspector .mly-info-scroll .mly-lasso-header > select {
+  width:100%;min-width:0;max-width:100%;font-size:.875rem
+}
+@container lasso (min-width:440px) {
+  .mx-inspector .mly-info-scroll .mly-lasso-header:has(.mly-lasso-actions):has(> select) {
+    grid-template-columns:minmax(0,1fr) 144px minmax(0,1.2fr)!important;align-items:center
+  }
+  .mx-inspector .mly-lasso-header:has(.mly-lasso-actions) > select {grid-column:3}
 }
 `;

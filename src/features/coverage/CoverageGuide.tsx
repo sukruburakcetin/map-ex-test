@@ -18,6 +18,7 @@ export interface CoverageGuideStatus {
 }
 
 interface CoverageGuideProps {
+  openingGuidance?: boolean;
   t: LocaleValue["t"];
   visible: boolean;
   usesOverture?: boolean;
@@ -98,7 +99,7 @@ function RetryCountdown({ t, until, retry, dismiss }: {
 
 /** Embedded coverage status, explorer help, and imagery-selection feedback. */
 export function CoverageGuide({
-  t, visible, version, status, stage = "points", exploringFeatures, settings, mouseHint, touchHint, helpOpen, helpId, helpButtonRef, helpPanelRef,
+  t, visible, openingGuidance, version, status, stage = "points", exploringFeatures, settings, mouseHint, touchHint, helpOpen, helpId, helpButtonRef, helpPanelRef,
   usesOverture, usesOpenStreetMap, travelMethodFiltered, turboActive, noticesHidden, warningVisible, warningMessage, selectionError, retryAt, canRetry,
   onAction, onToggleHelp, onCloseHelp, onHideNotices, onRetryImage, onDismissImageError,
 }: CoverageGuideProps) {
@@ -115,31 +116,32 @@ export function CoverageGuide({
     <React.Fragment>
       <style>{guideStyles.coverageBarCss}</style>
       {visible && (
-        <div className="mly-coverage-notice" style={coverageNoticeStyles.container}>
-          <img className="mly-coverage-logo" src={MAPILLARY_IMAGE} alt="" aria-hidden="true" style={coverageNoticeStyles.statusIcon} />
-          <div role="status" aria-live="polite" aria-atomic="true" style={coverageNoticeStyles.status}>
-            {status.busy && <svg className="mly-coverage-busy" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style={guideStyles.busyIcon}>
-              <circle cx="8" cy="8" r="6" fill="none" stroke="#436052" strokeWidth="2" />
-              <path d="M8 2 A6 6 0 0 1 14 8" fill="none" stroke="#91d9b5" strokeWidth="2" strokeLinecap="round">
-                <animateTransform attributeName="transform" type="rotate" from="0 8 8" to="360 8 8" dur="0.9s" repeatCount="indefinite" />
-              </path>
-            </svg>}
-            <span style={coverageNoticeStyles.title} title={status.text}>{status.text}</span>
-          </div>
-          <span className="mly-coverage-context-hint" style={coverageNoticeStyles.secondary}>
-            <span className="mly-coverage-mouse-hint">{mouseHint}</span>
-            <span className="mly-coverage-touch-hint">{touchHint}</span>
-          </span>
-          {action && (
-            <button className={shortLabel ? "mly-coverage-bar-action mly-coverage-action-has-short" : "mly-coverage-bar-action"}
-              type="button" aria-label={status.label} title={status.label} onClick={() => onAction(action)}
-              style={{ ...coverageNoticeStyles.action, height: "auto", flexShrink: 1, paddingBlock: 4 }}>
-              {shortLabel ? <>
-                <span className="mly-coverage-action-full">{status.label}</span>
-                <span className="mly-coverage-action-short">{shortLabel}</span>
-              </> : status.label}
-            </button>
-          )}
+        <div className="mly-coverage-notice" data-opening={openingGuidance || undefined} style={coverageNoticeStyles.container}>
+          {!openingGuidance && <React.Fragment>
+            <div role="status" aria-live="polite" aria-atomic="true" style={coverageNoticeStyles.status}>
+              {status.busy && <svg className="mly-coverage-busy" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style={guideStyles.busyIcon}>
+                <circle cx="8" cy="8" r="6" fill="none" stroke="var(--mly-theme-border)" strokeWidth="2" />
+                <path d="M8 2 A6 6 0 0 1 14 8" fill="none" stroke="var(--mly-theme-accent)" strokeWidth="2" strokeLinecap="round">
+                  <animateTransform attributeName="transform" type="rotate" from="0 8 8" to="360 8 8" dur="0.9s" repeatCount="indefinite" />
+                </path>
+              </svg>}
+              <span style={coverageNoticeStyles.title} title={status.text}>{status.text}</span>
+            </div>
+            <span className="mly-coverage-context-hint" style={coverageNoticeStyles.secondary}>
+              <span className="mly-coverage-mouse-hint">{mouseHint}</span>
+              <span className="mly-coverage-touch-hint">{touchHint}</span>
+            </span>
+            {action && !status.busy && (
+              <button className={shortLabel ? "mly-coverage-bar-action mly-coverage-action-has-short" : "mly-coverage-bar-action"}
+                type="button" aria-label={status.label} title={status.label} onClick={() => onAction(action)}
+                style={{ ...coverageNoticeStyles.action, height: "auto", flexShrink: 1, paddingBlock: 4 }}>
+                {shortLabel ? <>
+                  <span className="mly-coverage-action-full">{status.label}</span>
+                  <span className="mly-coverage-action-short">{shortLabel}</span>
+                </> : status.label}
+              </button>
+            )}
+          </React.Fragment>}
           {filtersLabel && (
             <details className="mly-coverage-filters" onKeyDown={event => {
               if (event.key !== 'Escape' || !event.currentTarget.open) return;
@@ -161,6 +163,7 @@ export function CoverageGuide({
             aria-label={helpLabel} title={helpLabel}
             style={coverageNoticeStyles.helpButton}>
             <svg className="mly-coverage-help-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" style={guideStyles.helpIcon}><circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.3" /><circle cx="8" cy="4.75" r="0.75" fill="currentColor" /><path d="M8 7.25v4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
+            {openingGuidance && <span className="mx-guide-label">{helpLabel}</span>}
           </button>
         </div>
       )}

@@ -5,7 +5,7 @@ export const coverageNoticeStyles = {
     secondary: { flexShrink: 1, minWidth: 0, fontSize: 10, color: "var(--mly-theme-muted, #9cb6ad)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } as CSSProperties,
     logo: { width: 22, height: 22, flexShrink: 0, objectFit: "cover", borderRadius: 6 } as CSSProperties,
     status: { minWidth: 0, flex: "1 1 0", display: "flex", alignItems: "center", gap: 6, overflow: "hidden" } as CSSProperties,
-    title: { minWidth: 0, fontSize: 11, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as CSSProperties,
+    title: { minWidth: 0, fontSize: 12, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as CSSProperties,
     helpButton: { display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, width: 26, height: 24, minWidth: 24, padding: 0, border: 0, borderRadius: 6, background: "transparent", color: "var(--mly-theme-muted, #b0c3cb)", fontSize: 11, whiteSpace: "nowrap", cursor: "pointer", touchAction: "manipulation" } as CSSProperties,
     helpPanel: { position: "absolute", top: 8, left: "50%", transform: "translateX(-50%)", width: "min(420px, calc(100% - 16px))", maxHeight: "calc(100% - 52px)", overflowY: "auto", overflowWrap: "anywhere", overscrollBehavior: "contain", padding: "6px 12px 10px", boxSizing: "border-box", border: "1px solid var(--mly-theme-border, rgba(145,217,181,0.3))", borderRadius: 8, background: "var(--mly-theme-panel, #142126)", color: "var(--mly-theme-text, #fff)", boxShadow: "0 6px 24px rgba(0,0,0,0.4)", zIndex: 1000 } as CSSProperties,
     brand: { fontSize: 9, fontWeight: 600, letterSpacing: "0.25px", color: "var(--mly-theme-accent, #91d9b5)" } as CSSProperties,
@@ -159,8 +159,8 @@ export const coverageBarCss = `
     @container (max-width:600px) {
         .mly-coverage-logo { width:14px !important; height:14px !important; margin-inline-end:2px; }
         .mly-coverage-notice { height:24px !important; min-height:24px !important; max-height:24px !important; flex-basis:24px !important; gap:4px !important; padding:0 4px !important; }
-        .mly-coverage-notice [role="status"] > span:last-child { font-size:10.5px !important; }
-        .mly-coverage-notice button { min-width:24px; font-size:10px !important; }
+        .mly-coverage-notice [role="status"] > span:last-child { font-size:12px !important; }
+        .mly-coverage-notice button { min-width:24px; font-size:12px !important; }
         .mly-coverage-notice button[aria-label="Dismiss coverage message"] { width:30px !important; font-size:18px !important; }
     }
 
@@ -206,5 +206,30 @@ export const coverageBarCss = `
     @container (max-width:280px) {
         .mly-coverage-action-has-short .mly-coverage-action-full { display: none; }
         .mly-coverage-action-short { display: inline; }
+    }
+
+    .mly-coverage-notice { border-block-start:1px solid var(--mly-theme-rail-divider,var(--mly-theme-border)) }
+    .mly-coverage-notice .mly-coverage-help-button[aria-expanded=true],
+    .mly-coverage-notice .mly-coverage-help-button:hover { color:var(--mly-theme-accent)!important }
+    .mly-coverage-notice[data-opening] .mly-coverage-help-button {
+      width:auto!important; min-width:0!important; max-width:100%; flex:0 1 auto!important;
+      margin-inline-start:auto; gap:5px; padding-inline:4px!important; font-size:12px!important
+    }
+    .mly-coverage-notice[data-opening] .mly-coverage-help-icon {flex:none}
+    .mly-coverage-notice[data-opening] .mx-guide-label {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .mly-coverage-notice[data-opening] .mly-coverage-filters {max-inline-size:48%}
+    .mly-coverage-notice[data-opening] .mly-coverage-filters-panel {inset-inline:4px auto}
+    .mly-coverage-notice .mly-coverage-bar-action {max-inline-size:42%;overflow:hidden;text-overflow:ellipsis;font-size:12px!important}
+    @media(any-pointer:coarse) {
+      .mly-coverage-notice {min-height:44px!important;max-height:44px!important;flex-basis:44px!important}
+      .mly-coverage-notice :is(button,summary) {min-block-size:44px;min-inline-size:44px;box-sizing:border-box}
+      .mly-coverage-notice summary {line-height:38px}
+    }
+    @media(any-pointer:coarse) {
+      @container (width <= 600px) or (height <= 360px) {
+        .mly-coverage-notice {height:32px!important;min-height:32px!important;max-height:32px!important;flex-basis:32px!important}
+        .mly-coverage-notice :is(button,summary) {min-block-size:31px}
+        .mly-coverage-notice summary {line-height:25px}
+      }
     }
 `;

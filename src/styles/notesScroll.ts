@@ -22,8 +22,9 @@ export const notesScrollCss = `
 .mly-workspace-scroll > * { flex-shrink:0; }
 @media (forced-colors: active) { .mly-notes-sheet *, .mly-notes-scroll { scrollbar-color:auto; } }
 
+
 /* Height changes keep bottom:0 anchored, so the sheet grows north without scaling content. */
-.mly-notes-sheet { transition: height 240ms cubic-bezier(.2,.8,.2,1); }
+.mly-notes-sheet { transition: height 320ms cubic-bezier(.22,.72,.22,1); }
 .mly-notes-context { display:flex; flex-wrap:wrap; align-items:center; gap:2px 12px; min-width:0; flex-shrink:0; }
 .mly-notes-context:empty { display:none; }
 .mly-notes-context > [role="status"] { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
@@ -68,8 +69,10 @@ export const notesScrollCss = `
 .mx-shell .mly-notes-sheet {
   --mly-notes-text-size:.8125rem; --mly-notes-heading-size:.9375rem; --mly-notes-meta-size:.75rem;
   background:var(--mly-theme-panel)!important;border-radius:0!important;backdrop-filter:none!important;
-  overflow-y:auto!important;overscroll-behavior:contain;transition:none;
-}
+  overflow-y:auto!important;overscroll-behavior:contain;}
+/* Mobile uses the pane grip so the map remains available at every stop. */
+[data-mobile-notes] .mx-shell .mly-notes-sheet {height:100%!important;transition:none!important}
+[data-mobile-notes] .mx-shell .mx-notes-heading .mx-notes-expand {display:none!important}
 .mx-shell .mly-notes-sheet .mly-notes-tabs {align-self:stretch;border:0;background:transparent;padding:0;gap:4px}
 .mx-shell .mly-notes-tabs .mly-notes-source-tab {flex:1 1 auto;min-block-size:var(--mx-target);border-radius:4px}
 .mx-shell .mly-notes-sheet .mx-notes-heading {min-height:var(--mx-target)!important}
@@ -86,7 +89,12 @@ export const notesScrollCss = `
 .mx-draft :is(select,textarea) {display:block;width:100%;min-width:0;box-sizing:border-box;margin-top:4px}
 .mx-shell .mx-draft :is(button,select,textarea,label) {font-size:.875rem!important;min-height:var(--mx-target)}
 .mx-shell :is(.mly-notes-sheet,.mx-draft) :is(button,select,input,textarea):focus-visible {outline:2px solid var(--mx-action);outline-offset:-2px}
-.mx-shell>.mly-viewer-workspace:has(.mly-notes-sheet:not([hidden]),.mx-draft) ~ .mx-inspector {display:none!important}
+@container mx (width < 800px) or (height < 380px) {
+  .mx-shell>.mly-viewer-workspace:has(.mly-notes-sheet:not([hidden]),.mx-draft) ~ .mx-inspector {display:none!important}
+}
+@container mx (width >= 800px) and (height >= 380px) {
+  .mx-shell>.mly-viewer-workspace:has(.mly-notes-sheet:not([hidden]),.mx-draft) ~ .mx-inspector:is(:not(.is-open),[data-short-menu]) {display:none!important}
+}
 @container mly-viewer-pane (max-height:380px) {
   .mx-shell .mly-notes-sheet {height:100%!important}
   .mx-shell .mx-notes-heading .mx-notes-expand {display:none!important}
@@ -95,4 +103,36 @@ export const notesScrollCss = `
 @media(any-pointer:coarse) {
   .mx-shell .mly-notes-sheet :is(button,select,input:not([type=checkbox])) {min-block-size:44px!important;min-inline-size:44px}
 }
+
+.mx-shell .mx-note-editor {
+  width:min(380px,100%)!important;max-height:100%!important;border:1px solid var(--mx-line);
+  border-radius:4px!important;overscroll-behavior:contain;overflow-wrap:anywhere
+}
+.mx-shell .mx-note-editor > strong,.mx-shell .mx-draft > div:first-child {font-size:1rem!important}
+.mx-shell .mx-note-editor > div {font-size:.8125rem!important;color:var(--mly-theme-muted)!important}
+.mx-shell .mx-note-editor label {font-size:.875rem!important;min-width:0}
+.mx-note-editor label small {display:block;text-align:end;font-size:.75rem;color:var(--mly-theme-muted);font-variant-numeric:tabular-nums}
+.mx-shell :is(.mx-note-editor,.mx-draft) :is(select,textarea,button) {
+  font-size:.875rem!important;box-sizing:border-box;min-height:var(--mx-target);max-width:100%;
+  white-space:normal;overflow-wrap:anywhere
+}
+.mx-shell .mx-note-editor :is(select,textarea) {width:100%;display:block;margin-block-start:4px}
+.mx-shell .mx-note-editor :focus-visible {outline:2px solid var(--mx-action);outline-offset:-2px}
+.mx-shell .mx-note-save,.mx-shell .mx-note-editor fieldset > div:last-child {
+  display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr));gap:6px
+}
+.mx-shell .mx-note-actions {display:contents}
+.mx-shell .mx-note-scope {
+  display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,6rem),1fr));gap:4px!important
+}
+.mx-shell :is(.mx-note-scope,.mx-note-actions) button {
+  font:inherit;font-size:.8125rem!important;min-height:var(--mx-target);white-space:normal!important;overflow-wrap:anywhere
+}
+.mx-shell .mx-note-scope button {
+  border:1px solid var(--mx-line);border-radius:4px;background:transparent;color:var(--mly-theme-text);cursor:pointer
+}
+.mx-shell .mx-note-scope button[aria-pressed=true] {
+  background:var(--mly-theme-control);color:var(--mx-action);box-shadow:inset 0 -2px currentColor;font-weight:600
+}
+@media(forced-colors:active){.mx-shell .mx-note-scope button[aria-pressed=true]{border-color:Highlight;text-decoration:underline}}
 `;
