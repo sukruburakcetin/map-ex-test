@@ -127,8 +127,12 @@ export function pointCloudMapLayerProperties<R>(activeRenderer: R, definitionExp
 }
 
 
-export type CloudColor = 'rgb' | 'elevation' | 'distance' | 'source' | 'mono';
+export type CloudColor = 'local' | 'rgb' | 'elevation' | 'distance' | 'source' | 'mono';
+export const ENABLE_ENHANCED_POINT_CLOUD = true;
 export interface CloudDisplay {
+  enhancedMode?:0|1|2|3;
+  edlStrength?:number;
+  edlRadius?:number;
   target: 'both' | 'photo' | 'scene';
   size: number;
   opacity: number;
@@ -154,6 +158,14 @@ export function styledCloudRenderer(mode: CloudColor, colors: readonly string[],
   const symbol = (color:string): PointCloudMapSymbol => ({type:'point-3d',symbolLayers:[
     {type:'icon',resource:{primitive:'circle'},material:{color},size:2*size,outline:{size:0}}
   ]});
+  if (mode === 'local') {
+    const local=pointCloudMapRenderer('elevation',[]);
+    if (local.type==='simple') {
+      local.symbol=symbol('#9197a2');
+      local.visualVariables[0].field='localHeight';
+    }
+    return local;
+  }
   if (mode === 'source') return {type:'unique-value',field:'cloudRole',
     uniqueValueInfos:Object.entries(cloudRoles).map(([value,color])=>({value,symbol:symbol(color)}))};
   if (mode === 'mono') return {type:'simple',symbol:symbol('#fff4ce')};

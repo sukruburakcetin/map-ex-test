@@ -42,6 +42,7 @@ export interface PointCloudMeta {
     imageLocation:  { lon: number; lat: number };
     alignmentShift: { lon: number; lat: number };
     imageKey:       string;
+    hasComputedLocation?: boolean;
     mergeCC:        number | null;  // connected-component ID
 }
 
@@ -55,6 +56,8 @@ export interface PointCloudResult {
     scope?: "capture" | "street" | "nearby" | "area";
     reconstructions?: PointCloudCatalogEntry[];
     diagnosticPoses?: { source: number; records: Pick<ParsedReconstruction, 'refLla' | '_rawRec'>[] };
+    captureAltitude?: number;
+    captureCenter?: {lon:number; lat:number; alt:number; match:"id"|"position"};
     primaryPoseSample?: { key: string; records: Pick<ParsedReconstruction, 'refLla' | '_rawRec'>[] };
     sourceImageId?: string;
     mapImageLocation?: { lon: number; lat: number };
@@ -294,6 +297,7 @@ return {
         imageLocation:  { lon: compGeom[0], lat: compGeom[1] },
         alignmentShift: { lon: rawGeom[0] - compGeom[0], lat: rawGeom[1] - compGeom[1] },
         imageKey:       String(imageId),
+        hasComputedLocation: compGeom !== rawGeom,
         mergeCC:        data.merge_cc ?? null,
     };
 }
@@ -777,6 +781,32 @@ async function findNearbyCluster(meta: PointCloudMeta, token: string, signal?: A
     *                      Controls the corridor width perpendicular to the road.
     *   cropRadiusMeters:  Legacy circular crop — ignored when axis params are set.
 */
+// Recover the camera in the same datum as the raw vertices, before cache
+// eviction. Opaque shot keys require a unique sub-metre computed position.
+// A GPS-only location, a neighbouring cluster or a suffix match cannot identify a shot.
+function captureCenter(records: ParsedReconstruction[], meta: PointCloudMeta): PointCloudResult['captureCenter'] {
+    if (records.length !== 1) return;
+    const record = records[0], shots = record._rawRec?.shots;
+    if (!shots) return;
+    const exact = Object.prototype.hasOwnProperty.call(shots, meta.imageKey);
+    if (!exact && (!meta.hasComputedLocation || record.shotIds.length > 4096)) return;
+    let match: PointCloudResult['captureCenter'];
+    for (const id of exact ? [meta.imageKey] : record.shotIds) {
+        const shot = shots[id];
+        if (![shot?.rotation, shot?.translation].every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite))) continue;
+        const pose = extractCameraPose(record._rawRec, id);
+        if (!pose) continue;
+        const [x,y,z] = pose.origin;
+        const center = enuToWgs84({x,y,z},record.refLla);
+        if (![center.lon,center.lat,center.alt].every(Number.isFinite)) continue;
+        const distance = distanceMeters(center.lat,center.lon,meta.imageLocation.lat,meta.imageLocation.lon);
+        if (!Number.isFinite(distance) || distance > (exact ? (meta.hasComputedLocation ? 1 : 10) : .25)) continue;
+        if (match) return;
+        match = {...center,match:exact ? "id" : "position"};
+    }
+    return match;
+}
+
 // Keep a bounded copy independent of cache eviction and opaque shot names.
 // Diagnostics only. Never supply these synthetic keys to alignment decisions.
 function sampleViewerPoses(records: ParsedReconstruction[], source: number): PointCloudResult['diagnosticPoses'] {
@@ -850,7 +880,9 @@ export async function loadPointCloud(
                     if (target) throw new Error("No points from this reconstruction in the current corridor.");
                     continue;
                 }
+                const center = source.imageId === imageId && source.url === meta.sfmClusterUrl ? captureCenter(records,meta) : undefined;
                 return {
+                    captureCenter: center, captureAltitude: center?.alt,
                     diagnosticPoses: sampleViewerPoses(records,0),
                     points: merged.points, totalPoints, wasDownsampled: false, referenceLla: records[0].refLla,
                     imageId, scope, sourceImageId: source.imageId, sfmClusterUrl: source.url, clusterCount: 1,
@@ -1051,12 +1083,14 @@ export async function loadPointCloud(
 
     // A large area load can evict the selected cluster. Retain only up to 65
     // sequence poses, never a reference to its raw point arrays or signed URL.
+    let center: PointCloudResult['captureCenter'];
     let primaryPoseSample: PointCloudResult['primaryPoseSample'];
     let diagnosticPoses: PointCloudResult['diagnosticPoses'];
     if (meta.sfmClusterUrl) {
         const key = clusterKey(meta.sfmClusterUrl);
         const index = orderedEntries.findIndex(entry => entry.key === key);
         const primary = allRecs.filter(record => record.sourceCluster === index);
+        if (index >= 0) center = captureCenter(primary,meta);
         diagnosticPoses = sampleViewerPoses(primary,index);
         if (currentIdx >= 0 && index >= 0 && primary.length === 1) {
             const {refLla, _rawRec} = primary[0];
@@ -1069,6 +1103,7 @@ export async function loadPointCloud(
         }
     }
     return {
+        captureCenter: center, captureAltitude: center?.alt,
         ...(diagnosticPoses ? {diagnosticPoses} : {}),
         ...(primaryPoseSample ? { primaryPoseSample } : {}),
         points,

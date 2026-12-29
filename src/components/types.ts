@@ -99,6 +99,7 @@ export const FIELD_NOTE_CATEGORIES = DEFAULT_FIELD_NOTE_CATEGORIES;
 
 // InfoBox props
 export interface InfoBoxProps {
+  renderPointDetails?: (expand?:()=>void)=>import('react').ReactNode;
     playbackActive?: boolean;
   imageInformationHost?: ImageInformationHost;
   imageInformationViewer?: InformationViewer | null;
@@ -456,6 +457,8 @@ export interface CoverageResult {
 export interface ControlBarProps {
     signSpritesStatus?:'idle'|'loading'|'error';
     objectSpritesStatus?:'idle'|'loading'|'error';
+    nerfActive?: boolean;
+    onToggleNerf?: () => void;
     enablePlaces?: boolean;
     placesAvailable?: boolean;
     placesActive?: boolean;

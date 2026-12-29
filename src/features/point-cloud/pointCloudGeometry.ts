@@ -179,7 +179,7 @@ export function photoAnchorSample(points:readonly PointCloudPoint[], source:numb
 }
 
 export interface SourceOrientation {
-  photoCheck?: {peerSupport?: [number,number]; samples:number; clearance?:number; pitch?:number; strong:boolean; activeShift?:number};
+  photoCheck?: {match?:"id"|"position"; horizontal?:number; peerSupport?: [number,number]; samples:number; clearance?:number; pitch?:number; strong:boolean; activeShift?:number};
   range: number;
   cells: number;
   support: number;
@@ -316,4 +316,92 @@ export function pitchTransform(lon: number, lat: number, pivot: number, bearing:
     if (![longitude,latitude,z].every(Number.isFinite)) throw new Error('Invalid local rotation');
     return {...point,longitude,latitude,z};
   };
+}
+
+// One surface per reconstruction, shared by photo, scene and inspector. Cropping
+// and display nudges must never change the reference under an existing point.
+type GroundCell = {i:number;j:number;x:number;y:number;z:number;count:number;connected:boolean};
+type GroundPlane = {x:number;y:number;z:number;a:number;b:number};
+const groundModels = new WeakMap<PointCloudResult,(point:PointCloudPoint)=>number | undefined>();
+
+export function localGroundModel(result:PointCloudResult, base:number) {
+  const existing=groundModels.get(result);
+  if (existing) return existing;
+  const origin=result.computedImageLocation;
+  const scale=111320*Math.cos(origin.lat*Math.PI/180);
+  const cells=new Map<number,GroundCell>();
+  const key=(i:number,j:number)=>i*65536+j;
+  // Bound work and memory even for large regional reconstructions. The low
+  // envelope is only a candidate. Isolated lows cannot establish a surface.
+  for (const p of result.points) {
+    const x=(p.rawLon-origin.lon)*scale,y=(p.rawLat-origin.lat)*111320;
+    if (!(Math.abs(x)<=300 && Math.abs(y)<=300 && Number.isFinite(p.alt))) continue;
+    const i=Math.round(x/3),j=Math.round(y/3),k=key(i,j);
+    const c=cells.get(k);
+    if (!c) cells.set(k,{i,j,x,y,z:p.alt,count:1,connected:false});
+    else {
+      c.count++;
+      if (p.alt<c.z) { c.x=x; c.y=y; c.z=p.alt; }
+    }
+  }
+  const queue:GroundCell[]=[];
+  const connect=(c:GroundCell)=>{c.connected=true;queue.push(c);};
+  for (const c of cells.values()) {
+    if (c.count>=2 && Math.hypot(c.x,c.y)<=10 && Math.abs(c.z-base)<=1.2) connect(c);
+  }
+  // Reject disconnected roofs, canopy and sharp steps before fitting.
+  for (let n=0;n<queue.length;n++) {
+    const c=queue[n];
+    for (let i=c.i-1;i<=c.i+1;i++) for (let j=c.j-1;j<=c.j+1;j++) {
+      const q=cells.get(key(i,j));
+      if (q && !q.connected && Math.abs(q.z-c.z)<=.16+.24*Math.hypot(q.x-c.x,q.y-c.y)) connect(q);
+    }
+  }
+  function fit(rows:GroundCell[]):GroundPlane|undefined {
+    if (rows.length<6) return;
+    let x=0,y=0,z=0;
+    for (const r of rows) {x+=r.x;y+=r.y;z+=r.z;}
+    x/=rows.length;y/=rows.length;z/=rows.length;
+    let xx=0,yy=0,xy=0,xz=0,yz=0;
+    for (const r of rows) {
+      const u=r.x-x,v=r.y-y,w=r.z-z;
+      xx+=u*u;yy+=v*v;xy+=u*v;xz+=u*w;yz+=v*w;
+    }
+    const det=xx*yy-xy*xy;
+    if (det<rows.length*(xx+yy) || det<=0) return;
+    const a=(xz*yy-yz*xy)/det,b=(yz*xx-xz*xy)/det;
+    if (Math.hypot(a,b)>.25) return;
+    return {x,y,z,a,b};
+  }
+  const at=(p:GroundPlane,x:number,y:number)=>p.z+p.a*(x-p.x)+p.b*(y-p.y);
+  function surface(i:number,j:number) {
+    const rows:GroundCell[]=[];
+    for (let u=i-2;u<=i+2;u++) for (let v=j-2;v<=j+2;v++) {
+      const c=cells.get(key(u,v));
+      if (c?.connected) rows.push(c);
+    }
+    const plane=fit(rows);
+    if (!plane) return;
+    const support=rows.filter(r=>Math.abs(at(plane,r.x,r.y)-r.z)<=.25);
+    if (support.length<.7*rows.length || !support.some(r=>Math.hypot(r.x-i*3,r.y-j*3)<=4)) return;
+    const refined=fit(support);
+    if (refined && Math.hypot(refined.x-i*3,refined.y-j*3)<=4) return refined;
+  }
+  const planes=new Map<number,GroundPlane|undefined>();
+  const height=(p:PointCloudPoint)=>{
+    const x=(p.rawLon-origin.lon)*scale,y=(p.rawLat-origin.lat)*111320;
+    if (!(Math.abs(x)<=300 && Math.abs(y)<=300 && Number.isFinite(p.alt))) return;
+    const i=Math.round(x/3),j=Math.round(y/3),k=key(i,j);
+    if (!planes.has(k)) planes.set(k,surface(i,j));
+    const plane=planes.get(k);
+    if (plane) return Math.round((p.alt-at(plane,x,y))*100)/100 || 0;
+  };
+  groundModels.set(result,height);
+  return height;
+}
+
+export function localGroundColor(h:number|undefined):number[] {
+  if (h==null) return [145,151,162];
+  const byte=(v:number)=>Math.round(255*Math.max(0,Math.min(1,v)));
+  return [byte((h-2.5)/4.5),byte(Math.min((h+.5)*2,(15-h)/8)),byte(1-h/2.5)];
 }

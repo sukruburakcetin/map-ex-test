@@ -174,6 +174,7 @@ export const utilityDockCss = `
 @container mly-viewer-pane (height <= 200px) {.mx-tool-sheet {height:100%}}
 
 .glass-image-utility-panel.mly-utility-dock {
+  --mx-dock-size:36px; --mx-dock-arrow:28px; --mx-icon:16px;
   position: absolute; z-index: 10000; top: auto !important; left: auto !important; right: 56px !important; bottom: 44px !important;
   display: flex !important; flex-wrap: wrap; align-items: center; justify-content: center; grid-template-columns: none !important;
   width: max-content; max-width: calc(100% - 100px); box-sizing: border-box;
@@ -181,20 +182,25 @@ export const utilityDockCss = `
   background: var(--mly-theme-chrome, rgba(20,40,31,.83)) !important; backdrop-filter: var(--mly-theme-control-filter, blur(8px)); box-shadow: 0 3px 12px #0003 !important;
 }
 .glass-image-utility-panel.mly-utility-dock .utility-button {
-  position: relative; flex: 0 0 auto; width: 30px !important; height: 30px !important; box-sizing: border-box; margin: 0;
-  display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0; border: 1px solid transparent; border-radius: 6px;
+  position:relative; flex:none; box-sizing:border-box; margin:0; padding:0;
+  width:var(--mx-dock-size)!important; height:var(--mx-dock-size)!important;
+  display:flex; align-items:center; justify-content:center; border:0; border-radius:5px;
   background: transparent; color: var(--mly-theme-text, #d6e9de); cursor: pointer; touch-action: manipulation;
   transform: none !important; filter: none !important; box-shadow: none !important; transition: background-color 120ms ease !important;
 }
-.glass-image-utility-panel.mly-utility-dock .utility-button svg { width: 16px !important; height: 16px !important; transform: none !important; pointer-events: none; }
-.glass-image-utility-panel.mly-utility-dock .utility-button[aria-pressed="true"], .glass-image-utility-panel.mly-utility-dock .utility-button:not(.mly-dock-collapse)[aria-expanded="true"] { background: var(--mly-theme-selected, #39654b); border-color: var(--mly-theme-border, #8dc4a166); color: var(--mly-theme-text, #f0fff4); }
+.glass-image-utility-panel.mly-utility-dock .utility-button svg {
+  display:block; flex:none; width:var(--mx-icon)!important; height:var(--mx-icon)!important;
+  transform:none!important; pointer-events:none
+}
+.glass-image-utility-panel.mly-utility-dock .utility-button[aria-pressed="true"], .glass-image-utility-panel.mly-utility-dock .utility-button:not(.mly-dock-collapse)[aria-expanded="true"] { background: var(--mly-theme-selected, #39654b); border-color: transparent; color: var(--mly-theme-text, #f0fff4); }
 .glass-image-utility-panel.mly-utility-dock .utility-button:disabled { opacity: .35; cursor: default; }
-.glass-image-utility-panel.mly-utility-dock .mly-dock-cloud { flex-direction: column; gap: 0; }
-.glass-image-utility-panel.mly-utility-dock .mly-dock-cloud.is-loading { flex-direction: row; gap: 6px; width: 70px !important; font: 10px "Segoe UI",sans-serif; background: var(--mly-theme-control, #365743); }
-.mly-dock-mode { font: 6px/1 "Segoe UI",sans-serif; color: var(--mly-theme-muted, #c9ebd4); }
-.mly-dock-divider { width: 1px; height: 16px; margin: 0 1px; background: var(--mly-theme-border, #a6cbb533); }
+.mly-dock-divider {flex:none;width:1px;height:18px;margin-inline:2px;background:var(--mly-theme-border,#72947d)}
 .mly-dock-download-dot { position: absolute; right: 3px; bottom: 3px; width: 4px; height: 4px; background: var(--mly-theme-accent,#b0e3c1); border-radius: 50%; }
 @keyframes mly-dock-spin { to { transform: rotate(360deg); } }
+/* The SVG reserves the same space throughout loading, including compact fullscreen. */
+.mly-utility-dock .mly-cloud-icon { display:grid; place-items:center; flex:none; line-height:0 }
+.mly-utility-dock .mly-cloud-icon > * { grid-area:1/1 }
+.mly-utility-dock .mly-cloud-icon:has(.mly-dock-spinner) svg { visibility:hidden }
 .mly-dock-spinner { flex: 0 0 8px; width: 8px; height: 8px; border: 1px solid #b5d4bd55; border-top-color: var(--mly-theme-accent, #d7f4df); border-radius: 50%; animation: mly-dock-spin 1s linear infinite; }
 .mly-utility-popover { box-sizing: border-box; overflow: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--mly-theme-border, #648b73); border-radius: 8px; background: var(--mly-theme-panel, #192f24); box-shadow: 0 5px 18px #0005; color: var(--mly-theme-text, #e1eee5); font-family: "Segoe UI",sans-serif; }
 .mly-utility-popover button { width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 5px; min-height: 30px; padding: 4px 5px; margin: 0; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; font-size: var(--mly-theme-utility-size, 12px); text-align: start; cursor: pointer; overflow-wrap: anywhere; }
@@ -236,37 +242,38 @@ export const utilityDockCss = `
 .mly-dock-choice { width: 10px; flex-shrink: 0; }
 .mly-utility-popover button:focus-visible, .mly-utility-dock button:focus-visible { outline: 2px solid var(--mly-theme-accent, #c5f6d6); outline-offset: -2px; }
 @media (hover:hover) { .glass-image-utility-panel.mly-utility-dock .utility-button:enabled:hover, .mly-utility-popover button:enabled:hover { background: var(--mly-theme-hover, #7db18d33); } }
-.mly-dock-cloud-group { display: flex; align-items: center; gap: 0; }
-.glass-image-utility-panel.mly-utility-dock .mly-dock-mode-trigger { width: 18px !important; border-left: 1px solid var(--mly-theme-border, #a6cbb533); }
-.glass-image-utility-panel.mly-utility-dock .mly-dock-mode-trigger svg { width: 10px !important; height: 10px !important; }
+/* Treat the cloud action and its mode picker as one unit when wrapping. */
+.mly-dock-cloud-group {
+  display:flex; flex:none; align-items:center; gap:0; border-radius:5px;
+  background:var(--mly-theme-control,#203036)
+}
+.glass-image-utility-panel.mly-utility-dock .mly-dock-cloud {
+  width:52px!important; flex-direction:column; gap:1px;
+  border-start-end-radius:0; border-end-end-radius:0
+}
+.glass-image-utility-panel.mly-utility-dock .mly-dock-mode-trigger {
+  width:var(--mx-dock-arrow)!important; --mx-icon:14px;
+  border-start-start-radius:0; border-end-start-radius:0
+}
+.mly-dock-mode-trigger::before {
+  content:""; position:absolute; inset-inline-start:0; top:25%; height:50%; width:1px;
+  background:var(--mly-theme-border,#72947d); pointer-events:none
+}
+.mly-utility-dock .mly-dock-mode {
+  display:block; max-width:46px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  font:500 10px/13px "Segoe UI",sans-serif; color:inherit
+}
+.mly-dock-collapse:dir(rtl)[aria-expanded=true] svg {scale:-1 1}
 .mly-dock-option-copy { display: flex; flex-direction: column; gap: 2px; }
 .mly-dock-option-copy small { font-size: 11px; line-height: 1.3; color: var(--mly-theme-muted, #a9c1b2); }
-@media (max-width: 768px), (pointer: coarse) {
-  .glass-image-utility-panel.mly-utility-dock { display: grid !important; grid-template-columns: repeat(3,max-content) !important; top: auto !important; left: auto !important; right: 56px !important; bottom: 18px !important; gap: 1px !important; padding: 2px !important; }
-  .glass-image-utility-panel.mly-utility-dock .utility-button { width: 22px !important; height: 22px !important; }
-  .glass-image-utility-panel.mly-utility-dock .utility-button svg { width: 13px !important; height: 13px !important; }
-  .glass-image-utility-panel.mly-utility-dock .mly-dock-divider { display: none; }
-  .glass-image-utility-panel.mly-utility-dock .mly-dock-cloud-group { grid-column: span 2; justify-self: stretch; }
-  .glass-image-utility-panel.mly-utility-dock .mly-dock-mode-trigger { width: 18px !important; border-left: 0; }
-  .glass-image-utility-panel.mly-utility-dock .mly-dock-cloud.is-loading { width: 70px !important; }
-  .glass-image-utility-panel.mly-utility-dock > .utility-button:not(:last-child)::after,
-  .glass-image-utility-panel.mly-utility-dock .mly-dock-cloud-group::after { content: none; display: none; }
-  .glass-image-utility-panel.mly-utility-dock .mly-dock-cloud-group { position: relative; }
-
+/* Compact fullscreen uses the same layout flag as the launcher and fold control. */
+.glass-image-utility-panel.mly-utility-dock[data-mobile="true"] {
+  display:grid!important; grid-template-columns:repeat(3,max-content)!important;
+  bottom:18px!important; gap:1px!important; padding:2px!important;
+  max-width:calc(100% - 16px); overflow:auto; overscroll-behavior:contain
 }
-@container (max-width: 480px) {
-  .glass-image-utility-panel.mly-utility-dock { display: grid !important; grid-template-columns: repeat(3,max-content) !important; top: auto !important; left: auto !important; right: 56px !important; bottom: 18px !important; gap: 1px !important; padding: 2px !important; }
-  .glass-image-utility-panel.mly-utility-dock .utility-button { width: 22px !important; height: 22px !important; }
-  .glass-image-utility-panel.mly-utility-dock .utility-button svg { width: 13px !important; height: 13px !important; }
-  .glass-image-utility-panel.mly-utility-dock .mly-dock-divider { display: none; }
-  .glass-image-utility-panel.mly-utility-dock .mly-dock-cloud-group { grid-column: span 2; justify-self: stretch; }
-  .glass-image-utility-panel.mly-utility-dock .mly-dock-mode-trigger { width: 18px !important; border-left: 0; }
-  .glass-image-utility-panel.mly-utility-dock .mly-dock-cloud.is-loading { width: 70px !important; }
-  .glass-image-utility-panel.mly-utility-dock > .utility-button:not(:last-child)::after,
-  .glass-image-utility-panel.mly-utility-dock .mly-dock-cloud-group::after { content: none; display: none; }
-  .glass-image-utility-panel.mly-utility-dock .mly-dock-cloud-group { position: relative; }
-
-}
+.mly-utility-dock[data-mobile="true"] .mly-dock-divider {display:none}
+.mly-utility-dock[data-mobile="true"] .mly-dock-cloud-group {grid-column:span 2;justify-self:center}
 /* Scale with the local viewer width; reserve extra clearance for the full-size compass. */
 @media (max-width: 480px) {
   .glass-image-utility-panel.mly-utility-dock { right: clamp(40px, 10cqw, 46px) !important; }
@@ -284,18 +291,13 @@ export const utilityDockCss = `
   .mly-fullscreen-viewer:not(.mly-minimap-expanded) .glass-image-utility-panel.mly-utility-dock { top: calc(78px + env(safe-area-inset-top,0px)) !important; left: calc(114px + env(safe-area-inset-left,0px)) !important; }
 }
 
-/* A translated Cancel label may grow while the normal icon retains its exact geometry. */
-.glass-image-utility-panel.mly-utility-dock:has(.mly-dock-cloud.is-loading) { display:flex !important; flex-wrap:wrap; }
-.glass-image-utility-panel.mly-utility-dock .mly-dock-cloud-group:has(.is-loading) { min-width:0; max-width:100%; flex:0 1 auto; }
-.glass-image-utility-panel.mly-utility-dock .mly-dock-cloud.is-loading { width:auto !important; height:auto !important; min-height:30px; max-width:calc(100% - 18px); }
 
 /* Keep the fold control at the physical right edge of the open mobile dock. */
 .glass-image-utility-panel.mly-utility-dock[data-mobile="true"] .utility-button.mly-dock-collapse[aria-expanded="true"] {
   grid-column: -2;
   justify-self: end;
   margin-left: auto;
-  width: 24px !important;
-  height: 24px !important;
+
 }
 .glass-image-utility-panel.mly-utility-dock[data-mobile="true"]:dir(rtl) .utility-button.mly-dock-collapse[aria-expanded="true"] {
   grid-column: 1;
@@ -305,40 +307,13 @@ export const utilityDockCss = `
 .glass-image-utility-panel.mly-utility-dock.is-collapsed > .utility-button:not(.mly-dock-collapse),
 .glass-image-utility-panel.mly-utility-dock.is-collapsed > .mly-dock-divider,
 .glass-image-utility-panel.mly-utility-dock.is-collapsed > .mly-dock-cloud-group { display: none !important; }
-.glass-image-utility-panel.mly-utility-dock.is-collapsed > .mly-dock-cloud-group:has(> .is-loading) { display: flex !important; }
 .glass-image-utility-panel.mly-utility-dock.is-collapsed .mly-dock-mode-trigger { display: none !important; }
-.glass-image-utility-panel.mly-utility-dock[data-mobile="true"].is-collapsed .mly-dock-collapse { position: relative; top: auto; left: auto; width: 26px !important; height: 26px !important; border-color: transparent; background: transparent; }
-.glass-image-utility-panel.mly-utility-dock[data-mobile="true"].is-collapsed .mly-dock-collapse svg {
-  width: 18px !important;
-  height: 18px !important;
-}
-.glass-image-utility-panel.mly-utility-dock.is-collapsed .utility-button::after, .glass-image-utility-panel.mly-utility-dock.is-collapsed .mly-dock-cloud-group::after { display: none; }
-@container mly-viewer-pane (max-width: 280px) or (max-height: 200px) {
-  .glass-image-utility-panel.mly-utility-dock {
-    gap: 1px !important;
-    padding: 1px !important;
-  }
-  .glass-image-utility-panel.mly-utility-dock .utility-button {
-    width: 22px !important;
-    height: 22px !important;
-  }
-  .glass-image-utility-panel.mly-utility-dock .utility-button svg {
-    width: 13px !important;
-    height: 13px !important;
-  }
-  .glass-image-utility-panel.mly-utility-dock[data-mobile="true"].is-collapsed .mly-dock-collapse {
-    width: 24px !important;
-    height: 24px !important;
-  }
-  .glass-image-utility-panel.mly-utility-dock .mly-dock-mode-trigger { width: 18px !important; }
-  .glass-image-utility-panel.mly-utility-dock .mly-dock-cloud.is-loading {
-    width: auto !important;
-    height: auto !important;
-  }
+@container mly-viewer-pane (max-width:280px) or (max-height:200px) {
+  .glass-image-utility-panel.mly-utility-dock {gap:1px!important;padding:1px!important}
 }
 /* Keep the compact launcher reachable while the viewer reserves space for native controls. */
 .mx-shell .glass-image-utility-panel.mly-utility-dock[data-mobile="true"] {
-  --mx-dock-size:32px;
+
   max-width:calc(100% - 64px);
   max-height:calc(100% - 32px);
   overflow:auto;
@@ -346,14 +321,8 @@ export const utilityDockCss = `
   scrollbar-width:thin;
   scrollbar-color:var(--mly-theme-border) transparent;
 }
-.mx-shell .glass-image-utility-panel.mly-utility-dock[data-mobile="true"] .utility-button {
-  min-width:var(--mx-dock-size)!important;min-height:var(--mx-dock-size)!important;
-}
-.mx-shell .glass-image-utility-panel.mly-utility-dock[data-mobile="true"] .utility-button:not(.mly-dock-mode-trigger) svg {
-  width:16px!important;height:16px!important;
-}
 @media(any-pointer:coarse) {
-  .mx-shell .glass-image-utility-panel.mly-utility-dock[data-mobile="true"] {--mx-dock-size:44px}
+  .glass-image-utility-panel.mly-utility-dock {--mx-dock-size:44px;--mx-dock-arrow:44px}
   .mly-utility-popover :is(button,select) {min-height:44px!important;min-width:44px!important}
 }
 /* Embedded image tools share the command bar's sizing and states.
@@ -366,17 +335,7 @@ export const utilityDockCss = `
   border-radius:6px!important; background:var(--mly-theme-panel)!important;
   backdrop-filter:none!important; box-shadow:0 2px 6px #0003!important
 }
-.mx-shell .mly-viewer-workspace:not(.mly-fullscreen-viewer) .mly-utility-dock .utility-button {
-  min-width:var(--mx-target)!important; min-height:var(--mx-target)!important;
-  border-radius:4px; color:var(--mly-theme-text)
-}
-.mx-shell .mly-viewer-workspace .mly-utility-dock .mly-dock-cloud-group {flex:none}
-.mx-shell .mly-viewer-workspace .glass-image-utility-panel.mly-utility-dock .utility-button.mly-dock-cloud:not(.is-loading) {
-  width:auto!important;min-width:46px!important;height:auto!important;padding:2px 4px;gap:1px
-}
-.mx-shell .mly-viewer-workspace .mly-utility-dock .mly-dock-mode {
-  font-size:10px;line-height:14px;flex:none;max-width:8em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
-}
+
 .mx-shell .mly-viewer-workspace .mly-utility-dock .utility-button:enabled:is(:active,[aria-pressed=true],[aria-expanded=true]:not(.mly-dock-collapse)) {
   background:var(--mly-theme-selected)!important; color:var(--mx-action)!important
 }

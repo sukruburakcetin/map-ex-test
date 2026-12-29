@@ -106,6 +106,7 @@ export interface MeasurementViewerDependencies {
   readKept?(): readonly MeasurementPoint[][];
   readPoints(): readonly MeasurementPoint[];
   readPhotoShift?(): number;
+  readPhotoOffset?(): {east?:number;north?:number} | undefined;
   readLabel(): MeasurementLabel | null;
   readCanvas(): { clientWidth: number; clientHeight: number } | null;
   readPixelRatio(): number;
@@ -307,6 +308,9 @@ export class MeasurementViewerRenderer {
 
         // Auto alignment may finish after either pick. Read the current shift
         // on each photo draw so existing anchors also follow a reset or preview.
+        const offset=dependencies.readPhotoOffset?.();
+        this._modelMatrix[12]=offset?.east ?? 0;
+        this._modelMatrix[13]=offset?.north ?? 0;
         this._modelMatrix[14] = dependencies.readPhotoShift?.() ?? 0;
         gl.uniformMatrix4fv(this._uViewMatrixLoc, false, viewMatrix);
         gl.uniformMatrix4fv(this._uProjectionMatrixLoc, false, projectionMatrix);
@@ -379,7 +383,7 @@ export class MeasurementViewerRenderer {
             const canvas=dependencies.readCanvas();
             if (!canvas?.clientWidth || !canvas.clientHeight) { label.style.display='none'; return; }
             const project=(x:number,y:number,z:number)=>{
-              const eye=transform(viewMatrix,[x,y,z+this._modelMatrix[14],1]);
+              const eye=transform(viewMatrix,[x+this._modelMatrix[12],y+this._modelMatrix[13],z+this._modelMatrix[14],1]);
               const clip=transform(projectionMatrix,eye);
               if (!(clip[3]>0)) return;
               const u=clip[0]/clip[3],v=clip[1]/clip[3];

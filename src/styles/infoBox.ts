@@ -970,20 +970,25 @@ export const inspectorWorkspaceCss = `
 .mx-inspector .mly-info-scroll .mly-cloud-navigation .mly-task-link {padding:6px 4px;border-block-start:0;border-block-end:1px solid var(--mx-line)}
 .mx-shell > .mx-layers:not(.mx-floating) ~ .mx-inspector.mly-info-panel {display:none!important}
 @container mx (height < 380px) or ((width < 800px) and (height < 420px)) {
-  .mx-shell:not(:has(> .mx-layers:not(.mx-floating))) > .mly-viewer-workspace:not(:has(.mly-notes-sheet:not([hidden]),.mx-draft)):has(~ .mx-inspector.is-open) {visibility:hidden;pointer-events:none}
+  .mx-shell:has(> .mx-floating) > .mx-inspector.is-open {visibility:hidden;pointer-events:none}
+  .mx-shell:not(:has(> .mx-layers)) > .mly-viewer-workspace:not(:has(.mly-notes-sheet:not([hidden]),.mx-draft)):has(~ .mx-inspector.is-open) {visibility:hidden;pointer-events:none}
 }
 @container mx (height >= 420px) {
   .mx-shell > .mx-inspector.is-open {grid-area:3/1;height:40cqh;border-block-start:1px solid var(--mx-line)}
 }
+.mx-shell:has(> .mx-floating) > .mx-inspector:not(.is-open) {visibility:hidden;pointer-events:none}
 /* The status bar takes up to 44px outside the measured frame. */
 @container mx (width >= 800px) and (height >= 380px) {
   .mx-shell > .mx-inspector.is-open {grid-area:2/2;width:clamp(288px,32cqw,352px)!important;height:auto;border-block-start:0;border-inline-start:1px solid var(--mx-line)}
   .mx-shell > .mx-inspector.is-open.is-wide {width:min(420px,calc(100cqw - 480px))!important}
   .mx-inspector .mly-info-header .mly-info-width-toggle {display:inline-flex}
+  .mx-shell:has(> .mx-inspector.is-open[data-short-menu]) > .mx-layers.mx-floating {
+    inset-inline-end:calc(var(--mx-inspector-card-width) + 14px)
+  }
   .mx-shell > .mx-inspector.is-open[data-short-menu] {
     grid-area:2/1;place-self:start end;margin:6px;box-sizing:border-box;
     height:fit-content!important;max-height:calc(100% - 12px)!important;
-    width:clamp(254px,30cqw,300px)!important;border:1px solid var(--mx-line);
+    width:var(--mx-inspector-card-width)!important;border:1px solid var(--mx-line);
     border-radius:6px;box-shadow:0 3px 12px #0003
   }
   .mx-shell > .mx-inspector[data-short-menu] .mly-info-scroll .mly-cloud-tool-card {padding-block:3px!important}
@@ -1129,14 +1134,23 @@ export const inspectorWorkspaceCss = `
 .mx-inspector .mly-info-scroll .mly-coordinate-card {background:var(--mly-theme-input);padding:6px 8px}
 .mx-inspector .mly-coordinate-card .mly-coordinate-value {font-size:.875rem;direction:ltr}
 .mx-inspector .mly-coordinate-card .mly-coordinate-direction {font-size:.8125rem}
-.mx-inspector .mly-image-information .mly-image-information-row {
-  display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;
-  padding-block:5px;font-size:.8125rem;line-height:1.4;overflow-wrap:anywhere
+.mx-inspector .mly-image-information .mly-image-information-content {
+  container:mx-image-data / inline-size;
+  margin:0 0 8px;padding:0 4px;border:0;background:transparent
 }
-.mx-inspector .mly-image-information .mly-image-information-row dt {color:var(--mly-theme-muted);font-size:.8125rem!important;min-width:0}
+.mx-inspector .mly-image-information .mly-image-information-row {
+  display:grid;grid-template-columns:minmax(0,1fr);align-items:baseline;gap:2px 12px;
+  padding-block:7px;text-align:start;overflow-wrap:anywhere
+}
+.mx-inspector .mly-image-information .mly-image-information-row dt {
+  color:var(--mly-theme-muted)!important;font-size:.75rem!important;font-weight:500!important;line-height:1.4!important
+}
 .mx-inspector .mly-image-information .mly-image-information-row dd {
-  font-variant-numeric:tabular-nums;min-width:0;max-width:100%;margin:0;margin-inline-start:auto!important;text-align:end;
-  font-weight:600;font-variant-numeric:tabular-nums
+  color:var(--mly-theme-text)!important;font-size:.875rem!important;font-weight:600!important;line-height:1.4!important;
+  text-align:start;font-variant-numeric:tabular-nums
+}
+@container mx-image-data (min-width:420px) {
+  .mx-inspector .mly-image-information .mly-image-information-row {grid-template-columns:36% minmax(0,1fr)}
 }
 
 .mx-inspector .mly-coverage-results {

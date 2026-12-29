@@ -1,0 +1,182 @@
+import { splatVertex,splatFragment,quadVertex,edlFragment } from './enhancedPointShaders';
+import type { PointCloudPoint } from '../../utils/pointCloudUtils';
+import type { CloudDisplay } from './pointCloudMapPolicy';
+
+type GL=WebGL2RenderingContext;
+type Matrix=Float32Array | number[];
+type Frame={
+  display:CloudDisplay; draw:()=>void; redraw:()=>void;
+  position:WebGLBuffer; mask?:WebGLBuffer|null; bytes?:boolean;
+  metrics?:WebGLBuffer; clip?:WebGLBuffer; filters?:number[]; limits?:number[];
+  rows:readonly PointCloudPoint[]; indices?:Uint32Array; floor?:number;
+  projection:Matrix; view:Matrix; model?:Matrix; diameter:number; opacity:number;
+};
+const identity=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
+const classes:Record<string,number>={vegetation:1,tree:1,building:2,ground:3,road:3,vehicle:4,car:4};
+export function pointSamples(rows:Frame['rows'],indices?:Uint32Array){
+  const values=new Float32Array((indices?.length ?? rows.length)*4);
+  for(let i=0;i<values.length/4;i++){
+    const p=rows[indices ? indices[i] : i] as PointCloudPoint & {classification?:string};
+    const channel=(x:number)=>Number.isFinite(x)?Math.min(255,Math.max(0,Math.round(x))):160;
+    values[4*i]=(channel(p.r)<<16)|(channel(p.g)<<8)|channel(p.b);
+    values[4*i+1]=p.alt;
+    values[4*i+2]=classes[p.classification?.toLowerCase?.() ?? ''] ?? 0;
+  }
+  return values;
+}
+function program(g:GL,vert:string,frag:string){
+  const p=g.createProgram();
+  if(!p) throw Error('Program allocation failed');
+  try {
+    for(const [type,source] of [[g.VERTEX_SHADER,vert],[g.FRAGMENT_SHADER,frag]] as const){
+      const s=g.createShader(type);
+      if(!s) throw Error('Shader allocation failed');
+      try {
+        g.shaderSource(s,source);g.compileShader(s);
+        if(!g.getShaderParameter(s,g.COMPILE_STATUS)) throw Error(g.getShaderInfoLog(s) || 'Shader compilation failed');
+        g.attachShader(p,s);
+      } finally {g.deleteShader(s);}
+    }
+    g.linkProgram(p);
+    if(!g.getProgramParameter(p,g.LINK_STATUS)) throw Error(g.getProgramInfoLog(p) || 'Shader link failed');
+    return p;
+  } catch(error){g.deleteProgram(p);throw error;}
+}
+
+// Snapshot state on the shared SDK context. No READ_FRAMEBUFFER or host clears.
+function save(g:GL){
+  const get=(key:number)=>g.getParameter(key);
+  const active=get(g.ACTIVE_TEXTURE), vao=get(g.VERTEX_ARRAY_BINDING), array=get(g.ARRAY_BUFFER_BINDING);
+  const target=get(g.DRAW_FRAMEBUFFER_BINDING), shader=get(g.CURRENT_PROGRAM);
+  const unpack=get(g.PIXEL_UNPACK_BUFFER_BINDING);
+  const viewport=get(g.VIEWPORT),range=get(g.DEPTH_RANGE),mask=get(g.COLOR_WRITEMASK);
+  const depth=get(g.DEPTH_WRITEMASK),func=get(g.DEPTH_FUNC);
+  const blend=[g.BLEND_SRC_RGB,g.BLEND_DST_RGB,g.BLEND_SRC_ALPHA,g.BLEND_DST_ALPHA,g.BLEND_EQUATION_RGB,g.BLEND_EQUATION_ALPHA].map(get);
+  const flags=[g.BLEND,g.CULL_FACE,g.DEPTH_TEST,g.SCISSOR_TEST,g.STENCIL_TEST,g.SAMPLE_ALPHA_TO_COVERAGE,g.SAMPLE_COVERAGE];
+  const enabled=flags.map(k=>g.isEnabled(k));
+  const units=[0,1].map(i=>{
+    g.activeTexture(g.TEXTURE0+i);
+    return [get(g.TEXTURE_BINDING_2D),get(g.SAMPLER_BINDING)];
+  });
+  const host=()=>{
+    g.bindFramebuffer(g.DRAW_FRAMEBUFFER,target);
+    g.viewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+    g.depthRange(range[0],range[1]);
+    g.colorMask(mask[0],mask[1],mask[2],mask[3]);
+    flags.forEach((k,i)=>enabled[i]?g.enable(k):g.disable(k));
+  };
+  return {host,viewport,range,func,elements:get(g.ELEMENT_ARRAY_BUFFER_BINDING),restore(){
+    host();g.depthMask(depth);g.depthFunc(func);
+    g.blendEquationSeparate(blend[4],blend[5]);g.blendFuncSeparate(blend[0],blend[1],blend[2],blend[3]);
+    units.forEach(([t,s],i)=>{g.activeTexture(g.TEXTURE0+i);g.bindTexture(g.TEXTURE_2D,t);g.bindSampler(i,s);});
+    g.activeTexture(active);g.useProgram(shader);g.bindVertexArray(vao);
+    g.bindBuffer(g.ARRAY_BUFFER,array);g.bindBuffer(g.PIXEL_UNPACK_BUFFER,unpack);
+  }};
+}
+
+export function createEnhancedPass(){
+  let gl:GL|undefined, failed=false;
+  let points:WebGLProgram|null=null,quad:WebGLProgram|null=null,vao:WebGLVertexArrayObject|null=null;
+  let target:WebGLFramebuffer|null=null,color:WebGLTexture|null=null,depth:WebGLTexture|null=null,extra:WebGLBuffer|null=null;
+  let width=0,height=0,rows:Frame['rows']|undefined,indices:Frame['indices'];
+  let mode=0,previous=0,start=0;
+  const locations=new Map<string,WebGLUniformLocation|null>();
+  function dispose(){
+    if(gl){
+      gl.deleteProgram(points);gl.deleteProgram(quad);gl.deleteFramebuffer(target);
+      gl.deleteTexture(color);gl.deleteTexture(depth);gl.deleteVertexArray(vao);gl.deleteBuffer(extra);
+    }
+    points=quad=null;target=null;color=depth=null;vao=null;extra=null;
+    gl=undefined;rows=undefined;indices=undefined;locations.clear();width=height=mode=previous=0;
+  }
+  function render(context:WebGLRenderingContext|GL,f:Frame){
+    if(!f.display.enhancedMode || failed || !('createVertexArray' in context) || context.isContextLost()) return false;
+    const g=context;
+    if(gl && gl!==g) dispose();
+    gl=g;
+    const state=save(g);
+    try {
+      const [x,y,w,h]=state.viewport;
+      if(!w || !h || w*h>10000000) return false;
+      if(!points){
+        points=program(g,splatVertex,splatFragment);quad=program(g,quadVertex,edlFragment);
+        vao=g.createVertexArray();target=g.createFramebuffer();color=g.createTexture();depth=g.createTexture();extra=g.createBuffer();
+        if(!vao||!target||!color||!depth||!extra) throw Error('EDL allocation failed');
+      }
+      const uniform=(name:string,post=false)=>{
+        const id=Number(post)+name;
+        if(!locations.has(id)) locations.set(id,g.getUniformLocation((post?quad:points)!,name));
+        return locations.get(id)!;
+      };
+      g.bindFramebuffer(g.DRAW_FRAMEBUFFER,target);
+      g.bindBuffer(g.PIXEL_UNPACK_BUFFER,null);
+      const resize=w!==width||h!==height;
+      for(let i=0;i<2;i++){
+        const tex=i?depth:color;
+        g.activeTexture(g.TEXTURE0+i);g.bindSampler(i,null);g.bindTexture(g.TEXTURE_2D,tex);
+        if(resize){
+          for(const key of [g.TEXTURE_MIN_FILTER,g.TEXTURE_MAG_FILTER]) g.texParameteri(g.TEXTURE_2D,key,g.NEAREST);
+          g.texImage2D(g.TEXTURE_2D,0,i?g.DEPTH_COMPONENT24:g.RGBA8,w,h,0,i?g.DEPTH_COMPONENT:g.RGBA,i?g.UNSIGNED_INT:g.UNSIGNED_BYTE,null);
+          g.framebufferTexture2D(g.DRAW_FRAMEBUFFER,i?g.DEPTH_ATTACHMENT:g.COLOR_ATTACHMENT0,g.TEXTURE_2D,tex,0);
+        }
+      }
+      if(resize && g.checkFramebufferStatus(g.DRAW_FRAMEBUFFER)!==g.FRAMEBUFFER_COMPLETE) throw Error('Incomplete cloud framebuffer');
+      width=w;height=h;
+      g.viewport(0,0,w,h);g.depthRange(0,1);
+      for(const k of [g.BLEND,g.CULL_FACE,g.SCISSOR_TEST,g.STENCIL_TEST,g.SAMPLE_ALPHA_TO_COVERAGE,g.SAMPLE_COVERAGE]) g.disable(k);
+      const reversed=state.func===g.GREATER || state.func===g.GEQUAL;
+      g.colorMask(true,true,true,true);g.enable(g.DEPTH_TEST);g.depthMask(true);
+      g.depthFunc(reversed?g.GREATER:g.LESS);
+      g.clearBufferfv(g.COLOR,0,[0,0,0,0]);g.clearBufferfv(g.DEPTH,0,[reversed?0:1]);
+      g.bindVertexArray(vao);g.bindBuffer(g.ELEMENT_ARRAY_BUFFER,state.elements);
+      const attr=(i:number,b:WebGLBuffer|null|undefined,n:number,type:number)=>{
+        if(!b){g.disableVertexAttribArray(i);return;}
+        g.bindBuffer(g.ARRAY_BUFFER,b);g.enableVertexAttribArray(i);g.vertexAttribPointer(i,n,type,false,0,0);
+      };
+      attr(0,f.position,3,g.FLOAT);attr(1,f.mask,4,f.bytes?g.UNSIGNED_BYTE:g.FLOAT);
+      attr(2,f.metrics,4,g.FLOAT);attr(3,f.clip,3,g.UNSIGNED_SHORT);attr(4,extra,4,g.FLOAT);
+      if(rows!==f.rows || indices!==f.indices){
+        const data=pointSamples(f.rows,f.indices);
+        g.bufferData(g.ARRAY_BUFFER,data,g.STATIC_DRAW);
+        if(g.getBufferParameter(g.ARRAY_BUFFER,g.BUFFER_SIZE)!==data.byteLength) throw Error('Incomplete point attributes');
+        rows=f.rows;indices=f.indices;
+      }
+      g.useProgram(points);
+      g.uniformMatrix4fv(uniform('projection'),false,f.projection);
+      g.uniformMatrix4fv(uniform('view'),false,f.view);
+      g.uniformMatrix4fv(uniform('model'),false,f.model ?? identity);
+      g.uniform1f(uniform('diameter'),f.diameter);g.uniform1f(uniform('floorZ'),f.floor ?? 0);
+      g.uniform1i(uniform('scene'),Number(!!f.metrics));
+      g.uniform4fv(uniform('filters'),f.filters ?? [0,0,0,0]);g.uniform3fv(uniform('limits'),f.limits ?? [0,0,0]);
+      const now=performance.now(),next=f.display.enhancedMode ?? 1;
+      if(mode!==next){previous=mode||next;mode=next;start=now;}
+      const progress=previous===mode || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 1 : Math.min(1,(now-start)/250);
+      g.uniform1i(uniform('u_prevColorMode'),previous);g.uniform1i(uniform('u_colorMode'),mode);
+      g.uniform1f(uniform('u_transitionProgress'),progress*progress*(3-2*progress));
+      f.draw();
+      state.host();g.disable(g.CULL_FACE);g.enable(g.DEPTH_TEST);g.depthFunc(state.func);
+      g.depthMask(!!f.metrics);g.enable(g.BLEND);g.blendEquation(g.FUNC_ADD);
+      g.disable(g.SAMPLE_ALPHA_TO_COVERAGE);
+      g.blendFuncSeparate(g.ONE,g.ONE_MINUS_SRC_ALPHA,g.ONE,g.ONE_MINUS_SRC_ALPHA);
+      g.useProgram(quad);
+      const u=(s:string)=>uniform(s,true),p=f.projection;
+      g.uniform1i(u('cloudColor'),0);g.uniform1i(u('cloudDepth'),1);
+      g.uniform2f(u('viewportOrigin'),x,y);g.uniform2fv(u('depthRange'),state.range);
+      // zNDC = sign*(1 - 2*gap). Expand (P14-zNDC*P15)/(zNDC*P11-P10)
+      // in JS double precision before uploading to the fragment shader.
+      const sign=reversed ? -1 : 1;
+      g.uniform1i(u('reverseZ'),Number(reversed));
+      g.uniform4f(u('depthTerms'),p[14]-sign*p[15],sign*p[11]-p[10],2*sign*p[15],-2*sign*p[11]);
+      g.uniform1f(u('opacity'),f.opacity);
+      g.uniform1f(u('u_edlStrength'),f.display.edlStrength ?? 1.5);
+      g.uniform1f(u('u_edlRadius'),f.display.edlRadius ?? 2);
+      g.drawArrays(g.TRIANGLE_STRIP,0,4);
+      if(progress<1) f.redraw(); else previous=mode;
+      return true;
+    } catch(error){
+      failed=true;console.warn('Enhanced cloud unavailable. Using original renderer.',error);dispose();return false;
+    } finally {state.restore();}
+  }
+  return {render,dispose};
+}
+export type EnhancedPass=ReturnType<typeof createEnhancedPass>;

@@ -315,7 +315,7 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
         event.stopPropagation();
         foldButton.current?.focus({preventScroll:true});
         fold(true);
-    }} className={`glass-image-utility-panel mly-utility-dock${dockCollapsed ? ' is-collapsed' : ''}${directFullscreenTools ? ' mly-dock-direct' : ''}`} data-mobile={mobile ? 'true' : undefined} role="group" aria-label={t('imageActions')}>
+    }} dir={direction} className={`glass-image-utility-panel mly-utility-dock${dockCollapsed ? ' is-collapsed' : ''}${directFullscreenTools ? ' mly-dock-direct' : ''}`} data-mobile={mobile ? 'true' : undefined} role="group" aria-label={t('imageActions')}>
         <style>{utilityDockCss}</style>
         {!props.hideCenterMapButton && <button type="button" className="utility-button" title={t('centerMap')} aria-label={t('centerMap')} onClick={props.onCenterMap}><Icons.Crosshair size={16}/></button>}
         {props.mapFollowEnabled && !props.hideMapFollowButton && <button type="button" className="utility-button" aria-label={t('lockImage')} aria-pressed={!!props.lockToImage}
@@ -329,14 +329,19 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
         {props.is3D && !props.hidePointCloud && <div className="mly-dock-cloud-group" role="group" aria-label={t('cloudControls')}><button type="button" className="utility-button mly-dock-cloud"
             aria-label={cloudLabel} title={props.pointCloudLoading ? cloudLabel : cloudOn ? t('cloudTitle',{mode:props.pointCloudAutoPaused ? t('paused') : props.pointCloudFollowImages ? t('followImages') : t('currentImage')}) : cloudLabel}
             aria-pressed={cloudOn || !!props.pointCloudLoading} disabled={cloudBlocked} onClick={props.onTogglePointCloud}>
-            {props.pointCloudLoading ? <span className="mly-dock-spinner" aria-hidden="true"/>
-                : <React.Fragment><Icons.PointCloud size={16}/><span className="mly-dock-mode" aria-hidden="true">{props.pointCloudAutoPaused ? t('paused') : props.pointCloudFollowImages ? t('auto') : t('image')}</span></React.Fragment>}
+            <span className="mly-cloud-icon" aria-hidden="true">
+                <Icons.PointCloud size={16}/>
+                {props.pointCloudLoading && <span className="mly-dock-spinner"/>}
+            </span>
+            <span className="mly-dock-mode" aria-hidden="true">
+                {props.pointCloudAutoPaused ? t('paused') : props.pointCloudFollowImages ? t('auto') : t('image')}
+            </span>
         </button>
         <button type="button" className="utility-button mly-dock-mode-trigger" aria-label={t('chooseCloudMode')}
             title={t('cloudModeTitle',{mode:props.pointCloudFollowImages ? t('followImages') : t('currentImage')})}
             aria-haspopup="dialog" aria-expanded={open === 'cloud'} aria-controls={open === 'cloud' ? menuId : undefined}
             onClick={event => { trigger.current = event.currentTarget; setOpen(value => value === 'cloud' ? null : 'cloud'); }}>
-            <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m3 4 3 3 3-3"/></svg>
+            <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d={open === 'cloud' ? "M3 7.5 6 4.5 9 7.5" : "M3 4.5 6 7.5 9 4.5"}/></svg>
         </button></div>}
         {hasMore && <button type="button" className="utility-button" title={t('moreActions')} aria-label={t('moreActions')} aria-haspopup="dialog" aria-expanded={open === "more"} aria-controls={open === "more" ? menuId : undefined}
             onClick={event => { trigger.current = event.currentTarget; setOpen(value => value === "more" ? null : "more"); }}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><circle cx="4" cy="9" r="1.3"/><circle cx="9" cy="9" r="1.3"/><circle cx="14" cy="9" r="1.3"/></svg>{props.isDownloading && <span className="mly-dock-download-dot" aria-hidden="true"/>}</button>}
@@ -348,8 +353,8 @@ export const ImageUtilityGroup: React.FC<ImageUtilityGroupProps> = props => {
                     <path d="M2.5 5h15m-15 5h15m-15 5h15M7 3v4m6 1v4m-5 1v4"/>
                 </svg>
             ) : (
-                <svg aria-hidden="true" viewBox="0 0 24 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="m10 5 4 4-4 4"/>
+                <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M6 4l4 4-4 4"/>
                 </svg>
             )}
             {collapsed && toolsActive && <span className="mly-dock-collapsed-active" aria-hidden="true"/>}

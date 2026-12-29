@@ -114,9 +114,13 @@ export function ImageTray({
   React.useEffect(() => {
     const row = isNearby ? strip.current : objects.current;
     if (!row || count < 2) return;
+    let previousEdges = -1;
     const sync = () => {
       const offset = Math.abs(row.scrollLeft);
-      setEdges((offset > 1 ? 1 : 0) | (row.scrollWidth - row.clientWidth - offset > 1 ? 2 : 0));
+      const next = (offset > 1 ? 1 : 0) | (row.scrollWidth - row.clientWidth - offset > 1 ? 2 : 0);
+      if (next === previousEdges) return;
+      previousEdges = next;
+      setEdges(next);
     };
     sync();
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(sync);

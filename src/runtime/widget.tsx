@@ -189,8 +189,9 @@ import { CoverageSelectionTargets } from '../features/coverage/CoverageSelection
 import { nativeCoverageOffsetMeters, nativeCoverageSourceFootprint } from '../features/coverage/nativeCoverageAlignment';
 import { nativeImageAnchor } from '../features/coverage/nativeImageAnchor';
 import { NativeCoverageAlignmentDiagnostic } from '../features/coverage/NativeCoverageAlignmentDiagnostic';
-import { photoAnchorSample, filterPointCloudCorridor, pitchTransform, supportedPitch, inspectSourceOrientation, pointCloudCorridorBasis, preparePointCloudMapGeometry } from '../features/point-cloud/pointCloudGeometry';
-import { CLOUD_DEFAULT, cloudRoles, distanceColor, styledCloudRenderer, pointCloudMapRenderer } from '../features/point-cloud/pointCloudMapPolicy';
+import { localGroundModel, localGroundColor, photoAnchorSample, filterPointCloudCorridor, pitchTransform, supportedPitch, inspectSourceOrientation, pointCloudCorridorBasis, preparePointCloudMapGeometry } from '../features/point-cloud/pointCloudGeometry';
+import { createEnhancedPass } from '../features/point-cloud/edlPostProcess';
+import { ENABLE_ENHANCED_POINT_CLOUD, CLOUD_DEFAULT, cloudRoles, distanceColor, styledCloudRenderer, pointCloudMapRenderer } from '../features/point-cloud/pointCloudMapPolicy';
 import { LocalNoteCollection } from '../features/field-notes/LocalNoteCollection';
 import { showLocalNotesClearedFeedback } from '../features/field-notes/LocalNoteCollectionFeedback';
 import { FieldNoteDraft } from '../features/field-notes/FieldNoteDraft';
@@ -2035,7 +2036,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     this.setState({cloudInspection:undefined});
   };
 
-  private renderCloudPointCard() {
+  private renderCloudPointCard(expand?:()=>void) {
     const selected=this.state.cloudInspection;
     if (!selected || !this.state.pointCloudVisible || this.state.pointCloudLoading || this.state.pointCloudPrevious) return null;
     const result=this._pointCloudAcquisition.result;
@@ -2052,7 +2053,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const source=result.reconstructions?.[index];
     const role=this.cloudSourceLabel(source?.relation);
     const view=this.state.jimuMapView?.view;
-    return <PointDetailsCard
+    const local=this.state.pointCloudColorMode==='local' ? localGroundModel(result,this._baseAlt)(point) : undefined;
+    return <PointDetailsCard expand={expand} fullscreen={this.state.isFullscreen}
+      localHeight={this.state.pointCloudColorMode==='local' ? (local==null ? this._owned('Unknown') : metres(local)) : undefined}
       sample={point} countNearby={() => {
         const counts = [0,0,0,0];
         const east = 111320*Math.cos(point.lat*Math.PI/180);
@@ -2218,6 +2221,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     resizeViewer: () => this.mapillaryViewer?.resize(),
     prepareReplacement: () => {
       this.stopPhotoPreview?.();
+      this.cancelPhotoAlignment?.();
       this._pointCloudViewerRenderer?.prepareReplacement?.(this.alignPhoto);
     },
     attachViewer: (result, imageId) => this.addViewerPointCloudRenderer(result, imageId),
@@ -2555,6 +2559,28 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   private readonly themeStorageKey = appearance.widgetThemeStorageKey(this.props.id);
 
+  private readonly nerfStorageKey = this.themeStorageKey + ':nerf-hidden';
+
+  private canToggleNerf = () => this.props.config.enableNerfSite === true &&
+    appearance.canSelectVisitorTheme(this.props.config.allowUserNerfChoice !== false);
+
+  private readNerfHidden = () => {
+    if (!appearance.canUseVisitorTheme(true)) return false;
+    try { return window.localStorage.getItem(this.nerfStorageKey) === '1'; }
+    catch { return false; }
+  };
+
+  private toggleNerf = () => {
+    if (!this.canToggleNerf()) return;
+    this.setState(previous => ({ nerfHidden: !previous.nerfHidden }), () => {
+      if (!this.canToggleNerf() || !appearance.canUseVisitorTheme(true)) return;
+      try {
+        if (this.state.nerfHidden) window.localStorage.setItem(this.nerfStorageKey, '1');
+        else window.localStorage.removeItem(this.nerfStorageKey);
+      } catch { /* Keep the in-memory choice in storage-restricted embeds. */ }
+    });
+  };
+
   private setWidgetTheme = (theme?: appearance.WidgetTheme) => {
     const allowed = this.props.config.allowUserThemeChoice;
     if (!appearance.canSelectVisitorTheme(allowed)) return;
@@ -2563,6 +2589,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   };
 
   state: State = {
+    nerfHidden: this.readNerfHidden(),
     widgetTheme: appearance.canUseVisitorTheme(true) ? appearance.readWidgetTheme(this.themeStorageKey) : undefined,
     jimuMapView: null,
     turboModeActive: true,
@@ -9366,19 +9393,82 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private stopPhotoPreview?: () => void;
 
   private photoPending = false;
+  private photoEye?: number;
+  private photoXY?: {east:number;north:number;lng:number;lat:number;alt:number};
+  private photoTimer?: ReturnType<typeof setTimeout>;
+  private cancelPhotoAlignment = () => {
+    clearTimeout(this.photoTimer);
+    this.photoTimer = undefined;
+    this.photoEye = undefined;
+    this.photoXY = undefined;
+  };
+
+  // A transition may deliver a valid first frame from the previous camera.
+  // Wait for vertical movement to settle. Pan, zoom and layout changes with
+  // the same camera centre never rebuild the position buffer.
+  private photoCameraMoved = (eye: number,east:number,north:number,ref:{lng:number;lat:number;alt:number}) => {
+    const last=this.photoXY;
+    if (this.photoEye == null || (Math.abs(this.photoEye-eye)<.05 && (!last ||
+        (last.lng===ref.lng && last.lat===ref.lat && last.alt===ref.alt &&
+         Math.abs(last.east-east)<.05 && Math.abs(last.north-north)<.05)))) return;
+    if (last) this.photoXY={east,north,lng:ref.lng,lat:ref.lat,alt:ref.alt};
+    this.photoEye = eye;
+    clearTimeout(this.photoTimer);
+    const result = this._pointCloudAcquisition.result;
+    this.photoTimer = setTimeout(() => {
+      this.photoTimer = undefined;
+      if (result === this._pointCloudAcquisition.result) this.alignPhoto();
+    },120);
+  };
   private alignPhoto = () => {
     this.photoPending = !!this.state.pointCloudLoading;
     const result = this._pointCloudAcquisition.result;
     const renderer = this._pointCloudViewerRenderer;
-    if (this.photoPending || !renderer?.ready || renderer.photoOffset || this.stopPhotoPreview ||
+    if (this.photoPending || !renderer?.ready || this.stopPhotoPreview ||
         !result || result.imageId !== this.state.imageId || this.state.pointCloudPrevious) return;
     const entry = result.reconstructions?.find(e => e.relation === 'capture');
     if (!entry) return;
     const projection = renderer.getProjection(false);
     if (!projection) return;
     const v = projection.viewMatrix;
+    // Invert only a rigid SDK view. A scaled or transitional matrix cannot
+    // supply a metric camera centre via -R^T t.
+    const dot=(i:number,j:number)=>v[i]*v[j]+v[i+1]*v[j+1]+v[i+2]*v[j+2];
+    if (v.length!==16 || !Array.from(v).every(Number.isFinite) ||
+        ![0,4,8].every(i=>Math.abs(dot(i,i)-1)<.001) ||
+        ![dot(0,4),dot(0,8),dot(4,8),v[3],v[7],v[11],v[15]-1].every(n=>Math.abs(n)<.001)) return;
     const eye = projection.reference.alt - (v[8]*v[12]+v[9]*v[13]+v[10]*v[14]);
-    if (!(eye < this._baseAlt - 1)) return;
+    if (!Number.isFinite(eye)) return;
+    this.photoEye = eye;
+    if (result.captureAltitude != null && Number.isFinite(result.captureAltitude)) {
+      let shift = eye - result.captureAltitude, east=0, north=0;
+      const center=result.captureCenter;
+      if (center) {
+        const ref=projection.reference;
+        const x=-dot(0,12), y=-dot(4,12);
+        this.photoXY={east:x,north:y,lng:ref.lng,lat:ref.lat,alt:ref.alt};
+        const anchor=geodeticToEnu(center.lon,center.lat,center.alt,ref.lng,ref.lat,ref.alt);
+        east=x-anchor[0]; north=y-anchor[1]; shift=-dot(8,12)-anchor[2];
+        // A large planar discrepancy suggests a different frame. Never
+        // translate an entire cloud to follow an unrelated SDK camera.
+        if (![east,north,shift].every(Number.isFinite) || Math.hypot(east,north)> (center.match==='id'?10:2)) {
+          if (renderer.photoOffset && renderer.setPhotoOffset(undefined)) this.redrawPhoto();
+          return;
+        }
+      }
+      const source = result.reconstructions!.indexOf(entry);
+      const current = renderer.photoOffset;
+      // A normalized SDK camera can be kilometres below a high-altitude
+      // reconstruction. Only a matched pose may bypass the road-fit limit.
+      if (Math.hypot(shift-(current?.shift ?? 0),east-(current?.east ?? 0),north-(current?.north ?? 0)) < .02) return;
+      if (Math.abs(shift) > 30 && (Math.abs(eye) > 10 || result.captureAltitude < -500 || result.captureAltitude > 9000)) {
+        if (current && renderer.setPhotoOffset(undefined)) this.redrawPhoto();
+        return;
+      }
+      if (renderer.setPhotoOffset(Math.hypot(east,north,shift) < .02 ? undefined : {source,east,north,shift,matchedPose:true})) this.redrawPhoto();
+      return;
+    }
+    if (renderer.photoOffset || !(eye < this._baseAlt - 1)) return;
     try {
       const preview = this.inspectSource(entry.key, true, true)?.photoPreview;
       if (preview && renderer.setPhotoOffset({source: result.reconstructions!.indexOf(entry), shift: preview.shift})) {
@@ -9499,7 +9589,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           const surface = report.source?.[0];
           if (local) report.photoCheck = {
             samples:viewer?.sources?.find(s=>s.inspected)?.sampled ?? 0,
-            clearance:viewer?.eyeAboveFloorApprox ?? undefined,
+            clearance:viewer?.eyeAboveFloorApprox == null ? undefined :
+              viewer.eyeAboveFloorApprox-(overlay?.photoOffset?.shift ?? 0),
+            match:result.captureCenter?.match,
+            horizontal:Math.hypot(overlay?.photoOffset?.east ?? 0,overlay?.photoOffset?.north ?? 0),
             pitch:fit?.differenceDeg ?? undefined, strong:fit?.confidence === 'strong',
             activeShift:overlay?.photoOffset?.shift
           };
@@ -9525,7 +9618,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
               !!viewer.sources?.some(s=>s.inspected && s.sampled >= 20 && Math.abs(s.altitude05-this._baseAlt) <= 1.5);
             if (report.photoCheck) report.photoCheck.peerSupport = [agree,peers.length];
           }
-          if (viewer?.status === 'sampled' && viewer.eyeAltitudeApprox != null &&
+          if (!result.captureCenter && viewer?.status === 'sampled' && viewer.eyeAltitudeApprox != null &&
               viewer.eyeAboveFloorApprox != null && viewer.eyeAboveFloorApprox < -1 &&
               viewer.sources?.some(s => s.inspected && s.sampled >= 20 && s.aboveEye05 > 1) &&
               camera.diagnostics.identity.relation === 'capture' && camera.diagnostics.identity.sourceIsAnchor &&
@@ -9901,6 +9994,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       row.append(title, value);
       content.append(row);
     };
+    if (this.state?.pointCloudColorMode==='local') {
+      const h=attributes.localHeight ?? attributes.localheight;
+      addRow(this._owned("Height above local ground"), typeof h==='number' && Number.isFinite(h)
+        ? this._presentation.number(h,{style:"unit",unit:"meter",maximumFractionDigits:2}) : this._owned("Unknown"));
+    }
     const source = attributes.cloudSource ?? attributes.cloudsource;
     if (Number.isInteger(source) && source > 0) {
       const role = this.cloudSourceLabel(attributes.cloudRole ?? attributes.cloudrole);
@@ -9948,7 +10046,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     return this._pointCloudMapLayer ??= new PointCloudMapLayer<__esri.FeatureLayer, __esri.MapView | __esri.SceneView, PointCloudResult>({
       createLayer: properties => {
         if (this.state.cloudDisplay && Array.isArray(properties.fields)) {
-          properties.fields.push({name:'cloudRole',type:'string',alias:'Source'},
+          properties.fields.push({name:'localHeight',type:'double',alias:this._owned('Height above local ground (m)')},
+            {name:'cloudRole',type:'string',alias:'Source'},
             {name:'cloudSource',type:'integer',alias:'Source number'});
           const height = properties.fields.find(field => field.name === 'relativeHeight');
           if (height) height.alias = this._t('cloudEstimatedRelative') + ' (m)';
@@ -9956,7 +10055,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         const layer = new this.ArcGISModules.FeatureLayer(this.ArcGISModules?.GroupLayer
           ? { ...properties, title: this._owned("Cloud points") } : properties) as __esri.FeatureLayer;
         if (layer.popupTemplate) {
-          layer.popupTemplate.outFields = ["distanceFromCamera", "relativeHeight", "absoluteAltitude", "cloudSource", "cloudRole"];
+          layer.popupTemplate.outFields = ["localHeight","distanceFromCamera", "relativeHeight", "absoluteAltitude", "cloudSource", "cloudRole"];
           layer.popupTemplate.returnGeometry = true;
           layer.popupTemplate.content = event => this.pointCloudPopupContent(event);
         }
@@ -10064,6 +10163,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.setState({cloudGpu:false});
     }
     const renderRequest = layerRequest ?? owner.beginUpdate();
+    if (this.state.pointCloudColorMode==='local') {
+      const height=localGroundModel(result,this._baseAlt);
+      for (const feature of features) Object.assign(feature.attributes,{
+        localHeight:height(result.points[feature.attributes.originalIndex]) ?? null
+      });
+    }
     const activeRenderer = this.state.cloudDisplay
       ? styledCloudRenderer(this.state.pointCloudColorMode,colors,this.state.cloudDisplay.size)
       : pointCloudMapRenderer(this.state.pointCloudColorMode,colors);
@@ -10143,6 +10248,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       return () => ivory;
     }
     const result = this._pointCloudAcquisition.result;
+    if (mode==='local' && result) {
+      const height=localGroundModel(result,this._baseAlt);
+      return point=>localGroundColor(height(point));
+    }
     if (mode === 'source') {
       const rgb = (hex: string) => [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
       const fallback = rgb(cloudRoles.nearby);
@@ -10191,6 +10300,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }
     this.setState(prev => ({cloudDisplay:{...prev.cloudDisplay,...patch},pointCloudColorMode:color ?? prev.pointCloudColorMode}), () => {
       const recolor = previous.pointCloudColorMode !== this.state.pointCloudColorMode;
+      if (recolor && this.state.pointCloudColorMode==='local' && !this.gpuSession && this._pointCloudMapLayer?.layer)
+        this.renderPointCloudMapLayer(true,true);
       const rangeChanged = previous.cloudDisplay.heightRange !== this.state.cloudDisplay.heightRange;
       if (rangeChanged) {
         if (this.state.cloudInspection) this.dismissCloudPoint();
@@ -10203,6 +10314,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (this.state.isLassoMode && this.state.lassoPolygon?.length >= 3) this.calculateLassoSelection();
         return;
       }
+      if (patch.enhancedMode!==undefined || patch.edlStrength!==undefined || patch.edlRadius!==undefined)
+        this.gpuSession?.node?.refreshEnhancement?.();
       if (!recolor && previous.cloudDisplay.size === this.state.cloudDisplay.size) this.redrawPhoto();
     });
   };
@@ -10503,7 +10616,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }
     if (this.gpuSession?.indexedFocus) this.clearPointCloudSceneFocus();
     if (this.sourceHeightPreview?.gpu) this.previewSourceHeight(true);
-    const staleLayer = this.gpuSession?.cropChanged;
+    const staleLayer = this.gpuSession?.cropChanged || this.state.pointCloudColorMode==='local';
     this.stopGpu();
     this.setState({cloudGpu:false,cloudAuto:auto},()=>{
       if (this._startupDisposed || view!==this.state.jimuMapView?.view || this.state.cloudGpu) return;
@@ -10570,6 +10683,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         session.preparationWorker=prepared.worker;
         data=prepared.data;
       } else data=trialBuffers(points,count,offset,convert,session.resident);
+      const localRows=session.resident?.result.points ?? this._filteredPointCloudPoints;
+      let model:ReturnType<typeof localGroundModel>|undefined;
       stage='GPU initialization failed';
       session.node=startTrial(RenderNode,view,data,this.state.cloudDisplay.size,()=>{
         if (!current()) return;
@@ -10613,6 +10728,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (!current()) return;
         session.recovering=recovering;
         this.forceUpdate?.();
+      },index=>{
+        if (!result || !localRows?.[index]) return;
+        model ??= localGroundModel(result,this._baseAlt);
+        return model(localRows[index]);
+      },{
+        create:()=>createEnhancedPass(),rows:localRows,
+        display:()=>this.state.cloudDisplay?.enhancedMode && ENABLE_ENHANCED_POINT_CLOUD ? this.state.cloudDisplay : undefined
       });
       if (session.resident && this.state.cloudArea) {
         const visible=session.node.setArea(this.state.cloudArea,this.state.pointCloudLength,this.state.pointCloudWidth);
@@ -10873,6 +10995,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private addViewerPointCloudRenderer(result: PointCloudResult, _imageId: string) {
     if (!this.mapillaryViewer) return;
     const owner = this._pointCloudViewerRenderer ?? new PointCloudViewerRenderer({
+      cameraHeightChanged: this.photoCameraMoved,
+      makePass:()=>ENABLE_ENHANCED_POINT_CLOUD ? createEnhancedPass() : undefined,
+      redraw:()=>this.mapillaryViewer?.triggerRerender?.(),
       projectionChanged:()=>{ this.depthPickToken=undefined; this.photoOutlineWatch?.schedule(); },
       readResident: () => {
         const session=this.gpuSession;
@@ -10897,6 +11022,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   /** Detach from the original viewer; Mapillary invokes the owner's GL removal callback. */
   private removeViewerPointCloudRenderer() {
+    this.cancelPhotoAlignment?.();
     this.stopPhotoPreview?.();
     this._pointCloudViewerRenderer?.detach();
   }
@@ -12113,6 +12239,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       readUnit: () => this.state.measurementUnit,
       readPoints: () => this.state.measurePoints,
       readKept: () => this._pointCloudHits?.retainedMeasurements ?? [],
+      readPhotoOffset: () => this._pointCloudViewerRenderer?.photoOffset,
       readPhotoShift: () => this._pointCloudViewerRenderer?.photoVerticalShift ?? 0,
       readLabel: () => this.measureLabelRef.current,
       readCanvas: () => this.viewerContainer.current?.querySelector('canvas') ?? null,
@@ -13132,6 +13259,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         (prevState.pointCloudVisible && !this.state.pointCloudVisible))) this.setState({coverageRestore:undefined});
     if (prevState.imageId !== this.state.imageId || this.state.pointCloudPrevious) {
       if (this.state.pointCloudSceneFocus?.mode === 'photo' || this.gpuSession?.indexedFocus==='selection' || this.gpuSession?.indexedFocus==='hide') this.clearPointCloudSceneFocus();
+      this.cancelPhotoAlignment?.();
       this.photoPending = false;
       if (this._pointCloudViewerRenderer?.photoOffset && this._pointCloudViewerRenderer.setPhotoOffset(undefined)) this.redrawPhoto();
     } else if (this.photoPending && !this.state.pointCloudLoading) this.alignPhoto();
@@ -13163,7 +13291,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }
     reconcileWidgetUpdate(prevProps, prevState, this.widgetUpdateHost());
     if (prevProps.config !== this.props.config || prevState.jimuMapView !== this.state.jimuMapView ||
-        prevProps.state !== this.props.state || prevProps.visible !== this.props.visible) this.syncNerfSite();
+        prevProps.state !== this.props.state || prevProps.visible !== this.props.visible ||
+        prevState.nerfHidden !== this.state.nerfHidden) this.syncNerfSite();
   }
 
   /** Bind live update inputs, UI commits and feature operations while retaining concrete resource ownership. */
@@ -13287,6 +13416,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     cancelThumbnails: (() => void)[];
     orderHandle?: { remove(): void };
     hoverPreview?: ReturnType<typeof attachNerfHoverPreview>;
+    previewContent?: HTMLElement;
   };
 
   private nerfPlayer?: ReturnType<typeof openNerfPlayer>;
@@ -13298,6 +13428,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const owner = this.nerfSiteLayer;
     this.nerfSiteLayer = undefined;
     if (!owner) return;
+    if (owner.previewContent && !owner.view.destroyed && owner.view.popup?.content === owner.previewContent) owner.view.closePopup();
     owner.cancelThumbnails.forEach(cancel => cancel());
     owner.orderHandle?.remove();
     owner.hoverPreview?.remove();
@@ -13308,11 +13439,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private syncNerfSite() {
     const view = this.state.jimuMapView?.view;
     const config = this.props.config;
+    if (!config.enableNerfSite || (this.canToggleNerf() && this.state.nerfHidden)) {
+      if (this.nerfSiteLayer) this.clearNerfSite();
+      return;
+    }
     const saved = configuredNerfSite(config);
     const savedSlug = saved ? new URL(saved.url).searchParams.get("nerf") : null;
     const matchesSaved = (site: NerfCatalogSite) => !!savedSlug && !!site.url &&
       new URL(site.url).searchParams.get("nerf") === savedSlug;
-    const sites = !config.enableNerfSite ? [] : nerfCatalog.map(site => saved && matchesSaved(site)
+    const sites = nerfCatalog.map(site => saved && matchesSaved(site)
       ? { ...site, ...saved, url: site.url, video: saved.video ?? site.video, thumbnail: saved.thumbnail ?? site.thumbnail }
       : site);
     if (saved && !nerfCatalog.some(matchesSaved)) sites.push({ ...saved, relatedIds: nerfRelatedImageIds(saved.url) });
@@ -13433,6 +13568,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const heading = document.createElement("h3");
     heading.textContent = site.title;
     content.prepend(heading);
+    owner.previewContent = content;
     void Promise.resolve(view.openPopup({ title: this._owned("Mapillary NeRF"), content,
       location: graphic.geometry as __esri.Point })).catch(error => this.log("Could not open the NeRF preview", error));
     return true;
@@ -14966,7 +15102,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const viewerArea = (
       <React.Fragment>
         {viewerSurface}
-        {this.renderCloudPointCard()}
+        {this.state.isFullscreen && this.renderCloudPointCard()}
         <style>{widgetLayout.toastRules}</style>
         {this.state.pointCloudLoading ? (
           <PointCloudProgressToast cancelLabel={this._t('uiCancel')} onCancel={this.togglePointCloud}>
@@ -15150,6 +15286,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             onTransportIntent={this.recordTransportIntent}
             signSpritesStatus={this.state.signSpritesStatus} objectSpritesStatus={this.state.objectSpritesStatus}
             hideTurboFilter={this.props.config.hideTurboFilter}
+            onToggleNerf={this.canToggleNerf() ? this.toggleNerf : undefined}
+            nerfActive={!this.state.nerfHidden}
             enablePlaces={this.props.config.enablePlaces === true || !!this._placesVectorLayer}
             placesAvailable={!!this._placesVectorLayer || !!placesSourceKey(this.props.config)}
             placesActive={this.state.placesActive} placesPanelOpen={this.state.placesPanelOpen}
@@ -15252,6 +15390,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         </div>
           {/* INFO BOX */}
           {!this.state.isFullscreen && <InfoBox
+            renderPointDetails={this.state.cloudInspection ? expand=>this.renderCloudPointCard(expand) : undefined}
             playbackActive={!this._userPaused}
             imageInformationHost={this._imageInformationHost} imageInformationViewer={this.mapillaryViewer}
             imageInformationMapView={this.state.jimuMapView?.view}

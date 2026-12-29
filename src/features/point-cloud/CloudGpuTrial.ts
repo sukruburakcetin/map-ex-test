@@ -728,7 +728,12 @@ export function cloudDrawProfile(gl:WebGL2RenderingContext) {
 
 export function startTrial(RenderNode: any, view: __esri.SceneView, data: ReturnType<typeof trialBuffers>,
   size: number, ready: () => void, fail: () => void,
-  rebuild?:()=>Promise<ReturnType<typeof trialBuffers> | undefined>, recovery?:(active:boolean)=>void) {
+  rebuild?:()=>Promise<ReturnType<typeof trialBuffers> | undefined>, recovery?:(active:boolean)=>void, localHeight?:(index:number)=>number|undefined,
+  enhancement?:{
+    create:()=>import('./edlPostProcess').EnhancedPass;
+    rows:readonly import('../../utils/pointCloudUtils').PointCloudPoint[];
+    display:()=>import('./pointCloudMapPolicy').CloudDisplay | undefined;
+  }) {
   let release = () => {};
   let draw: ((camera: __esri.RenderCamera) => void) | undefined;
   // Own the staging references so releasing them leaves the caller's buffers intact.
@@ -755,7 +760,7 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
   }
   let asyncHoverReads=0;
   let pending:PickRequest|undefined, targetBuffer:ReturnType<typeof idTarget>|undefined;
-  const styles: Record<CloudColor,number> = {rgb:0,elevation:1,distance:2,source:3,mono:4};
+  const styles: Record<CloudColor,number> = {rgb:0,elevation:1,distance:2,source:3,mono:4,local:5};
   let style = 0, opacity = 1;
   const mapping = data.clip ? clipMapping(data) : undefined;
   mapping?.update(65535,65535,65535);
@@ -833,8 +838,11 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
     const buffers: WebGLBuffer[] = [];
     let previewBuffer:WebGLBuffer | null=null;
     let uploaded:typeof alignment;
-    let usingPreview=false;
+    let usingPreview=false, localReady=false;
+    let enhanced:import('./edlPostProcess').EnhancedPass|undefined;
     release = () => {
+      enhanced?.dispose();
+      enhanced=undefined;
       if (previewBuffer) gl.deleteBuffer(previewBuffer);
       targetBuffer?.destroy();
       buffers.forEach(b => gl.deleteBuffer(b));
@@ -858,13 +866,15 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
       layout(location=2) in vec4 metrics;
       uniform float sourceNumber, minHeight, maxHeight, groundLimit;
       layout(location=3) in vec3 cutoff;
+      layout(location=4) in float localZ;
       uniform vec3 limits;
       uniform mat4 projection, modelView;
       uniform int style;
       // Same stops as the photo and FeatureLayer. Never use projected globe Z.
       vec3 appearance() {
-        if (style == 1) {
-          float h = metrics.x;
+        if (style == 1 || style == 5) {
+          if (style == 5 && isnan(localZ)) return vec3(145,151,162)/255.0;
+          float h = style == 5 ? localZ : metrics.x;
           return vec3(clamp((h-2.5)/4.5,0.0,1.0),
                       min(clamp((h+0.5)*2.0,0.0,1.0),clamp((15.0-h)/8.0,0.0,1.0)),
                       clamp(1.0-h/2.5,0.0,1.0));
@@ -993,6 +1003,20 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
       depthFunc=undefined;
       gl.useProgram(program);
       gl.bindVertexArray(vao);
+      if (style===5 && !localReady) {
+        const values=new Float32Array(total);
+        for (let slot=0;slot<total;slot++) values[slot]=localHeight?.(data.indices[slot]) ?? NaN;
+        const buffer=gl.createBuffer();
+        if (!buffer) throw Error('Local height buffer unavailable');
+        buffers.push(buffer);
+        gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+        gl.bufferData(gl.ARRAY_BUFFER,values,gl.STATIC_DRAW);
+        if (gl.getBufferParameter(gl.ARRAY_BUFFER,gl.BUFFER_SIZE)!==values.byteLength) throw Error('Incomplete local height upload');
+        gl.enableVertexAttribArray(4);
+        gl.vertexAttribPointer(4,1,gl.FLOAT,false,0,0);
+        localReady=true;
+        uploads++;
+      }
       const preview=!!alignment && !originalShown;
       if (alignment && uploaded!==alignment) {
         previewBuffer ??= gl.createBuffer();
@@ -1097,7 +1121,18 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
         if (indexed) gl.drawElements(gl.POINTS,submittedPoints,gl.UNSIGNED_INT,0);
         else gl.drawArrays(gl.POINTS,0,count);
       };
-      if (opacity === 1) {
+      const display=enhancement?.display();
+      if (!display?.enhancedMode && enhanced) { enhanced.dispose(); enhanced=undefined; }
+      if (display?.enhancedMode && !enhanced) enhanced=enhancement?.create();
+      const handled=enhancement && display?.enhancedMode && enhanced?.render(gl,{
+        display,rows:enhancement.rows,indices:data.indices,draw:drawPoints,redraw:()=>requestFrame(),
+        position:preview ? previewBuffer! : buffers[0],metrics:buffers[2],clip:data.clip ? buffers[3] : undefined,
+        limits:[radius,lengthLimit,widthLimit],filters:[sourceNumber,groundLimit,minHeight,maxHeight],
+        projection:projectionValues,view:viewValues,diameter:size*8/3*camera.pixelRatio,opacity
+      });
+      if (handled) {
+        // The composite wrote scene depth for the original ID and marker passes.
+      } else if (opacity === 1) {
         drawPoints();
       } else {
         // Resolve nearest depth before blending so opacity is independent of
@@ -1647,6 +1682,7 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
       density=makeDensity(visibleCount);
       requestFrame(true);
     },
+    refreshEnhancement(){ requestFrame(); },
     setAppearance(color:CloudColor, percent:number) {
       const next = styles[color], alpha = percent / 100;
       if (disposed || failed || (style === next && opacity === alpha)) return;

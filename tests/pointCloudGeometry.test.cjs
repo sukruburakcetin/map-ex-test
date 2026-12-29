@@ -391,3 +391,72 @@ test('wrapped neighborhoods and polar fallback retain boundary samples',()=>{
  assert.deepEqual(cloud.pointCloudNeighbors({points},points[1200],1),[1200,1201]);
  assert.deepEqual(cloud.pointCloudNeighbors({points},points[1202],1),[1202,1203]);
 });
+
+test('photo altitude uses a verified capture pose, including opaque keys, without trusting GPS neighbours',()=>{
+ const {captureCenter}=functions('pointCloudUtils.ts',['rodrigues','extractCameraPose','enuToWgs84','captureCenter'],'const distanceMeters='+metric.distanceMeters.toString()+';');
+ const meta={imageKey:'123',imageLocation:{lat:29,lon:-95},hasComputedLocation:true};
+ const shot={rotation:[Math.PI/2,0,0],translation:[0,4,0]};
+ const record={refLla:{latitude:29,longitude:-95,altitude:10},shotIds:['other'],_rawRec:{shots:{other:shot}}};
+ const read=()=>captureCenter([record],meta)?.alt;
+ assert.equal(captureCenter([record],meta).match,"position");
+ assert.ok(Math.abs(read()-14)<1e-6);
+ meta.hasComputedLocation=false;assert.equal(read(),undefined);
+ record._rawRec.shots['123']=shot;assert.ok(Math.abs(read()-14)<1e-6);
+ meta.hasComputedLocation=true;meta.imageKey='456';record.shotIds.push('123');
+ assert.equal(read(),undefined);
+ meta.imageKey='123';meta.imageLocation.lat+=.01;assert.equal(read(),undefined);
+ meta.imageLocation.lat=29;shot.translation[0]=NaN;assert.equal(read(),undefined);
+});
+
+test('photo alignment follows settled camera height in both directions and ignores stale results',async()=>{
+ const widget=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
+ const body=widget.slice(widget.indexOf('  private photoPending ='),widget.indexOf('  private inspectSource ='));
+ const w=new Function(compile('class Inspector {'+body+'}\nreturn new Inspector();'))();
+ const result={imageId:'a',captureAltitude:14,reconstructions:[{relation:'capture'}]};
+ const projection={reference:{alt:2},viewMatrix:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]};
+ const shifts=[];
+ Object.assign(w,{state:{imageId:'a'},_pointCloudAcquisition:{result},_pointCloudViewerRenderer:{
+   ready:true,getProjection:()=>projection,setPhotoOffset(offset){this.photoOffset=offset;shifts.push(offset?.shift);return true}
+ }});
+ w.alignPhoto();w.alignPhoto();w.photoCameraMoved(2.01);assert.deepEqual(shifts,[-12]);
+ projection.reference.alt=15;w.photoCameraMoved(15);
+ await new Promise(resolve=>setTimeout(resolve,150));assert.deepEqual(shifts,[-12,1]);
+ projection.reference.alt=14;w.alignPhoto();assert.deepEqual(shifts,[-12,1,undefined]);
+ projection.reference.alt=10;w.photoCameraMoved(10);w._pointCloudAcquisition.result={...result,imageId:'b'};
+ await new Promise(resolve=>setTimeout(resolve,150));assert.equal(shifts.length,3);
+ w._pointCloudAcquisition.result={...result,captureAltitude:1612};
+ projection.reference.alt=2;w.alignPhoto();assert.equal(shifts.at(-1),-1610);
+ projection.reference.alt=1612;w.alignPhoto();assert.equal(shifts.at(-1),undefined);
+});
+
+test('local ground follows a sloped road and preserves signed deviations, object heights and source data',()=>{
+ const point=(x,y,h=0)=>({rawLon:x/111320,rawLat:y/111320,alt:100+x*.12+y*.03+h});
+ const points=[];
+ for(let i=-12;i<=12;i++) for(let j=-3;j<=3;j++) points.push(point(i*3,j*3),point(i*3,j*3,5));
+ points.push(point(0,0,-4));
+ const saved=JSON.stringify(points),result={computedImageLocation:{lon:0,lat:0},points};
+ const height=geometry.localGroundModel(result,100);
+ assert.equal(height,geometry.localGroundModel(result,100));
+ for(const x of [-27,0,27]){
+   assert.equal(height(point(x,0)),0);
+   assert.equal(height(point(x,0,.14)),.14);
+   assert.equal(height(point(x,0,-.2)),-.2);
+   assert.equal(height(point(x,0,7)),7);
+ }
+ assert.equal(height(point(200,0)),undefined);
+ assert.equal(JSON.stringify(points),saved);
+ assert.deepEqual(geometry.localGroundColor(undefined),[145,151,162]);
+ assert.deepEqual(geometry.localGroundColor(0),[0,255,255]);
+ assert.deepEqual(geometry.localGroundColor(.14),[0,255,241]);
+});
+test('local ground rejects sparse, collinear and isolated elevated surfaces',()=>{
+ const origin={lon:0,lat:0};
+ for(const n of [1,10]){
+   const points=[];
+   for(let i=-n;i<n;i++) for(let j=-n;j<n;j++){
+     const p={rawLon:i*3/111320,rawLat:j*3/111320,alt:j===0?100:107};points.push(p,{...p});
+   }
+   const height=geometry.localGroundModel({points,computedImageLocation:origin},100);
+   assert.equal(height({rawLon:0,rawLat:0,alt:100}),undefined);
+ }
+});

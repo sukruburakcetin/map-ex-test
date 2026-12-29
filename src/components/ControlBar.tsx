@@ -140,7 +140,7 @@ export const ControlBar: React.FC<ControlBarProps & TransportProps & {
   const finishDetection = () => {p.onDismissDetection(); trigger.current?.focus();};
   const fullscreen = p.isFullscreen ? t('uiExitFullscreen') : t('uiFullscreen');
   const layers = owned('Layers');
-  const available = p.enableTrafficSigns !== false || p.enableMapillaryObjects !== false || p.enablePlaces;
+  const available = p.enableTrafficSigns !== false || p.enableMapillaryObjects !== false || p.enablePlaces || !!p.onToggleNerf;
   const floating = React.useRef<HTMLElement>(null);
   React.useEffect(()=>{
     const panel = floating.current;
@@ -162,11 +162,12 @@ export const ControlBar: React.FC<ControlBarProps & TransportProps & {
   const activeLayers = [
     p.enableTrafficSigns !== false && p.trafficSignsActive,
     p.enableMapillaryObjects !== false && p.objectsActive,
-    p.enablePlaces && p.placesActive
+    p.enablePlaces && p.placesActive,
+    !!p.onToggleNerf && p.nerfActive
   ].filter(Boolean).length;
   const layersLabel = activeLayers ? layers+' ('+activeLayers+')' : layers;
-  const row = (label:string, active:boolean, toggle:()=>void, filter:()=>void,
-    expanded:boolean, status?:string, places=false) => {
+  const row = (label:string, active:boolean, toggle:()=>void, filter?:()=>void,
+    expanded=false, status?:string, places=false) => {
     const hint = places ? t('uiFilterNearbyPlaces') : t('uiFilterLayer',{label});
     return <div className="mx-layer">
       <button className="mly-text-action mly-compact-action" type="button" aria-pressed={active} disabled={places && !p.placesAvailable}
@@ -176,8 +177,8 @@ export const ControlBar: React.FC<ControlBarProps & TransportProps & {
           <rect x="2" y="2" width="16" height="16" rx="3"/>{active && <path d="M5 10l3 3 7-7"/>}
         </svg><span className="mx-layer-label">{label}</span>
       </button>
-      <button type="button" aria-label={hint} title={hint} disabled={!active}
-        aria-expanded={expanded} onClick={()=>{close();filter();}}><Icons.Filter size={16} color="currentColor"/></button>
+      {filter && <button type="button" aria-label={hint} title={hint} disabled={!active}
+        aria-expanded={expanded} onClick={()=>{close();filter();}}><Icons.Filter size={16} color="currentColor"/></button>}
       {active && (status==='loading'||status==='error') && <small role="status">
         {status==='loading'?t('appLoadingFeatures'):owned('Icons could not load. Toggle off and on to retry.')}
       </small>}
@@ -257,6 +258,7 @@ export const ControlBar: React.FC<ControlBarProps & TransportProps & {
       <header>{layers}<button className="mly-text-action mly-compact-action" autoFocus type="button" onClick={close}>{t('uiClose')}</button></header>
       {p.enableTrafficSigns!==false && row(t('uiTrafficSigns'),!!p.trafficSignsActive,p.onToggleTrafficSigns,p.onToggleTrafficSignsFilter,p.showTrafficSignsFilterBox,p.signSpritesStatus)}
       {p.enableMapillaryObjects!==false && row(t('uiObjects'),!!p.objectsActive,p.onToggleObjects,p.onToggleObjectsFilter,p.showObjectsFilterBox,p.objectSpritesStatus)}
+      {p.onToggleNerf && row(owned('Mapillary NeRF'),!!p.nerfActive,p.onToggleNerf)}
       {p.enablePlaces && row(t('uiNearbyPlaces'),!!p.placesActive,()=>p.onTogglePlaces?.(),()=>p.onTogglePlacesPanel?.(),!!p.placesPanelOpen,undefined,true)}
     </section>}
   </>;
@@ -407,7 +409,7 @@ const shell = `
   .mx-layers {grid-area:2/2;width:clamp(288px,32cqw,352px);max-height:none;border-top:0;border-inline-start:1px solid var(--mx-line)}
 }
 
-.mx-shell {position:relative}
+.mx-shell {position:relative;--mx-inspector-card-width:clamp(254px,30cqw,300px)}
 .mx-shell :is(.mx-commands,.mx-layers) button:enabled:active {
   background:var(--mly-theme-selected);color:var(--mx-action);box-shadow:none
 }
@@ -416,8 +418,8 @@ const shell = `
   .mx-shell .mx-film > div {scroll-behavior:auto!important}
 }
 .mx-shell > .mx-layers.mx-floating {
-  position:absolute; grid-area:2/1/-1/-1; inset-block-start:5px; inset-inline-end:5px;
-  inline-size:min(248px,calc(100% - 10px)); max-block-size:calc(100% - 10px); box-sizing:border-box;
+  position:absolute; grid-area:2/1/3/2; inset-block-start:6px; inset-inline-end:6px;
+  inline-size:min(248px,calc(100% - 12px)); max-block-size:calc(100% - 12px); box-sizing:border-box;
   background:var(--mly-theme-panel); border:1px solid var(--mly-theme-border); border-radius:6px;
   z-index:10100; box-shadow:0 4px 12px #0003; scrollbar-width:thin; overflow-wrap:anywhere
 }

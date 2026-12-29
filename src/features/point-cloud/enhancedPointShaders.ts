@@ -1,0 +1,121 @@
+// WebGL2 only. Locations are private to the enhanced VAO.
+export const splatVertex = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 position;
+layout(location=1) in vec4 photoMask;
+layout(location=2) in vec4 metrics;
+layout(location=3) in vec3 cutoff;
+layout(location=4) in vec4 sampleData;
+uniform mat4 projection, view, model;
+uniform vec3 limits;
+uniform vec4 filters;
+uniform float diameter, floorZ, u_transitionProgress;
+uniform bool scene;
+uniform int u_prevColorMode, u_colorMode;
+flat out vec3 tint;
+flat out float widthPx;
+
+// Smooth cubic interpolation through Viridis samples, equal steps in height.
+vec3 viridis(float t) {
+  const vec3 ramp[6]=vec3[6](vec3(68,1,84),vec3(65,68,135),vec3(42,120,142),
+    vec3(34,168,132),vec3(122,209,81),vec3(253,231,37));
+  float u=clamp(t,0.,1.)*5.;
+  int i=min(4,int(u));
+  float f=u-float(i);
+  vec3 a=ramp[max(0,i-1)], b=ramp[i], c=ramp[i+1], d=ramp[min(5,i+2)];
+  return clamp((b+0.5*f*((c-a)+f*((2.*a-5.*b+4.*c-d)+f*(3.*(b-c)+d-a))))/255.,0.,1.);
+}
+vec3 palette(int mode,vec3 rgb,float h) {
+  if(mode==3) return viridis((h+.5)/15.5);
+  if(mode==2) {
+    int id=int(sampleData.z);
+    if(id==1) return vec3(.11,.69,.46);
+    if(id==2) return vec3(.85,.81,.74);
+    if(id==3) return vec3(.39,.48,.57);
+    if(id==4) return vec3(1.,.48,.10);
+  }
+  return rgb;
+}
+void main(){
+  if(scene ? ((filters.x>0. && floor(metrics.z/4.)!=filters.x) ||
+    metrics.w>=filters.y || metrics.w<filters.z || metrics.w>filters.w || any(greaterThan(cutoff,limits)))
+    : photoMask.a<127.5) {
+    gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=1.; tint=vec3(0.); widthPx=1.; return;
+  }
+  vec4 eye=view*model*vec4(position,1.);
+  gl_Position=projection*eye;
+  widthPx=scene ? diameter : max(1.5,diameter*mix(1.65,1.,smoothstep(3.,32.,length(eye.xyz))));
+  gl_PointSize=widthPx;
+  uint bits=uint(sampleData.x);
+  vec3 rgb=vec3(bits>>16,(bits>>8)&255u,bits&255u)/255.;
+  float h=scene ? metrics.x : sampleData.y-floorZ;
+  tint=mix(palette(u_prevColorMode,rgb,h),palette(u_colorMode,rgb,h),u_transitionProgress);
+}`;
+
+export const splatFragment = `#version 300 es
+precision highp float;
+flat in vec3 tint;
+flat in float widthPx;
+out vec4 pixel;
+void main(){
+  float r=length(gl_PointCoord-vec2(.5));
+  if(r>=.5) discard;
+  float coverage=1.-smoothstep(max(.12,.5-.85/widthPx),.5,r);
+  if(coverage<.035) discard;
+  pixel=vec4(tint,coverage);
+}`;
+
+export const quadVertex = `#version 300 es
+void main(){
+  vec2 corner=vec2(gl_VertexID&1,gl_VertexID>>1);
+  gl_Position=vec4(corner*2.-1.,0.,1.);
+}`;
+
+export const edlFragment = `#version 300 es
+precision highp float;
+uniform highp sampler2D cloudColor, cloudDepth;
+uniform vec2 viewportOrigin, depthRange;
+uniform vec4 depthTerms;
+uniform float u_edlStrength, u_edlRadius, opacity;
+out vec4 pixel;
+uniform bool reverseZ;
+// Distance from the depth clear value. Keep hardware depth for host compositing.
+float farGap(float depth){ return reverseZ ? depth : 1.-depth; }
+bool emptySample(float alpha,float depth){
+  return alpha<.01 || (reverseZ ? depth<=.0001 : depth>=.9999);
+}
+float logDepth(float depth){
+  // Invert the projection about the far endpoint to avoid subtracting
+  // nearly equal coefficients at every sample. Works for orthographic too.
+  float gap=farGap(depth);
+  vec2 terms=depthTerms.xy+gap*depthTerms.zw;
+  float eye=abs(terms.x)/max(abs(terms.y),1.e-20);
+  return log2(max(eye,.001));
+}
+void main(){
+  ivec2 p=ivec2(gl_FragCoord.xy-viewportOrigin);
+  vec4 c=texelFetch(cloudColor,p,0);
+  float depth=texelFetch(cloudDepth,p,0).r;
+  if(emptySample(c.a,depth)) discard;
+  float response=0.;
+  if(u_edlStrength>0.){
+    float center=logDepth(depth);
+    ivec2 extent=textureSize(cloudDepth,0);
+    const vec2 dirs[8]=vec2[8](vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1),
+      vec2(.707,.707),vec2(-.707,.707),vec2(.707,-.707),vec2(-.707,-.707));
+    for(int i=0;i<8;i++){
+      ivec2 q=p+ivec2(round(dirs[i]*u_edlRadius));
+      if(any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,extent))) continue;
+      float a=texelFetch(cloudColor,q,0).a;
+      if(a<.01) continue;
+      float neighbor=texelFetch(cloudDepth,q,0).r;
+      if(emptySample(a,neighbor) || farGap(neighbor)<=farGap(depth)) continue;
+      response+=a*clamp(center-logDepth(neighbor),0.,.5);
+    }
+  }
+  gl_FragDepth=mix(depthRange.x,depthRange.y,depth);
+  float shade=clamp(exp(-u_edlStrength*response/8.),.35,1.);
+  // FBO stores straight RGB. Apply coverage once, after lighting.
+  float alpha=c.a*opacity;
+  pixel=vec4(c.rgb*shade*alpha,alpha);
+}`;

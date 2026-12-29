@@ -90,7 +90,11 @@ export function selectLassoIndices(points: readonly LassoProjectedPoint[], lasso
       if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;
       // 1. Convert WGS84 to local ENU (East-North-Up) relative to the camera
       const enuCoords = toEnu(p.rawLon, p.rawLat, p.alt, ref.lng, ref.lat, ref.alt);
-      if (projection.offset) enuCoords[2] += projection.offset.shift;
+      if (projection.offset) {
+        enuCoords[0] += projection.offset.east ?? 0;
+        enuCoords[1] += projection.offset.north ?? 0;
+        enuCoords[2] += projection.offset.shift;
+      }
       // 2. Project into camera view space
       const vView = transform(viewMat, [enuCoords[0], enuCoords[1], enuCoords[2], 1.0]);
       // 3. Project into clip space
@@ -99,6 +103,8 @@ export function selectLassoIndices(points: readonly LassoProjectedPoint[], lasso
       // If W (vClip[3]) is negative, the point is physically behind the camera's FOV
       if (vClip[3] <= 0) return; // Point is behind camera
 
+      // Match the SDK perspective near/far clip used by GL and photoHover.
+      if (projMat[15] === 0 && Math.abs(vClip[2]) > vClip[3]) return;
       // 4. Perspective Divide to get Normalized Device Coordinates (NDC: -1.0 to 1.0)
       const ndcX = vClip[0] / vClip[3];
       const ndcY = vClip[1] / vClip[3];
@@ -728,7 +734,7 @@ export class LassoSelections {
   photoContours(points:PointCloudPoint[], projection:PointCloudProjection,
       width:number,height:number,toEnu:LassoToEnu,current:()=>boolean) {
     const {reference,offset,heightMask,excluded,focus,photoSource}=projection;
-    const signature=[toEnu,reference.lng,reference.lat,reference.alt,offset?.shift,photoSource,
+    const signature=[toEnu,reference.lng,reference.lat,reference.alt,offset?.shift,offset?.east,offset?.north,photoSource,
       this.filterId(heightMask),this.filterId(excluded),this.filterId(focus),...Array.from(projection.viewMatrix),...Array.from(projection.projectionMatrix)];
     return this.projectContours(points,width,height,true,current,(rows,add)=>{
       selectLassoIndices(rows.map(i=>points[i]),[[0,0],[width,0],[width,height],[0,height]],

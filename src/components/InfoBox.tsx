@@ -4,7 +4,7 @@ import { lassoModes } from '../features/point-cloud/lassoProjection';
 import { hasImageToolsContent } from './info-box/infoBoxVisibility';
 import { imageInformationCss } from '../styles/infoBox';
 import { ImageInformationSection, imageInformationPageLabels, type ImageInformationPage } from '../features/image-information/ImageInformationSection';
-import { CLOUD_DEFAULT, cloudRoles, cloudDistances, type CloudColor } from '../features/point-cloud/pointCloudMapPolicy';
+import { ENABLE_ENHANCED_POINT_CLOUD, CLOUD_DEFAULT, cloudRoles, cloudDistances, type CloudColor } from '../features/point-cloud/pointCloudMapPolicy';
 import { WidgetLocaleContext } from '../i18n/WidgetLocale';
 import { React, jsx } from 'jimu-core';
 import { Eye } from './Icons';
@@ -995,6 +995,8 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
 
   componentDidUpdate(previous: InfoBoxProps, _previousState: InfoBoxState, previousWidth?: number | null) {
     this.updateCollapsedWidth(previousWidth);
+    if (this.state.detailsOpen && this.props.renderPointDetails && !previous.renderPointDetails && this.scrollContainerRef.current)
+      this.scrollContainerRef.current.scrollTop=0;
     const layoutChanged = this.observeScrollContainer();
     if (!hasImageToolsContent(this.props)) {
       if (this.state.detailsOpen || this.state.page !== 'home') this.setState({ detailsOpen: false, page: 'home' });
@@ -1273,11 +1275,19 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       !hideInfoBox && address ? address : labels.details;
     const title = resumeLasso ? caption : page === 'cloud-tools' && activeCloudTool ? activeCloudTool : pageLabel(page);
     const togglePanel = () => this.setState(previous => ({detailsOpen:!previous.detailsOpen}),
-      () => this.panelToggleRef.current?.focus({preventScroll:true}));
+      () => (this.panelToggleRef.current ?? this.panelRef.current?.querySelector<HTMLButtonElement>('.pc-reopen'))?.focus({preventScroll:true}));
+    const point = this.props.renderPointDetails?.(opened ? undefined : () => {
+      this.setState({detailsOpen:true},()=>{
+        const viewport=this.scrollContainerRef.current;
+        if (viewport) viewport.scrollTop=0;
+        viewport?.querySelector<HTMLButtonElement>('.pc-expand')?.focus({preventScroll:true});
+        this.checkOverflow();
+      });
+    });
     const back = () => this.showPage(parentPage, page);
     return (
       <div ref={this.panelRef} data-inspector-page={page}
-        data-short-menu={opened && !this.state.wide && (page==='home' || (page==='cloud-tools' && !activeCloudTool && !isLassoMode)) || undefined}
+        data-short-menu={opened && !point && !this.state.wide && (page==='home' || (page==='cloud-tools' && !activeCloudTool && !isLassoMode)) || undefined}
         className={`mly-info-panel mx-inspector${opened ? " is-open" : ""}${this.state.wide ? " is-wide" : ""}`}
         onKeyDown={event => {
           if (event.defaultPrevented || event.key !== "Escape" || !opened || !event.currentTarget.contains(event.target as Node)) return;
@@ -1289,7 +1299,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
         style={infoPanelShellStyle(isOverflowing, this.context.direction)}
       >
         <style>{infoPanelResponsiveCss}{infoDetailsCss}{imageInformationCss}{coverageActionCss}{infoTaskNavigationCss}{inspectorWorkspaceCss}</style>
-        <div className="mly-info-header">
+        {!opened && point ? point : <div className="mly-info-header">
           {opened && page !== 'home' && <button ref={this.taskBackRef} type="button" className="mx-back"
             aria-label={this.context.owned('Back')+' · '+pageLabel(parentPage)} title={pageLabel(parentPage)} onClick={back}>
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M13 4l-6 6 6 6"/></svg>
@@ -1317,7 +1327,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               <path d={this.state.wide ? "M1 8h5m-2-2 2 2-2 2m11-2h-5m2-2-2 2 2 2" : "M6 8H1m2-2L1 8l2 2m7-2h5m-2-2 2 2-2 2"}/>
             </svg>
           </button>}
-        </div>
+        </div>}
         <div className="mly-info-body" hidden={!opened}>
         <div
           ref={this.scrollContainerRef}
@@ -1326,6 +1336,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           onScroll={this.checkOverflow}
           style={infoControlsViewportStyle(isOverflowing)}
         >
+          {opened && point}
           {/* STATUS CARD */}
           {page === 'home' && !hideInfoBox && (
             <div
@@ -1421,16 +1432,43 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                     {target==='photo' ? this.context.t('cloudPhoto') : target==='scene' ? '3D' : this.context.t('cloudBoth')}
                   </button>)}
               </div>
+              {ENABLE_ENHANCED_POINT_CLOUD && <label>{this.context.owned('Rendering')}
+                <select value={display.enhancedMode ?? 0}
+                  onChange={e=>change({enhancedMode:Number(e.currentTarget.value) as 0|1|2|3})}>
+                  <option value="0">{this.context.owned('Legacy / Original')}</option>
+                  <option value="1">{this.context.owned('True RGB · EDL')}</option>
+                  <option value="2">{this.context.owned('Semantic · EDL')}</option>
+                  <option value="3">{this.context.owned('Elevation · Viridis')}</option>
+                </select>
+              </label>}
+              {ENABLE_ENHANCED_POINT_CLOUD && display.enhancedMode ? <>
+                {display.enhancedMode===2 && <small>{this.context.owned('Unclassified points use RGB.')}</small>}
+                {display.enhancedMode===3 && <div>
+                  <small>{this.context.owned('Estimated height (m)')}</small>
+                  <div className="mly-cloud-ramp" style={{background:'linear-gradient(to right,#440154,#414487,#2a788e,#22a884,#7ad151,#fde725)'}}/>
+                  <div dir="ltr" style={{display:'flex',justifyContent:'space-between'}}><span>≤ −0.5</span><span>≥ 15</span></div>
+                </div>}
+                <label>{this.context.owned('EDL strength')} <bdi>{(display.edlStrength ?? 1.5).toFixed(1)}</bdi>
+                  <input type="range" min={0} max={4} step={0.1} value={display.edlStrength ?? 1.5}
+                    onChange={e=>change({edlStrength:e.currentTarget.valueAsNumber})}/>
+                </label>
+                <label>{this.context.owned('EDL radius')} <bdi>{display.edlRadius ?? 2} px</bdi>
+                  <input type="range" min={1} max={5} step={1} value={display.edlRadius ?? 2}
+                    onChange={e=>change({edlRadius:e.currentTarget.valueAsNumber})}/>
+                </label>
+                <small>{this.context.owned('Requires WebGL2. Unsupported views keep original colors.')}</small>
+              </> : <>
               <label>{this.context.t('appColorMode')}
                 <select value={pointCloudColorMode} onChange={e=>change({},e.currentTarget.value as CloudColor)}>
                   <option value="rgb">{this.context.t('appTrueRgb')}</option>
+                  <option value="local">{this.context.owned('Height above local ground')}</option>
                   <option value="elevation">{this.context.owned('Height Classification')}</option>
                   <option value="distance">{this.context.t('cloudDistance')}</option>
                   <option value="source">{this.context.t('appSource')}</option>
                   <option value="mono">{this.context.t('cloudMono')}</option>
                 </select>
               </label>
-              {pointCloudColorMode === 'elevation' && <PointCloudElevationLegend />}
+              {(pointCloudColorMode === 'elevation' || pointCloudColorMode === 'local') && <PointCloudElevationLegend local={pointCloudColorMode==='local'} />}
               {pointCloudColorMode === 'distance' && <div>
                 <div dir="ltr" className="mly-cloud-ramp" style={{background:'linear-gradient(to right,' + cloudDistances.map(d=>d.color+' '+d.value+'%').join(',') + ')'}}/>
                 <div dir="ltr" style={{display:'flex',justifyContent:'space-between'}}><span>0 m</span><span>100+ m</span></div>
@@ -1440,6 +1478,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                 {([['capture','Selected capture'],['sequence','Same sequence'],['component','Same connected component'],['nearby','Nearby capture']] as const).map(([key,label])=>
                   <div key={key}><span aria-hidden="true" className="mly-cloud-swatch" style={{background:cloudRoles[key]}}/>{this.context.owned(label)}</div>)}
               </details>}
+              </>}
               <label>{this.context.t('cloudSize')} <bdi>{display.size}×</bdi>
                 <input type="range" min={1} max={5} step={1} value={display.size}
                   onChange={e=>change({size:e.currentTarget.valueAsNumber})}/>
@@ -1456,7 +1495,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               <button className="mly-text-action" type="button" aria-pressed={display.comparing} onClick={()=>change({comparing:!display.comparing})}>
                 {display.comparing ? this.context.t('cloudRestore') : this.context.t('cloudCompare')}
               </button>
-              <button className="mly-text-action" type="button" onClick={()=>{change(CLOUD_DEFAULT,'rgb');this.props.onPointCloudAdaptiveChange?.(false);}}>
+              <button className="mly-text-action" type="button" onClick={()=>{change({...CLOUD_DEFAULT,enhancedMode:0,edlStrength:1.5,edlRadius:2},'rgb');this.props.onPointCloudAdaptiveChange?.(false);}}>
                 {this.context.t('cloudReset')}
               </button>
               {this.props.sampleCloudMotion && display.target!=='photo' && !display.comparing &&

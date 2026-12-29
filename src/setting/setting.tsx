@@ -1187,6 +1187,10 @@ class Setting extends React.PureComponent<AllWidgetSettingProps<IMConfig>, any> 
                 onChange={event => this.props.onSettingChange({ id: this.props.id, config: config.set("enableNerfSite", event.target.checked) })} />
             </div>
           </SettingRow>
+          {config.enableNerfSite === true && <SettingRow label={this.context.owned("Allow visitors to toggle NeRF data")}>
+            <Switch aria-label={this.context.owned("Allow visitors to toggle NeRF data")} checked={config.allowUserNerfChoice !== false}
+              onChange={event => this.props.onSettingChange({ id: this.props.id, config: config.set("allowUserNerfChoice", event.target.checked) })} />
+          </SettingRow>}
         </BuilderSettingsSection>
         <BuilderSettingsSection title={t('advancedSettings')}>
           <SettingRow label={t('enableSolarModeling')}>

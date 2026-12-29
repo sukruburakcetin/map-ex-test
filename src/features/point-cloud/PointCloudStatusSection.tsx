@@ -222,7 +222,9 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
         {technical && <React.Fragment>
           {pane === 'photo' && report?.photoCheck && <div>
             <strong>{owned('Selected capture')} · n = {report.photoCheck.samples}</strong>
-            <div>{owned('Camera clearance')} <bdi>{report.photoCheck.clearance == null ? '—' : number(report.photoCheck.clearance)+' m'}</bdi></div>
+            {report.photoCheck.match && <div>{owned(report.photoCheck.match==='id'?'Camera matched by image ID':'Camera matched by position')}</div>}
+            {report.photoCheck.horizontal != null && <div>{owned('Horizontal correction')} <bdi>{number(report.photoCheck.horizontal)} m</bdi></div>}
+            <div>{owned('Camera above estimated floor')} <bdi>{report.photoCheck.clearance == null ? '—' : number(report.photoCheck.clearance)+' m'}</bdi></div>
             <div>{owned('Cells fitting plane')} <bdi>{report.support}/{report.cells}</bdi></div>
             {report.photoCheck.peerSupport && <div>{owned('Same connected component')} · <bdi>{report.photoCheck.peerSupport.join('/')}</bdi></div>}
             <div>{t('cloudPitchGap')} <bdi>{report.photoCheck.pitch == null ? '—' : number(report.photoCheck.pitch)+'°'}</bdi></div>

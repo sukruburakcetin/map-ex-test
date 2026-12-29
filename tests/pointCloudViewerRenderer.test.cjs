@@ -12,7 +12,7 @@ function setup(kind,{add=true,groundHeight=1.5,lassoLocation=-1}={}){const trace
  if(kind==='baseline' && flags)gl.deleteBuffer(flags);
  this.renderer=null},resize(){this.resizeCount++}};viewers.push(v);return v}w.mapillaryViewer=viewer();const oldWarn=console.warn;return{kind,w,trace,warnings,calls,gl,win,viewers,viewer,run(fn){console.warn=(...a)=>warnings.push(a.map(x=>x instanceof Error?x.message:x));try{return fn()}finally{console.warn=oldWarn}},get callback(){return w.mapillaryViewer.renderer},get owner(){return w._pointCloudViewerRenderer},ready(){return kind==='working'?this.owner?.ready:!!(w._pointCloudRendererActive&&this.owner?._gl&&this.owner?._currentReference)},projection(){return kind==='working'?this.owner?.getProjection():this.owner?._lastViewMatrix&&{viewMatrix:this.owner._lastViewMatrix,projectionMatrix:this.owner._lastProjMatrix,reference:this.owner._currentReference}},selected(){return kind==='working'?this.owner?.selectedIndex:this.owner?._selectedIndex}}}
 // Check the revised hover, pinned marker and group preview shaders separately from GL ordering.
-const shaderHashes=['f41ea22af0a5e9fbdeb8f61f138f9d13e006788c2582cfc1227d4fd8cd4bb9e3', 'c989117641522f715e6aaadbe26ae906658f47814775efa5d16f00a291a0580e'];
+const shaderHashes=['b7725a14e3631d160b1d6595d651d7d9f647237425304936138750ce1650ffab', 'c989117641522f715e6aaadbe26ae906658f47814775efa5d16f00a291a0580e'];
 function operations(trace,current){
  let index=0;
  return trace.map(event=>{
@@ -87,7 +87,7 @@ test('runtime retains typed renderer access, lasso projection math and depth cap
  const moved=projection.slice(projection.indexOf('    const selectedIndices: number[] ='),projection.indexOf('    return selectedIndices;'));
  const capture='if (onDepth) onDepth(idx, Math.hypot(vView[0], vView[1], vView[2]), screenX, screenY);';
  assert.equal(moved.split(capture).length,2);
- assert.deepEqual(tokens(moved.replace('crossings ? crossings(screenX,screenY) : ','').replace(capture,'').replace('if (projection.heightMask?.(p.alt)) return;', '').replace('if (projection.focus && !projection.focus.has(p as PointCloudPoint)) return;', '').replace('if (projection.excluded?.has(p.sourceCluster ?? -1)) return;', '').replace('if (projection.offset) enuCoords[2] += projection.offset.shift;', '').replace('if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;', '')),tokens(core(old)));
+ assert.deepEqual(tokens(moved.replace('if (projMat[15] === 0 && Math.abs(vClip[2]) > vClip[3]) return;', '').replace('crossings ? crossings(screenX,screenY) : ','').replace(capture,'').replace('if (projection.heightMask?.(p.alt)) return;', '').replace('if (projection.focus && !projection.focus.has(p as PointCloudPoint)) return;', '').replace('if (projection.excluded?.has(p.sourceCluster ?? -1)) return;', '').replace('if (projection.offset) {\n        enuCoords[0] += projection.offset.east ?? 0;\n        enuCoords[1] += projection.offset.north ?? 0;\n        enuCoords[2] += projection.offset.shift;\n      }', '').replace('if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;', '')),tokens(core(old)));
  const api={};
  new Function('exports',compile(projection))(api);
  const W=new Function('selectLassoIndices','geodeticToEnu','suggestLassoDepthRange','lassoHeightDistribution','lassoSpatialStats',
@@ -1675,4 +1675,60 @@ test('SDK context replacement keeps point data and ignores late removal for old 
  assert.equal(r._points,points);
  h.owner.detach();
  assert.equal(r._gl,null);
+});
+
+test('rotated photo camera puts a known road point at the same pixel for hover, lasso and depth',()=>{
+ const api={};
+ new Function('exports',compile(fs.readFileSync(root+'/src/features/point-cloud/lassoProjection.ts','utf8')))(api);
+ const code=fs.readFileSync(root+'/src/runtime/widget.tsx','utf8');
+ const methods=code.slice(code.indexOf('  private photoPending ='),code.indexOf('  private inspectSource ='));
+ const enu=(x,y,z,lng,lat,alt)=>[(x-lng)*1000,(y-lat)*1000,z-alt];
+ const inspector=new Function('geodeticToEnu',compile('class Inspector {'+methods+'}\nreturn new Inspector();'))(enu);
+ const h=setup('working');
+ // East, north, up. Capture (1,-2,15), SDK eye (2,-1,3), looking north.
+ const point={...points[0],rawLon:1.001,rawLat:2.008,alt:16,sourceCluster:0};
+ const rows=[point,{...point,rawLat:2.198,alt:-22}];
+ const original=JSON.stringify(rows);
+ const result={imageId:'a',captureAltitude:18,captureCenter:{lon:1.001,lat:1.998,alt:18,match:'id'},reconstructions:[{relation:'capture'}],points:rows};
+ h.w.addViewerPointCloudRenderer(result,'a');
+ const v=[1,0,0,0, 0,0,-1,0, 0,1,0,0, -2,-3,-1,1];
+ const p=[1,0,0,0, 0,1,0,0, 0,0,-101/99,-1, 0,0,-200/99,0];
+ h.callback.render(h.gl,v,p);
+ Object.assign(inspector,{state:{imageId:'a'},_pointCloudAcquisition:{result},_pointCloudViewerRenderer:h.owner});
+ inspector.alignPhoto();
+ assert.ok(Math.abs(h.owner.photoOffset.east-1)<1e-6);
+ assert.ok(Math.abs(h.owner.photoOffset.north-1)<1e-6);
+ assert.equal(h.owner.photoOffset.shift,-12);
+ const poly=[[49,59],[51,59],[51,61],[49,61]];
+ const samples=[];
+ assert.deepEqual(api.selectLassoIndices(rows,poly,h.projection(),100,100,enu,(...args)=>samples.push(args)),[0]);
+ assert.ok(Math.abs(samples[0][1]-Math.sqrt(104))<1e-6);
+ assert.equal(h.owner.photoHover(50,60,100,100,1),0);
+ h.w._groundMode=true; h.owner.updateColors();
+ assert.equal(h.owner.photoHover(50,60,100,100,1),-1);
+ assert.deepEqual(api.selectLassoIndices(rows,poly,h.projection(),100,100,enu),[]);
+ assert.equal(JSON.stringify(rows),original);
+ h.owner.setPhotoOffset(undefined);
+ assert.equal(h.callback._modelMatrix[12],0);
+ assert.equal(h.callback._modelMatrix[13],0);
+});
+
+test('local height upload respects GPU slot order, missing data, mode changes and release',()=>{
+ let render,deleted=0,values,uploads=0;
+ const node={createSubclass:spec=>{render=spec.render;return class {destroy(){} requestRender(){}}}};
+ const gl=new Proxy({
+   isContextLost:()=>false,getShaderParameter:()=>true,getProgramParameter:()=>true,
+   bufferData:(_,data)=>{uploads++;values=data},getBufferParameter:()=>values.byteLength,
+   deleteBuffer:()=>deleted++
+ },{get:(obj,k)=>obj[k]??(()=>({}))});
+ const ctx={gl,bindRenderTarget:()=>1,resetWebGLState(){},camera:{eye:[0,0,10],center:[0,0,0],viewMatrix:Array(16).fill(0),projectionMatrix:Array(16).fill(0),pixelRatio:1}};
+ const trial=gpuTrial.exports.startTrial(node,{stationary:true},{
+   origin:new Float64Array(3),positions:new Float32Array(9),colors:new Uint8Array(9),metrics:new Float32Array(12),indices:new Uint32Array([2,0,1])
+ },1,()=>{},()=>assert.fail(),undefined,undefined,i=>[undefined,3,-.5][i]);
+ render.call(ctx);assert.equal(uploads,3);
+ trial.setAppearance('local',100);render.call(ctx);
+ assert.deepEqual([...values],[-.5,NaN,3]);
+ trial.setAppearance('rgb',100);render.call(ctx);
+ trial.setAppearance('local',100);render.call(ctx);assert.equal(uploads,4);
+ trial.destroy();assert.equal(deleted,4);
 });

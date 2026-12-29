@@ -14,7 +14,10 @@ const observations = [];
 const hooks = {
   Fragment: 'Fragment',
   useMemo: compute => compute(),
-  useRef: () => ({ current: 'mounted' }),
+  useRef: initial => ({ current: initial }),
+  useId: () => 'tray-test',
+  useState: initial => [initial, () => {}],
+  useEffect: () => {},
   useLayoutEffect: effect => { layout = effect; }
 };
 function load(file) {
@@ -30,7 +33,7 @@ function load(file) {
     };
     if (id === 'react') return {};
     if (id.endsWith('/Icons')) return Icons;
-    if (id.endsWith('/WidgetLocale')) return { OwnedMessage };
+    if (id.endsWith('/WidgetLocale')) return { OwnedMessage, useWidgetLocale: () => ({locale:'en-US'}) };
     if (id.endsWith('/ImageryLoading')) return { ImageryLoading };
     if (id.endsWith('/FullscreenControls')) return { FullscreenControls };
     const base = path.resolve(path.dirname(file), id);
@@ -45,10 +48,10 @@ const components = {
   ...load(root + '/src/features/imagery/ImageTray.tsx')
 };
 const sharedStyles = load(root + '/src/utils/styles.ts');
-const names = ['appearanceStyle','jsx', 'React', 'Icons', 'OwnedMessage', 'ImageryLoading', 'FullscreenControls', 'glassStyles', 'fullscreenOverlayStyle', 'getMinimapContainerStyle', 'children', 'viewerArea', 'fullscreenImage', 'summary', ...Object.keys(components)];
+const names = ['mapWidgetId','appearanceStyle','jsx', 'React', 'Icons', 'OwnedMessage', 'ImageryLoading', 'FullscreenControls', 'glassStyles', 'fullscreenOverlayStyle', 'getMinimapContainerStyle', 'children', 'viewerArea', 'fullscreenImage', 'summary', ...Object.keys(components)];
 function evaluate(expression, owner, image) {
   const module = { exports: {} };
-  const values = [{},jsx, { Fragment: 'Fragment' }, Icons, OwnedMessage, ImageryLoading, FullscreenControls, sharedStyles.glassStyles, sharedStyles.fullscreenOverlayStyle, sharedStyles.getMinimapContainerStyle, 'content', 'content', image, owner.summary, ...Object.values(components)];
+  const values = [null,{},jsx, { Fragment: 'Fragment' }, Icons, OwnedMessage, ImageryLoading, FullscreenControls, sharedStyles.glassStyles, sharedStyles.fullscreenOverlayStyle, sharedStyles.getMinimapContainerStyle, 'content', 'content', image, owner.summary, ...Object.values(components)];
   new Function(...names, 'exports', compile('export function render() { return (' + expression + '); }'))(...values, module.exports);
   return module.exports.render.call(owner);
 }
@@ -74,6 +77,7 @@ function owner(overrides = {}) {
     viewerContainer: { current: null }, measureLabelRef: { current: null }, minimapContainer: { current: null },
     _t: key => key, _owned: (source, values) => source + (values ? JSON.stringify(values) : ''),
     setState(patch) { const result = typeof patch === 'function' ? patch(this.state) : patch; events.push(['state', result]); Object.assign(this.state, result); },
+    lassoSelections: { outline: (_, polygon) => ({polygon}) },
     _nearbyDiscovery: { flush: () => events.push(['flush']) }
   };
   for (const name of ['highlightNearbyPin', 'revealDetectionTools', 'refreshNearbyAfterPause', 'selectNearbyImage', '_handleSelectAlternateImage', 'fetchAlternateImages', 'toggleFullscreen', 'copyImageCoordinates', 'cancelNearestFrameSelection', 'handleLassoStart', 'handleLassoMove', 'handleLassoEnd', 'handleLassoCancel']) w[name] = (...args) => events.push([name, ...args]);
@@ -95,7 +99,7 @@ function compare(section, overrides, setup, image) {
   if (section === 'surface') {
     const feedback = tree => nodes(tree, n => n.type === 'ImageryLoading')[0].props;
     assert.deepEqual(normalize(feedback(current)), { ...normalize(feedback(previous)), selectionKey: '4/7' });
-    assert.equal(find(n=>n.props?.className==='initial-state-card').length, Number(!state.imageId && !state.isLoading && !state.noImageMessageVisible));
+    assert.equal(find(n=>n.props?.className==='mx-opening').length, Number(!state.imageId && !state.isLoading && !state.coverageFrameResolving && !state.noImageMessageVisible));
     if (state.isLassoMode) {
       assert.equal(find(n=>n.type==='polygon')[0].props.points, '1,2 3,4');
       const svg = find(n=>n.type==='svg')[0];
@@ -112,11 +116,12 @@ function compare(section, overrides, setup, image) {
     assert.equal(viewport.length,1);
     assert.equal(viewport[0].props.children.length,0);
     observations.length=0;
+    current.props.ref.current='mounted';
     const cleanup=layout();
     cleanup?.();
     assert.deepEqual(observations,state.showMinimap && state.minimapExpanded ? ['mounted','disposed'] : []);
   } else {
-    const panels=find(n=>n.props?.role==='tabpanel');
+    const panels=find(n=>n.props?.role===(state.selectedFeatureMetadata?'tabpanel':'group') && 'aria-busy' in n.props);
     assert.deepEqual(panels.map(n=>n.props['aria-busy']),[!!state.nearbyLoading,state.isFetchingAlternates]);
     const tabs=find(n=>n.props?.role==='tab');
     const nearbyActive=state.imageTrayTab!=='object';
@@ -125,13 +130,13 @@ function compare(section, overrides, setup, image) {
       assert.deepEqual(tabs.map(n=>n.props.tabIndex),nearbyActive?[0,-1]:[-1,0]);
     }
     assert.equal(find(n=>n.props?.role==='alert').length,Number(!!state.alternateImagesError));
-    const cards=find(n=>n.props?.className==='mapillary-nearby-card');
+    const cards=find(n=>n.props?.className?.split(' ').includes('mapillary-nearby-card'));
     assert.equal(cards.length,state.nearbyImages.length);
     for(const [i,card] of cards.entries()) {
       assert.equal(card.type,'button');
       const img=state.nearbyImages[i];
       assert.equal(card.props['aria-current'],img.id===(b.w._nearbySelectedId||state.imageId)?'true':undefined);
-      const date=new Intl.DateTimeFormat(b.w._runtimeLocale.formatLocale,{year:'numeric',month:'short'}).format(img.captured_at);
+      const date=new Intl.DateTimeFormat(b.w._runtimeLocale.formatLocale,{year:'numeric',month:'short',day:'numeric'}).format(img.captured_at);
       assert.ok(card.props['aria-label'].includes(date));
     }
     assert.equal(find(n=>n.props?.['aria-label']?.startsWith('Open associated image')).length,state.alternateImages.length);
@@ -156,9 +161,9 @@ test('tray actions preserve callback arguments and order', () => {
   const run = (tree, w) => {
     nodes(tree, n => n.props?.role === 'tab')[1].props.onClick();
     nodes(tree, n => n.props?.title === 'appNearbySearchMoreHint' || n.props?.title === w._owned('Search a larger sample and show the nearest 20 captures'))[0].props.onClick();
-    const panel = nodes(tree, n => n.props?.['aria-label'] === 'appNearbyImages')[0];
+    const panel = nodes(tree, n => n.props?.['aria-label'] === 'appNearbyImages' || n.props?.id==='tray-test-panel-nearby')[0];
     for (const pointerType of ['touch', 'mouse', 'pen']) { panel.props.onPointerEnter({ pointerType }); assert.equal(w._nearbyPointerInside, pointerType !== 'touch'); panel.props.onPointerLeave(); assert.equal(w._nearbyPointerInside, false); }
-    const card = nodes(tree, n => n.props?.className === 'mapillary-nearby-card' || n.type === 'div' && !!n.props?.onClick)[0]; const event = { currentTarget: { style: {} } };
+    const card = nodes(tree, n => n.props?.className?.split(' ').includes('mapillary-nearby-card') || n.type === 'div' && !!n.props?.onClick)[0]; const event = { currentTarget: { style: {} } };
     card.props.onMouseEnter(event); if(tree===previous) assert.equal(event.currentTarget.style.transform, 'scale(1.04)'); card.props.onMouseLeave(event); card.props.onClick();
     nodes(tree, n => n.props?.['aria-label']?.startsWith('Open associated image'))[0].props.onClick();
     const retry = nodes(tree, n => n.type === 'button' && n.props?.children.includes('appRetry'))[0]; retry.props.onClick();
@@ -184,9 +189,56 @@ test('fullscreen controls retain coordinates, toggles and SDK-owned minimap node
   }
   assert.deepEqual(b.events, a.events);
 });
-test('presentation allows only the fullscreen layout observer and no requests or timers', () => {
-  for (const file of ['src/components/ViewerSurface.tsx', 'src/components/FullscreenViewer.tsx', 'src/features/imagery/ImageTray.tsx']) {
-    const source = fs.readFileSync(root + '/' + file, 'utf8'); assert(!/\b(?:fetch|setTimeout|setInterval|useEffect|createPortal)\s*\(/.test(source)); assert.equal((source.match(/useLayoutEffect\(/g)||[]).length, file.endsWith('FullscreenViewer.tsx')?1:0); assert(!/style=\{\{/.test(source));
+test('viewer effects stay bounded and presentation owns no requests, timers or portals', () => {
+  for (const [file, passive, layoutCount, inlineStyles] of [
+    ['src/components/ViewerSurface.tsx',1,0,7],
+    ['src/components/FullscreenViewer.tsx',0,1,0],
+    ['src/features/imagery/ImageTray.tsx',2,1,2]
+  ]) {
+    const source = fs.readFileSync(root + '/' + file, 'utf8');
+    assert(!/\b(?:fetch|setTimeout|setInterval|createPortal)\s*\(/.test(source),file);
+    assert.equal((source.match(/useEffect\(/g)||[]).length,passive,file);
+    assert.equal((source.match(/useLayoutEffect\(/g)||[]).length,layoutCount,file);
+    assert((source.match(/style=\{\{/g)||[]).length <= inlineStyles,file);
+  }
+});
+
+test('tray only updates edge controls on transitions and releases scroll and resize subscriptions', () => {
+  const original = {...hooks}, observer = global.ResizeObserver;
+  const effects = [], writes = [], listeners = new Set();
+  let observed;
+  const row = {scrollLeft:0,scrollWidth:1200,clientWidth:200,
+    addEventListener(name,fn){assert.equal(name,'scroll');listeners.add(fn)},
+    removeEventListener(name,fn){assert.equal(name,'scroll');assert(listeners.delete(fn))}
+  };
+  try {
+    global.ResizeObserver = class {
+      observe(node){observed=node}
+      disconnect(){observed=null}
+    };
+    hooks.useEffect = fn => effects.push(fn);
+    hooks.useState = value => [value, next => writes.push(next)];
+    const tree = evaluate(adapters.imageTray,owner({nearbyImages:[nearby,{...nearby,id:'second'}]}).w);
+    nodes(tree,n=>n.props?.id==='tray-test-panel-nearby')[0].props.ref.current=row;
+    for (let cycle=0;cycle<10;cycle++) {
+      row.scrollLeft=0;
+      writes.length=0;
+      const cleanup=effects[0]();
+      assert.equal(observed,row);
+      assert.equal(listeners.size,1);
+      for(let pixel=1;pixel<=1000;pixel++){
+        row.scrollLeft=pixel;
+        for(const sync of listeners) sync();
+      }
+      assert.deepEqual(writes,[2,3,1]);
+      cleanup();
+      assert.equal(listeners.size,0);
+      assert.equal(observed,null);
+    }
+  } finally {
+    Object.assign(hooks,original);
+    if(observer===undefined) delete global.ResizeObserver;
+    else global.ResizeObserver=observer;
   }
 });
 

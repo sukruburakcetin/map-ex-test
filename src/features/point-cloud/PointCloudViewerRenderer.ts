@@ -13,10 +13,13 @@ export interface PointCloudAppearance {
 }
 /** Live inputs are read when colors change; no Widget or React state is retained. */
 export interface PointCloudRendererDependencies {
+  makePass?():import('./edlPostProcess').EnhancedPass | undefined;
+  redraw?():void;
   readAppearance(): PointCloudAppearance;
   readResident?(): {points: readonly PointCloudPoint[]; originalIndex(index:number):number} | undefined;
   readDisplay?(): import('./pointCloudMapPolicy').CloudDisplay;
   projectionChanged?():void;
+  cameraHeightChanged?(eye:number,east:number,north:number,reference:PointCloudReference):void;
   readPixelRatio(): number;
   readOpaquePass(): number;
   groundHeightMeters: number;
@@ -79,7 +82,7 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
   updateHighlightBuffer(): void;
   updatePinnedBuffer(): void;
 }
-type PhotoOffset = { readonly source: number; readonly shift: number };
+type PhotoOffset = { readonly source: number; readonly shift: number; readonly east?: number; readonly north?: number; readonly matchedPose?: boolean };
 export interface PointCloudProjection {
   readonly offset?: PhotoOffset;
   readonly heightMask?: (alt: number) => boolean;
@@ -123,7 +126,7 @@ export class PointCloudViewerRenderer {
     const window2=assist?.preview ? Math.max(limit,18*18) : limit;
     for (let index=0;index<r._points.length;index++) {
       const i=(r._photoIndices?.[index] ?? index)*3;
-      const a=xyz[i], b=xyz[i+1], c=xyz[i+2]+r._modelMatrix[14];
+      const a=xyz[i]+r._modelMatrix[12], b=xyz[i+1]+r._modelMatrix[13], c=xyz[i+2]+r._modelMatrix[14];
       const w=m[3]*a+m[7]*b+m[11]*c+m[15];
       if (w<=0) continue;
       const dx=((m[0]*a+m[4]*b+m[8]*c+m[12])/w+1)*width/2-x;
@@ -193,6 +196,7 @@ export class PointCloudViewerRenderer {
     r._focus = undefined;
     r._excluded = undefined;
     r._offset = undefined;
+    r._modelMatrix[12]=r._modelMatrix[13]=0;
     r._firstFrame = () => queueMicrotask(() => {
       if (this.active && this.renderer === r && this.ready) firstFrame();
     });
@@ -243,10 +247,17 @@ export class PointCloudViewerRenderer {
     const r = this.renderer;
     if (!this.ready || !r?._currentReference || r._photoSource !== undefined) return false;
     if (offset && (!Number.isInteger(offset.source) || offset.source < 0 ||
-        !Number.isFinite(offset.shift) || offset.shift < -30 || offset.shift > -1)) return false;
-    if (r._offset?.source === offset?.source && r._offset?.shift === offset?.shift) return true;
+        !Number.isFinite(offset.shift) || Math.abs(offset.shift) > (offset.matchedPose ? 9010 : 30))) return false;
+    const east=offset?.east ?? 0, north=offset?.north ?? 0;
+    if (!Number.isFinite(east) || !Number.isFinite(north) || Math.hypot(east,north)>10) return false;
+    const previous=r._offset;
+    if (previous?.source === offset?.source && previous?.shift === offset?.shift &&
+        previous?.east === offset?.east && previous?.north === offset?.north) return true;
     r._offset = offset;
-    r.onReference(this.viewer, r._currentReference);
+    r._modelMatrix[12]=east;
+    r._modelMatrix[13]=north;
+    if ((previous?.shift ?? 0)!==(offset?.shift ?? 0)) r.onReference(this.viewer, r._currentReference);
+    else this.dependencies.projectionChanged?.();
     return true;
   }
 
@@ -423,6 +434,7 @@ export class PointCloudViewerRenderer {
    * Geometry conversion is injected so the same Mapillary SDK function is used.
    */
   private createRenderer(points: PointCloudPoint[]): PointCloudRendererState {
+    let enhanced:import('./edlPostProcess').EnhancedPass|undefined;
     const vsSource = `
             attribute vec3 aPosition;
             attribute vec4 aColor;
@@ -436,7 +448,8 @@ export class PointCloudViewerRenderer {
             varying float vAlpha;
 
             void main(void) {
-                gl_Position = uProjectionMatrix * uViewMatrix * uModelMatrix * vec4(aPosition, 1.0);
+                vec4 cameraPosition = uViewMatrix * uModelMatrix * vec4(aPosition, 1.0);
+                gl_Position = uProjectionMatrix * cameraPosition;
                 if (uIsHighlightDraw > 2.5) {
                     gl_PointSize = uIsHighlightDraw - 3.0;
                     vIsHighlight = -2.0;
@@ -448,7 +461,7 @@ export class PointCloudViewerRenderer {
                     if (uIsHighlightDraw > 1.5) gl_PointSize = 20.0 * uPixelRatio;
                     vIsHighlight = uIsHighlightDraw;
                 } else {
-                    gl_PointSize = 1.0 * uPixelRatio;
+                    gl_PointSize = mix(1.65, 1.0, smoothstep(3.0, 32.0, length(cameraPosition.xyz))) * uPixelRatio;
                     vIsHighlight = 0.0;
                 }
                 vColor = aColor.rgb / 255.0;
@@ -676,13 +689,14 @@ export class PointCloudViewerRenderer {
         previousFilters=filters;
         activeFilter = filter;
         // Match the stored scene attribute exactly, independently of photo camera correction.
-        if (filterChanged) this._heightMask = range ? (alt: number) => {
+        const limit = dependencies.groundHeightMeters || 1.5;
+        if (filterChanged) this._heightMask = range || isGroundMode ? (alt: number) => {
+          if (isGroundMode && alt-base+nudgeZ >= limit) return true;
+          if (!range) return false;
           const height = Number((alt - base + nudgeZ).toFixed(2));
           return (range[0] != null && height < range[0]) || (range[1] != null && height > range[1]);
         } : undefined;
 
-        // Fallback to 1.5m to ensure it never fails
-        const limit = dependencies.groundHeightMeters || 1.5;
 
         // The shader divides by 255. Keep integer channels unnormalized and
         // promote once if a custom palette or source needs fractional values.
@@ -698,7 +712,7 @@ export class PointCloudViewerRenderer {
           const masked=this._focus && !this._focus.has(p);
           const preview=masked && this._previewHidden;
           const hidden = this._heightMask?.(p.alt) || this._excluded?.has(p.sourceCluster ?? -1) || (masked && !preview) || this._photoSource !== undefined && p.sourceCluster !== this._photoSource;
-          const a = hidden || (isGroundMode && relH >= limit) ? 0 : 255;
+          const a = hidden ? 0 : 255;
 
           let r: number, g: number, b: number;
           if (preview) { r=255; g=51; b=153; }
@@ -922,6 +936,8 @@ export class PointCloudViewerRenderer {
       onRemove(viewer: unknown, context: PointCloudGL) {
         const gl = context;
         if (this._gl!==context) return;
+        enhanced?.dispose();
+        enhanced=undefined;
         if (selectedBuffer) gl.deleteBuffer(selectedBuffer);
         selectedBuffer=null;
         dirtySelection=true;
@@ -961,6 +977,12 @@ export class PointCloudViewerRenderer {
         if (moved) this._lastViewMatrix = new Float32Array(viewMatrix);
         if (zoomed) this._lastProjMatrix = new Float32Array(projectionMatrix);
         if (moved || zoomed) dependencies.projectionChanged?.();
+        if (this._currentReference && dependencies.cameraHeightChanged && this._vertexCount) {
+          const v = viewMatrix;
+          const eye = this._currentReference.alt - (v[8]*v[12]+v[9]*v[13]+v[10]*v[14]);
+          if (Number.isFinite(eye)) dependencies.cameraHeightChanged(eye,
+            -(v[0]*v[12]+v[1]*v[13]+v[2]*v[14]),-(v[4]*v[12]+v[5]*v[13]+v[6]*v[14]),this._currentReference);
+        }
         if (this._firstFrame && this._vertexCount) {
           const run = this._firstFrame;
           this._firstFrame = undefined;
@@ -1009,7 +1031,19 @@ export class PointCloudViewerRenderer {
           withElements(gl,()=>gl.drawElements(gl.POINTS,ids.length,
             ids instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,0));
         };
-        if (opacity < 1) {
+        if (!display?.enhancedMode && enhanced) { enhanced.dispose(); enhanced=undefined; }
+        if (display?.enhancedMode && !this._previewHidden && !enhanced) enhanced=dependencies.makePass?.();
+        const appearance=enhanced && dependencies.readAppearance();
+        const handled=!this._previewHidden && display?.enhancedMode && enhanced?.render(gl,{
+          display,draw:drawPoints,redraw:()=>dependencies.redraw?.(),
+          position:this._positionBuffer,mask:this._colorBuffer,bytes:byteColors,
+          projection:projectionMatrix,view:viewMatrix,model:this._modelMatrix,
+          diameter:this._pixelRatio*size,opacity,rows:full ?? this._points,
+          floor:(appearance?.baseAltitude ?? 0)-(appearance?.nudgeZ ?? 0)
+        });
+        if (handled) {
+          // Continue through the original selection and marker passes below.
+        } else if (opacity < 1) {
           // The SDK shares this context. Restore its blend settings before drawing markers.
           const enabled = gl.isEnabled(gl.BLEND);
           const color = gl.getParameter(gl.BLEND_COLOR);

@@ -126,6 +126,7 @@ export interface Config {
   hideLegend?: boolean;
   /** Opt-in controls; missing values are disabled for existing saved apps too. */
   enableNerfSite?: boolean;
+  allowUserNerfChoice?: boolean;
   nerfSiteTitle?: string;
   nerfSiteLatitude?: string;
   nerfSiteLongitude?: string;

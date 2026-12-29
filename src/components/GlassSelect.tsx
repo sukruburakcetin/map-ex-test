@@ -75,12 +75,28 @@ export class GlassSelect extends React.PureComponent<
     };
 
     componentDidMount() {
+        if (this.state.open) this.attachMenuListeners();
+    }
+
+    componentDidUpdate(previous: GlassSelectProps, state: { open: boolean }) {
+        if (state.open === this.state.open && previous.floatingMenu === this.props.floatingMenu) return;
+        if (state.open) this.detachMenuListeners();
+        if (!this.state.open) return;
+        this.attachMenuListeners();
+    }
+
+    private attachMenuListeners() {
         document.addEventListener("mousedown", this.handleOutsideClick);
+        if (!this.props.floatingMenu) return;
         document.addEventListener("scroll", this.closeFloatingMenu, true);
         window.addEventListener("resize", this.closeFloatingMenu);
     }
 
     componentWillUnmount() {
+        this.detachMenuListeners();
+    }
+
+    private detachMenuListeners() {
         document.removeEventListener("mousedown", this.handleOutsideClick);
         document.removeEventListener("scroll", this.closeFloatingMenu, true);
         window.removeEventListener("resize", this.closeFloatingMenu);
