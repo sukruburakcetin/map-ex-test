@@ -7,14 +7,20 @@ layout(location=1) in vec4 photoMask;
 layout(location=2) in vec4 metrics;
 layout(location=3) in vec3 cutoff;
 layout(location=4) in vec4 sampleData;
+layout(location=7) in float a_confidence;
 uniform mat4 projection, view, model;
 uniform vec3 limits;
 uniform vec4 filters;
 uniform float diameter, u_transitionProgress;
 uniform bool scene;
+uniform bool photoRim;
 uniform float u_fovActive,u_fovCosHalf,u_fovMaxDist;
 uniform vec3 u_fovOrigin,u_fovDir,u_fovEast,u_fovNorth,u_fovUp;
 uniform bool u_isolate;
+uniform float u_tomoActive,u_tomoOffset,u_tomoHalfWidth,u_tomoGhostOutside;
+uniform vec2 u_tomoOrigin,u_tomoDir;
+uniform vec3 u_tomoEast,u_tomoNorth;
+uniform float u_tomoOriginZ;
 uniform int u_prevColorMode, u_colorMode;
 uniform float u_scanActive,u_scanRadius,u_scanRiseWindow,u_scanMaxRadius,u_readyRadius;
 uniform vec3 u_scanOrigin,u_scanEast,u_scanNorth,u_scanUp;
@@ -34,6 +40,11 @@ vec3 viridis(float t) {
   return clamp((b+0.5*f*((c-a)+f*((2.*a-5.*b+4.*c-d)+f*(3.*(b-c)+d-a))))/255.,0.,1.);
 }
 vec3 palette(int mode,vec3 rgb,float h) {
+  if(mode==5){
+    vec3 low=vec3(236.,53.,78.),mid=vec3(240.,158.,12.),high=vec3(0.,147.,132.);
+    vec3 warm=mix(low,mid,smoothstep(.20,.30,a_confidence));
+    return mix(warm,high,smoothstep(.60,.70,a_confidence))/255.;
+  }
   if(mode==3) return viridis((h+.5)/15.5);
   if(mode==4)return turbo(clamp(h/15.,0.,1.));
   if(mode==2)return semantic(int(a_classId),rgb);
@@ -60,6 +71,21 @@ void main(){
       *(1.-smoothstep(.85*u_fovMaxDist,u_fovMaxDist,distanceM));
     if(!u_isolate)pointAlpha*=mix(.18,1.,weight);
   }
+  float face=0.;
+  bool ghost=false;
+  if(u_tomoActive>.5){
+    // Convert the relative render position to local metres before projecting.
+    vec3 delta=position-vec3(u_tomoOrigin,u_tomoOriginZ);
+    vec2 local=vec2(dot(delta,u_tomoEast),dot(delta,u_tomoNorth));
+    float dist=abs(dot(local,u_tomoDir)-u_tomoOffset);
+    if(dist>u_tomoHalfWidth){
+      if(u_tomoGhostOutside<=0.){
+        gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=0.;v_scanAlpha=0.;return;
+      }
+      ghost=true;
+      pointAlpha*=u_tomoGhostOutside;
+    }else face=1.-smoothstep(0.,.24,u_tomoHalfWidth-dist);
+  }
   vec3 pos=position;
   if(u_scanActive>.5){
     vec3 delta=pos-u_scanOrigin;
@@ -78,10 +104,14 @@ void main(){
   vec4 eye=view*model*vec4(pos,1.);
   gl_Position=projection*eye;
   widthPx=scene ? diameter : max(1.5,diameter*mix(1.65,1.,smoothstep(3.,32.,length(eye.xyz))));
+  // Add the rim outside the original color core, in framebuffer pixels.
+  if(photoRim)widthPx+=2.;
   gl_PointSize=widthPx;
   vec3 rgb=sampleData.rgb/255.;
   float h=classified ? a_hag : 0.;
   tint=mix(palette(u_prevColorMode,rgb,h),palette(u_colorMode,rgb,h),u_transitionProgress);
+  if(ghost){tint=vec3(.54,.58,.60);v_scanGlow=0.;}
+  else if(face>0.)tint=mix(tint,vec3(.52,1.,1.),.78*face);
 }`;
 
 export const splatFragment = `#version 300 es
@@ -90,6 +120,7 @@ flat in float v_scanAlpha,v_scanGlow;
 flat in vec3 tint;
 flat in float pointAlpha;
 flat in float widthPx;
+uniform bool photoRim;
 out vec4 pixel;
 void main(){
   if(v_scanAlpha<=.01)discard;
@@ -97,7 +128,13 @@ void main(){
   if(r>=.5) discard;
   float coverage=1.-smoothstep(max(.12,.5-.85/widthPx),.5,r);
   if(coverage<.035) discard;
-  pixel=vec4(mix(tint,vec3(.05,.96,.80),v_scanGlow),coverage*pointAlpha*v_scanAlpha);
+  vec3 rgb=mix(tint,vec3(.05,.96,.80),v_scanGlow);
+  if(photoRim){
+    float edge=1.-smoothstep(.55,1.45,(.5-r)*widthPx);
+    vec3 ink=dot(rgb,vec3(.2126,.7152,.0722))>.48 ? vec3(.035,.06,.09) : vec3(.94,.98,1.);
+    rgb=mix(rgb,ink,edge*.76);
+  }
+  pixel=vec4(rgb,coverage*pointAlpha*v_scanAlpha);
 }`;
 
 export const quadVertex = `#version 300 es
@@ -114,6 +151,7 @@ uniform vec4 depthTerms;
 uniform float u_edlStrength, u_edlRadius, opacity;
 out vec4 pixel;
 uniform bool reverseZ;
+uniform float photoShade;
 // Distance from the depth clear value. Keep hardware depth for host compositing.
 float farGap(float depth){ return reverseZ ? depth : 1.-depth; }
 bool emptySample(float alpha,float depth){
@@ -128,11 +166,16 @@ float logDepth(float depth){
   return log2(max(eye,.001));
 }
 void main(){
+  if(photoShade>0.){
+    gl_FragDepth=0.;
+    pixel=vec4(0.,0.,0.,photoShade);
+    return;
+  }
   ivec2 p=ivec2(gl_FragCoord.xy-viewportOrigin);
   vec4 c=texelFetch(cloudColor,p,0);
   float depth=texelFetch(cloudDepth,p,0).r;
   if(emptySample(c.a,depth)) discard;
-  float response=0.;
+  float response=0.,peak=0.;
   if(u_edlStrength>0.){
     float center=logDepth(depth);
     ivec2 extent=textureSize(cloudDepth,0);
@@ -145,11 +188,15 @@ void main(){
       if(a<.01) continue;
       float neighbor=texelFetch(cloudDepth,q,0).r;
       if(emptySample(a,neighbor) || farGap(neighbor)<=farGap(depth)) continue;
-      response+=a*clamp(center-logDepth(neighbor),0.,.5);
+      float delta=clamp(center-logDepth(neighbor),0.,.5);
+      // Lift small depth steps while bounding the effect of a single outlier.
+      float weight=a*min(.5,delta*3.);
+      peak=max(peak,weight);
+      response+=weight;
     }
   }
   gl_FragDepth=mix(depthRange.x,depthRange.y,depth);
-  float shade=clamp(exp(-u_edlStrength*response/8.),.35,1.);
+  float shade=clamp(exp(-u_edlStrength*mix(response/8.,peak,.4)),.35,1.);
   // FBO stores straight RGB. Apply coverage once, after lighting.
   float alpha=c.a*opacity;
   pixel=vec4(c.rgb*shade*alpha,alpha);

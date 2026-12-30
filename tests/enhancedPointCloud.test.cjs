@@ -31,8 +31,8 @@ test('legacy and WebGL1 bypass the pass',()=>{
   assert.equal(pass.render({},{display:{}}),false)
 })
 test('isolated depth, restored bindings, reuse, resize, transitions and disposal',()=>{
-  const {gl,f,calls,viewport,counts}=fixture(),pass=createEnhancedPass({subscribe:(_,__,done)=>{done({classIds:new Uint8Array(2),hag:new Float32Array(2)});return ()=>{}}})
-  let bytes=0;gl.getBufferParameter=()=>[8,2,8][bytes++]
+  const {gl,f,calls,viewport,counts}=fixture(),pass=createEnhancedPass({subscribe:(_,__,done)=>{done({classIds:new Uint8Array(2),hag:new Float32Array(2),confidence:new Uint8Array([0,255])});return ()=>{}}})
+  let bytes=0;gl.getBufferParameter=()=>[8,2,8,2][bytes++]
   assert.ok(pass.render(gl,f))
   assert.deepEqual(calls('depthMask').slice(0,2),[['depthMask',true],['depthMask',false]])
   assert.equal(calls('bindFramebuffer').at(-1)[2],'scene')
@@ -47,7 +47,12 @@ test('isolated depth, restored bindings, reuse, resize, transitions and disposal
   viewport[2]++
   assert.ok(pass.render(gl,f))
   assert.equal(calls('texImage2D').length,4)
-  assert.equal(calls('bufferData').length,3)
+  assert.equal(calls('bufferData').length,4)
+  assert.deepEqual(calls('vertexAttribPointer').filter(a=>a[1]===7).at(-1).slice(1),[7,1,'UNSIGNED_BYTE',true,0,0])
+  f.display.enhancedMode=5
+  assert.ok(pass.render(gl,f))
+  assert.equal(calls('bufferData').length,4)
+  assert.deepEqual([...calls('bufferData').at(-1)[2]],[0,255])
   pass.dispose()
   assert.equal(calls('deleteTexture').length,2)
 })
@@ -94,10 +99,10 @@ test('worker finds ground, object, tree, structure and isolated sky, including s
     assert.equal(result.hag[2],1)
   }
 })
-test('inline source has no imports and transfers both outputs',()=>{
+test('inline source has no imports and transfers all three outputs',()=>{
   const self={postMessage:(data,buffers)=>{
     assert.equal(data.classIds[0],1)
-    assert.deepEqual(buffers,[data.classIds.buffer,data.hag.buffer])
+    assert.deepEqual(buffers,[data.classIds.buffer,data.hag.buffer,data.confidence.buffer])
   }}
   new Function('self',semanticSource())(self)
   self.onmessage({data:{positions:new Float32Array(3),colors:new Uint8Array(3)}})
@@ -111,15 +116,15 @@ test('one worker serves both point orders and terminates on completion or dispos
     terminate(){closed++}
     postMessage(data,buffers){
       assert.equal(buffers.length,3)
-      if(workers===1)this.onmessage({data:classifyCloud(data)})
+      if(workers===1)this.onmessage({data:{...classifyCloud(data),confidence:new Uint8Array([27,213])}})
     }
   }
   const c=new SemanticController(()=>[],()=>10)
   const sample=rows.map((p,i)=>({...p,lon:0,lat:0,alt:10+2*i}))
   try{
     const values=await Promise.all([undefined,new Uint32Array([1,0])].map(indices=>
-      new Promise(resolve=>c.subscribe(sample,indices,result=>resolve([...result.hag])))))
-    assert.deepEqual(values,[[0,2],[2,0]])
+      new Promise(resolve=>c.subscribe(sample,indices,result=>resolve([...result.hag,...result.confidence])))))
+    assert.deepEqual(values,[[0,2,27,213],[2,0,213,27]])
     assert.equal(workers,1);assert.equal(closed,1)
     c.subscribe([...sample],undefined,()=>assert.fail())
     await new Promise(r=>setTimeout(r,15))
@@ -178,4 +183,119 @@ test('beam shares the scene pose, writes no depth and adds no uploads or redraw 
  f.metrics={};pose=undefined;assert.ok(pass.render(gl,f));assert.equal(writes.length,n+2)
  f.display.enhancedMode=0;assert.equal(pass.render(gl,f),false);assert.equal(writes.length,n+2)
  pass.dispose();assert.equal(calls('deleteProgram').length,3)
+})
+test('confidence rewards distributed support and agrees across dense and sparse voxel tables',()=>{
+ const points=[]
+ for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(let z=-1;z<=1;z++)
+   for(let i=0;i<32;i++)points.push([x*2+.2,y*2+.2,z*2+.2])
+ const center=13*32,clump=points.length
+ for(let i=0;i<32;i++)points.push([12,0,0])
+ points.push([20,0,0],[20,0,35])
+ const run=rows=>classifyCloud({positions:new Float32Array(rows.flat()),colors:new Uint8Array(rows.length*3)})
+ const {confidence,classIds}=run(points)
+ assert.ok(confidence instanceof Uint8Array)
+ assert.equal(confidence.byteLength,points.length)
+ assert.equal(confidence[center],255)
+ assert.ok(confidence[clump]<confidence[center]/2)
+ assert.equal(confidence[clump+32],0)
+ assert.equal(classIds[clump+33],255)
+ assert.equal(confidence[clump+33],0)
+ for(const extent of [2000,900000]){
+   const sparse=run([...points,[extent,extent,0]])
+   assert.deepEqual(sparse.confidence.slice(0,points.length),confidence)
+   assert.deepEqual(sparse.classIds.slice(0,points.length),classIds)
+ }
+})
+test('tomography updates uniforms without point uploads in both passes',()=>{
+ for(const scene of [false,true]){
+   const {gl,f,calls}=fixture()
+   gl.getUniformLocation=(_,key)=>key
+   if(scene)f.metrics={}
+   f.space=scene?{origin:[0,0,0]}:{reference:{}}
+   const tomo={active:true,offset:0,thickness:5,ghost:false,sample:()=>({
+     basis:{origin:[1,2,3],east:[1,0,0],north:[0,1,0]},dir:[1,0]})}
+   const pass=createEnhancedPass(undefined,undefined,undefined,undefined,tomo)
+   const last=k=>calls('uniform1f').filter(v=>v[1]===k).at(-1)[2]
+   assert.ok(pass.render(gl,f));const uploads=calls('bufferData').length
+   assert.equal(last('u_tomoActive'),1);assert.equal(last('u_tomoHalfWidth'),2.5)
+   tomo.offset=-7;tomo.ghost=true
+   assert.ok(pass.render(gl,f));assert.equal(last('u_tomoOffset'),-7)
+   assert.equal(last('u_tomoGhostOutside'),.08)
+   tomo.active=false;assert.ok(pass.render(gl,f));assert.equal(last('u_tomoActive'),0)
+   assert.equal(calls('bufferData').length,uploads)
+   pass.dispose()
+ }
+})
+test('lighting sliders change scene uniforms without uploads and leave photo lighting off',()=>{
+  for(const scene of [true,false]){
+    const {gl,f,calls}=fixture(),pass=createEnhancedPass()
+    gl.getUniformLocation=(_,name)=>name
+    if(scene)f.metrics={}
+    else delete f.metrics
+    const last=k=>calls('uniform1f').filter(v=>v[1]===k).at(-1)[2]
+    f.display.enhancedMode=5
+    assert.ok(pass.render(gl,f))
+    const uploads=calls('bufferData').length
+    for(const [edlStrength,edlRadius] of [[0,1],[1.8,3],[4,5]]){
+      f.display={...f.display,edlStrength,edlRadius}
+      assert.ok(pass.render(gl,f))
+      assert.equal(last('u_edlStrength'),scene?edlStrength:0)
+      assert.equal(last('u_edlRadius'),edlRadius)
+      assert.equal(calls('bufferData').length,uploads)
+    }
+    pass.dispose()
+  }
+})
+test('widget forwards EDL edits directly and previews enabled scan policies after state commits',()=>{
+  const src=require('node:fs').readFileSync(require('node:path').join(__dirname,'../src/runtime/widget.tsx'),'utf8')
+  const file=ts.createSourceFile('widget.tsx',src,99,true,ts.ScriptKind.TSX)
+  const cls=file.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.text==='Widget')
+  const method=cls.members.find(n=>n.name?.getText(file)==='changeCloudDisplay')
+  const code=ts.transpile('class Host{'+method.getText(file)+'}',{module:1,target:7})
+  const saved=[],host=new Function('saveScanMode',code+';return new Host()')(v=>saved.push(v))
+  const previews=[],renders=[]
+  host.state={cloudDisplay:{enhancedMode:5,scanMode:'off'},pointCloudColorMode:'rgb'}
+  host.setState=(fn,done)=>{host.state={...host.state,...fn(host.state)};done()}
+  host.gpuSession={node:{refreshEnhancement:()=>renders.push(host.state.cloudDisplay)}}
+  host.cloudScan={cancel(){},replay:()=>previews.push(host.state.cloudDisplay.scanMode)}
+  let photoFrames=0
+  host.mapillaryViewer={triggerRerender:()=>photoFrames++}
+  host.changeCloudDisplay({photoContrast:true})
+  host.changeCloudDisplay({photoDim:55})
+  assert.equal(photoFrames,2)
+  assert.equal(renders.length,0)
+  host.changeCloudDisplay({edlRadius:4})
+  host.changeCloudDisplay({edlStrength:0})
+  assert.deepEqual(renders.map(v=>[v.edlRadius,v.edlStrength]),[[4,undefined],[4,0]])
+  host.applyCloudAppearance=host.redrawPhoto=()=>{}
+  for(const scanMode of ['load','auto','off'])host.changeCloudDisplay({scanMode})
+  assert.deepEqual(saved,['load','auto','off'])
+  assert.deepEqual(previews,['load','auto'])
+})
+test('photo contrast shades once before compositing, clamps and leaves scene rendering alone',()=>{
+  const {gl,f,calls}=fixture(),pass=createEnhancedPass()
+  gl.getUniformLocation=(_,name)=>name
+  const shade=()=>calls('uniform1f').filter(a=>a[1]==='photoShade').map(a=>a[2])
+  const rim=()=>calls('uniform1i').filter(a=>a[1]==='photoRim').at(-1)[2]
+  assert.ok(pass.render(gl,f))
+  assert.equal(rim(),0)
+  const uploads=calls('bufferData').length
+  f.display.photoContrast=true
+  assert.ok(pass.render(gl,f))
+  assert.deepEqual(shade(),[0,.25,0])
+  assert.equal(rim(),1)
+  f.display.photoDim=0
+  assert.ok(pass.render(gl,f))
+  assert.equal(rim(),1)
+  f.display.photoDim=95
+  assert.ok(pass.render(gl,f))
+  assert.deepEqual(shade().slice(-3),[0,.7,0])
+  assert.equal(calls('bufferData').length,uploads)
+  f.metrics={}
+  const draws=calls('drawArrays').length
+  assert.ok(pass.render(gl,f))
+  assert.equal(calls('drawArrays').length,draws+1)
+  assert.equal(rim(),0)
+  assert.equal(shade().at(-1),0)
+  pass.dispose()
 })

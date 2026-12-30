@@ -7,7 +7,8 @@ type Job={stop:()=>void;listeners:Set<(result:Classification)=>void>;result?:Cla
 export class SemanticController {
   generation=0;
   private jobs=new Map<Rows,Job>();
-  constructor(private path:()=>Path,private floor:()=>number){}
+  constructor(private path:()=>Path,private floor:()=>number,private ready?:()=>void){}
+  cached(rows:Rows){return this.jobs.get(rows)?.result;}
   dispose(){
     this.generation++;
     this.jobs.forEach(job=>{job.stop();job.listeners.clear();});
@@ -24,14 +25,14 @@ export class SemanticController {
     let timer:ReturnType<typeof setTimeout>|undefined;
     const deliver=(data:Classification)=>{
       if(!indices){receive(data);return;}
-      const classIds=new Uint8Array(indices.length),hag=new Float32Array(indices.length);
+      const classIds=new Uint8Array(indices.length),hag=new Float32Array(indices.length),confidence=new Uint8Array(indices.length);
       let i=0;
       const reorder=()=>{
         if(!current.listeners.has(deliver))return;
         const end=Math.min(indices.length,i+65536);
-        for(;i<end;i++){classIds[i]=data.classIds[indices[i]];hag[i]=data.hag[indices[i]];}
+        for(;i<end;i++){classIds[i]=data.classIds[indices[i]];hag[i]=data.hag[indices[i]];confidence[i]=data.confidence[indices[i]];}
         if(i<indices.length)timer=setTimeout(reorder,0);
-        else receive({classIds,hag});
+        else receive({classIds,hag,confidence});
       };
       timer=setTimeout(reorder,0);
     };
@@ -60,6 +61,7 @@ export class SemanticController {
           if(!worker)return;
           job.stop();job.result=data;
           job.listeners.forEach(listener=>listener(data));
+          this.ready?.();
         };
         const origin=rows[0],floor=this.floor(),path=this.path();
         const scale=111320*Math.cos(origin.lat*Math.PI/180);

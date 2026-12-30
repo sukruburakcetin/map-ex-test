@@ -291,6 +291,7 @@ export interface InfoBoxProps {
   changeCloudGpu?: (mode:'auto'|'layer'|'gpu')=>void;
   sampleCloudMotion?: (done:(report:string)=>void, hidden?:boolean) => () => void;
   frameCloud?: () => void;
+  tomography?:import('../features/point-cloud/tomography').Tomography;
   replayScan?: () => void;
   scanPaused?: boolean;
   pointCloudColorMode?: import('../features/point-cloud/pointCloudMapPolicy').CloudColor;

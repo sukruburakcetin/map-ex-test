@@ -193,6 +193,7 @@ import { NativeCoverageAlignmentDiagnostic } from '../features/coverage/NativeCo
 import { localGroundModel, localGroundColor, photoAnchorSample, filterPointCloudCorridor, pitchTransform, supportedPitch, inspectSourceOrientation, pointCloudCorridorBasis, preparePointCloudMapGeometry } from '../features/point-cloud/pointCloudGeometry';
 import { ScanReveal, readScanMode, saveScanMode } from '../features/point-cloud/scanReveal';
 import { SemanticController } from '../features/point-cloud/semanticController';
+import {Tomography} from '../features/point-cloud/tomography';
 import { createEnhancedPass } from '../features/point-cloud/edlPostProcess';
 import { ENABLE_ENHANCED_POINT_CLOUD, CLOUD_DEFAULT, cloudRoles, distanceColor, styledCloudRenderer, pointCloudMapRenderer } from '../features/point-cloud/pointCloudMapPolicy';
 import { LocalNoteCollection } from '../features/field-notes/LocalNoteCollection';
@@ -2241,6 +2242,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.clearPointCloudSceneFocus?.();
       this.highlightPointCloudMapSelection(null);
       this._pointCloudSequenceContext = null;
+      this.tomography?.reset();
       this.cloudScan?.reset();
       this.removeViewerPointCloudRenderer(); this._filteredPointCloudPoints = [];
     },
@@ -4196,6 +4198,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * Shared-view cleanup targets registered widget resources rather than unrelated map content.
    */
   private cleanupWidgetEnvironment(resetState: boolean = false, fullRemove: boolean = true) {
+    this.tomography?.reset();
     cleanupWidgetEnvironment(resetState, fullRemove, this.widgetTeardownHost());
     if (fullRemove) {
       this._explorerLayerControls?.clear();
@@ -10403,11 +10406,41 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   };
 
   private streamSwap=-Infinity;
+  private tomography?:Tomography;
+  private getTomography(){
+    return this.tomography ??= new Tomography(()=>{
+      const s=this.state,cloud=this._pointCloudAcquisition.result;
+      if(this._startupDisposed || !cloud || !s.cloudDisplay.enhancedMode ||
+         !s.pointCloudVisible || (s.cloudDisplay.target!=='photo' && !s.cloudGpu))return;
+      const image=s.imageId;
+      if(!image)return;
+      const frame=this._liveSequenceFrames.current;
+      const camera=frame && String(frame.id)===String(image) ? frame : cloud.mapImageLocation ?? cloud.computedImageLocation;
+      const map=cloud.mapImageLocation ?? cloud.computedImageLocation;
+      return {cloud,image,lon:camera.lon,lat:camera.lat,east:this._nudgeX,north:this._nudgeY,
+        shiftLon:cloud.computedImageLocation.lon-map.lon,shiftLat:cloud.computedImageLocation.lat-map.lat,
+        route:this._pointCloudSequenceContext?.imageId===image ? this._pointCloudSequenceContext.points : s.sequenceImages,
+        bearing:()=>this.getStreetBearing(),
+        summary:()=>{
+          const rows=this._filteredPointCloudPoints,session=this.gpuSession;
+          const direct=this.semanticController?.cached(rows);
+          const resident=!direct && session?.resident?.result===cloud ? session.node : undefined;
+          return {rows,display:s.cloudDisplay,classes:direct ?? (resident?this.semanticController?.cached(cloud.points):undefined),
+            index:resident?.originalIndex};
+        }};
+    },()=>{
+      if(this._startupDisposed)return;
+      const target=this.state.cloudDisplay.target;
+      if(target!=='photo')this.gpuSession?.node?.refreshEnhancement?.();
+      if(target!=='scene')this.mapillaryViewer?.triggerRerender?.();
+    });
+  }
+
   private cloudScan?:ScanReveal;
   private legacyScanCloud?:WeakSet<object>;
   private semanticController?:SemanticController;
   private enhancedCloudPass(){
-    this.semanticController ??= new SemanticController(()=>this.state.sequenceImages ?? [],()=>this._baseAlt-this._nudgeZ);
+    this.semanticController ??= new SemanticController(()=>this.state.sequenceImages ?? [],()=>this._baseAlt-this._nudgeZ,()=>this.tomography?.classificationReady());
     this.cloudScan ??= new ScanReveal(()=>{
       const result=this._pointCloudAcquisition.result,display=this.state.cloudDisplay;
       if(this._startupDisposed || !result || !display.enhancedMode ||
@@ -10434,7 +10467,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     });
     return createEnhancedPass(this.semanticController,this.cloudScan,()=>this.livePose,
       ()=>this.state.pointCloudFollowImages && !this._userPaused ?
-        {image:this.state.imageId,time:this.streamSwap}:undefined);
+        {image:this.state.imageId,time:this.streamSwap}:undefined,this.getTomography());
   }
 
   private enableLiveFocus = () => {
@@ -10472,6 +10505,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       const result=this._pointCloudAcquisition?.result;
       if(result)(this.legacyScanCloud ??= new WeakSet<object>()).add(result);
     }
+    if(patch.enhancedMode===0 || (patch.target && patch.target!=='photo' && !previous.cloudGpu))
+      this.tomography?.reset();
     if(patch.enhancedMode===0)this.cloudScan?.reset();
     if (patch.comparing !== undefined) {
       if (this.compareTimer !== undefined) clearTimeout(this.compareTimer);
@@ -10480,6 +10515,21 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       }, 3000) : undefined;
     }
     this.setState(prev => ({cloudDisplay:{...prev.cloudDisplay,...patch},pointCloudColorMode:color ?? prev.pointCloudColorMode}), () => {
+      if(!color && Object.keys(patch).length===1 && (patch.photoDim!==undefined || patch.photoContrast!==undefined)){
+        if(this.mapillaryViewer?.triggerRerender)this.mapillaryViewer.triggerRerender();
+        else this.mapillaryViewer?.resize?.();
+        applied?.();
+        return;
+      }
+      // Lighting edits only need the current scene buffers and new uniforms.
+      if(Object.keys(patch).length===1 && (patch.edlRadius!==undefined || patch.edlStrength!==undefined) && !color){
+        this.gpuSession?.node?.refreshEnhancement?.();
+        applied?.();
+        return;
+      }
+      if(patch.scanMode && patch.scanMode!=='off' && this.state.cloudDisplay.scanMode===patch.scanMode &&
+         previous.cloudDisplay.scanMode!==patch.scanMode && this.state.cloudDisplay.enhancedMode)
+        this.cloudScan?.replay();
       const recolor = previous.pointCloudColorMode !== this.state.pointCloudColorMode;
       if (recolor && this.state.pointCloudColorMode==='local' && !this.gpuSession && this._pointCloudMapLayer?.layer)
         this.renderPointCloudMapLayer(true,true);
@@ -13415,6 +13465,11 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   }
 
   componentDidUpdate(prevProps: AllWidgetProps<any>, prevState: State) {
+    if(this.tomography?.active && (!this.state.pointCloudVisible ||
+       (!this.state.cloudGpu && this.state.cloudDisplay.target!=='photo'))){
+      this.tomography.reset();
+      this.mapillaryViewer?.triggerRerender?.();
+    }
     if(prevState.cloudGpu && !this.state.cloudGpu && this.state.cloudDisplay?.liveFocus)
       this.changeCloudDisplay({liveFocus:false});
     if(prevState.imagePlaybackActive && !this.state.imagePlaybackActive)
@@ -13595,6 +13650,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    */
   componentWillUnmount() {
     this.poses?.clear();this.chase?.stop();
+    this.tomography?.reset();
     this.cloudScan?.reset();
     this.semanticController?.dispose();
     this.lassoJob?.abort?.(); this.lassoJob=undefined;
@@ -15800,6 +15856,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             changeCloudGpu={this.selectCloudRenderer}
             sampleCloudMotion={this.sampleCloudMotion}
             frameCloud={()=>this.frameCloud()}
+            tomography={this.getTomography?.()}
             replayScan={()=>this.cloudScan?.replay()}
             scanPaused={this._userPaused===false || !!(this.state.isMeasureMode || this.state.isLassoMode ||
               this.state.isSightMode || this.state.isViewshedMode || this.state.cloudInspection)}

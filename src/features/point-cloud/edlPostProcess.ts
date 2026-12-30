@@ -76,14 +76,15 @@ function save(g:GL){
 
 export function createEnhancedPass(controller?:import('./semanticController').SemanticController,scan?:import('./scanReveal').ScanReveal,
   readFocus?:()=>import('./livePhotoFocus').LivePose|undefined,
-  readSwap?:()=>{image:string|null|undefined;time:number}|undefined){
+  readSwap?:()=>{image:string|null|undefined;time:number}|undefined,
+  tomo?:import('./tomography').Tomography){
   let history:{color:WebGLTexture;depth:WebGLTexture}|undefined;
   let lastSwap=-Infinity,fadeStart=-Infinity,lastPhoto:string|null|undefined,lastRef:unknown;
   const matrices=new Float64Array(48);
   let basis:ReturnType<typeof scanBasis>,lastOrigin:Float64Array|undefined,lastLon=NaN,lastLat=NaN;
   let sweep=-1,readyRadius=0;
   let unsubscribe:(()=>void)|undefined, pending:import('./semanticWorker').Classification|undefined;
-  let labels:WebGLBuffer|null=null, heights:WebGLBuffer|null=null, ready=false;
+  let labels:WebGLBuffer|null=null, heights:WebGLBuffer|null=null, confidence:WebGLBuffer|null=null, ready=false;
   let gl:GL|undefined, failed=false;
   let points:WebGLProgram|null=null,quad:WebGLProgram|null=null,vao:WebGLVertexArrayObject|null=null;
   let beam:WebGLProgram|null=null,beamFailed=false;
@@ -100,7 +101,8 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
       lastRef=undefined;
       if(labels)gl.deleteBuffer(labels);
       if(heights)gl.deleteBuffer(heights);
-      labels=heights=null;
+      if(confidence)gl.deleteBuffer(confidence);
+      labels=heights=confidence=null;
       if(beam)gl.deleteProgram(beam);
       gl.deleteProgram(points);gl.deleteProgram(quad);gl.deleteFramebuffer(target);
       gl.deleteTexture(color);gl.deleteTexture(depth);gl.deleteVertexArray(vao);gl.deleteBuffer(extra);
@@ -133,13 +135,14 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
       let resize=w!==width||h!==height;
       // Only reuse pixels when the photo, ENU reference and all matrices
       // match. Moving cameras fade in fresh points, never a stale silhouette.
-      const stamp=readSwap?.(),nowMs=performance.now();
+      const stamp=tomo?.active ? undefined : readSwap?.(),nowMs=performance.now();
       const reference=f.space && 'reference' in f.space ? f.space.reference : undefined;
       const same=!!reference && lastPhoto===stamp?.image && lastRef===reference &&
         matrices.every((n,i)=>n===(i<16?f.view[i]:i<32?f.projection[i-16]:(f.model ?? identity)[i-32]));
       const begin=stamp && stamp.time!==lastSwap && nowMs-stamp.time<240 &&
         !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       if(stamp)lastSwap=stamp.time;
+      if(tomo?.active)fadeStart=-Infinity;
       if(begin)fadeStart=nowMs;
       const blend=Math.min(1,(nowMs-fadeStart)/160);
       if(history && (resize || begin || !same || blend>=1)){
@@ -174,9 +177,9 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
       g.depthFunc(reversed?g.GREATER:g.LESS);
       g.clearBufferfv(g.COLOR,0,[0,0,0,0]);g.clearBufferfv(g.DEPTH,0,[reversed?0:1]);
       g.bindVertexArray(vao);g.bindBuffer(g.ELEMENT_ARRAY_BUFFER,state.elements);
-      const attr=(i:number,b:WebGLBuffer|null|undefined,n:number,type:number)=>{
+      const attr=(i:number,b:WebGLBuffer|null|undefined,n:number,type:number,normalized=false)=>{
         if(!b){g.disableVertexAttribArray(i);return;}
-        g.bindBuffer(g.ARRAY_BUFFER,b);g.enableVertexAttribArray(i);g.vertexAttribPointer(i,n,type,false,0,0);
+        g.bindBuffer(g.ARRAY_BUFFER,b);g.enableVertexAttribArray(i);g.vertexAttribPointer(i,n,type,normalized,0,0);
       };
       attr(0,f.position,3,g.FLOAT);attr(1,f.mask,4,f.bytes?g.UNSIGNED_BYTE:g.FLOAT);
       attr(2,f.metrics,4,g.FLOAT);attr(3,f.clip,3,g.UNSIGNED_SHORT);attr(4,extra,4,g.UNSIGNED_BYTE);
@@ -191,15 +194,16 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
         unsubscribe=controller?.subscribe(rows,indices,data=>{pending=data;redraw();});
       }
       if(pending){
-        labels ??=g.createBuffer();heights ??=g.createBuffer();
-        if(!labels || !heights)throw Error('Semantic buffer allocation failed');
-        for(const [buffer,values] of [[labels,pending.classIds],[heights,pending.hag]] as const){
+        labels ??=g.createBuffer();heights ??=g.createBuffer();confidence ??=g.createBuffer();
+        if(!labels || !heights || !confidence)throw Error('Semantic buffer allocation failed');
+        for(const [buffer,values] of [[labels,pending.classIds],[heights,pending.hag],[confidence,pending.confidence]] as const){
           g.bindBuffer(g.ARRAY_BUFFER,buffer);g.bufferData(g.ARRAY_BUFFER,values,g.STATIC_DRAW);
           if(g.getBufferParameter(g.ARRAY_BUFFER,g.BUFFER_SIZE)!==values.byteLength)throw Error('Incomplete semantic upload');
         }
         pending=undefined;ready=true;
       }
       attr(5,ready?labels:null,1,g.UNSIGNED_BYTE);attr(6,ready?heights:null,1,g.FLOAT);
+      attr(7,ready?confidence:null,1,g.UNSIGNED_BYTE,true);
       g.useProgram(points);
       const pose=f.metrics && f.display.liveFocus ? readFocus?.() : undefined;
       if(pose && f.space && 'origin' in f.space){
@@ -222,6 +226,19 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
         }
       }
       g.uniform1f(uniform('u_fovActive'),pose && basis ? 1:0);
+      const slice=tomo?.active && f.space ? tomo.sample(f.space) : undefined;
+      g.uniform1f(uniform('u_tomoActive'),slice?1:0);
+      if(slice && tomo){
+        const {origin,east,north}=slice.basis;
+        g.uniform2f(uniform('u_tomoOrigin'),origin[0],origin[1]);
+        g.uniform1f(uniform('u_tomoOriginZ'),origin[2]);
+        g.uniform3fv(uniform('u_tomoEast'),east);
+        g.uniform3fv(uniform('u_tomoNorth'),north);
+        g.uniform2fv(uniform('u_tomoDir'),slice.dir);
+        g.uniform1f(uniform('u_tomoOffset'),tomo.offset);
+        g.uniform1f(uniform('u_tomoHalfWidth'),tomo.thickness*.5);
+        g.uniform1f(uniform('u_tomoGhostOutside'),tomo.ghost ? .08 : 0);
+      }
       const wave=scan && f.space ? scan.sample(f.space) : undefined;
       g.uniform1f(uniform('u_scanActive'),wave?1:0);
       if(wave){
@@ -245,6 +262,8 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
       g.uniformMatrix4fv(uniform('projection'),false,f.projection);
       g.uniformMatrix4fv(uniform('view'),false,f.view);
       g.uniformMatrix4fv(uniform('model'),false,f.model ?? identity);
+      const contrast=!f.metrics && f.display.target!=='scene' && !f.display.comparing && !!f.display.photoContrast;
+      g.uniform1i(uniform('photoRim'),Number(contrast));
       g.uniform1f(uniform('diameter'),f.diameter);
       g.uniform1i(uniform('scene'),Number(!!f.metrics));
       g.uniform4fv(uniform('filters'),f.filters ?? [0,0,0,0]);g.uniform3fv(uniform('limits'),f.limits ?? [0,0,0]);
@@ -288,6 +307,15 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
       g.useProgram(quad);
       const u=(s:string)=>uniform(s,true),p=f.projection;
       g.uniform1i(u('cloudColor'),0);g.uniform1i(u('cloudDepth'),1);
+      // Shade the photograph once, before either cloud in a stream crossfade.
+      const dim=contrast ? Math.max(0,Math.min(70,f.display.photoDim ?? 25)) : 0;
+      if(dim>0){
+        g.disable(g.DEPTH_TEST);
+        g.uniform1f(u('photoShade'),dim/100);
+        g.drawArrays(g.TRIANGLE_STRIP,0,4);
+        g.enable(g.DEPTH_TEST);
+      }
+      g.uniform1f(u('photoShade'),0);
       g.uniform2f(u('viewportOrigin'),x,y);g.uniform2fv(u('depthRange'),state.range);
       // zNDC = sign*(1 - 2*gap). Expand (P14-zNDC*P15)/(zNDC*P11-P10)
       // in JS double precision before uploading to the fragment shader.
