@@ -130,7 +130,12 @@ export function pointCloudMapLayerProperties<R>(activeRenderer: R, definitionExp
 export type CloudColor = 'local' | 'rgb' | 'elevation' | 'distance' | 'source' | 'mono';
 export const ENABLE_ENHANCED_POINT_CLOUD = true;
 export interface CloudDisplay {
-  enhancedMode?:0|1|2|3;
+  scanReveal?:boolean;
+  enhancedMode?:0|1|2|3|4;
+  hiddenClasses?:number;
+  hideSky?:boolean;
+  dimGround?:boolean;
+  hagRange?:readonly [number,number];
   edlStrength?:number;
   edlRadius?:number;
   target: 'both' | 'photo' | 'scene';

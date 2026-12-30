@@ -746,6 +746,7 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
   let frameLimitedDraws=0;
   const makeDensity=(area:number)=>gpuDensity(total,area,()=>{frameLimitedDraws++;});
   let density=makeDensity(total), adaptive=false, submitted=total, reducedDraws=0;
+  let lastGesture=-Infinity;
   let restore:ReturnType<typeof setTimeout>|undefined;
   let renderRequests=0, mergedRequests=0, emptyFrames=0, pointPasses=0;
   let requestedAt=-Infinity;
@@ -1059,7 +1060,14 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
       setMode(0);
       setDiameter(size * 8/3 * camera.pixelRatio);
       const isolated=groupPreview?.isolate ? groupPreview.slots.subarray(groupPreview.split) : undefined;
-      const count=adaptive && !isolated && !pending?.region && !sourceNumber && !focusMask ? density(camera,view.stationary===false,performance.now()) : total;
+      const display=enhancement?.display();
+      const nowMs=performance.now();
+      const movingNow=view.interacting || view.animating || view.stationary===false;
+      if(movingNow)lastGesture=nowMs;
+      const reduce=adaptive && !isolated && !pending?.region && !sourceNumber && !focusMask;
+      const motion=reduce && display?.enhancedMode && total>=5000 && nowMs-lastGesture<150;
+      const count=!reduce ? total : display?.enhancedMode ? (motion ? Math.ceil(total*.375) : total)
+        : density(camera,view.stationary===false,nowMs);
       // Retain the original slot order for depth ties and adaptive prefixes.
       // Preview must be able to expand beyond the last committed crop.
       const indexed = mapping && (isolated || focusMask || (!previewing && visibleCount <= total / 2));
@@ -1121,14 +1129,13 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
         if (indexed) gl.drawElements(gl.POINTS,submittedPoints,gl.UNSIGNED_INT,0);
         else gl.drawArrays(gl.POINTS,0,count);
       };
-      const display=enhancement?.display();
       if (!display?.enhancedMode && enhanced) { enhanced.dispose(); enhanced=undefined; }
       if (display?.enhancedMode && !enhanced) enhanced=enhancement?.create();
       const handled=enhancement && display?.enhancedMode && enhanced?.render(gl,{
-        display,rows:enhancement.rows,indices:data.indices,draw:drawPoints,redraw:()=>requestFrame(),
+        display,space:data,rows:enhancement.rows,indices:data.indices,draw:drawPoints,redraw:()=>requestFrame(),
         position:preview ? previewBuffer! : buffers[0],metrics:buffers[2],clip:data.clip ? buffers[3] : undefined,
         limits:[radius,lengthLimit,widthLimit],filters:[sourceNumber,groundLimit,minHeight,maxHeight],
-        projection:projectionValues,view:viewValues,diameter:size*8/3*camera.pixelRatio,opacity
+        projection:projectionValues,view:viewValues,diameter:size*8/3*camera.pixelRatio*(motion?1.25:1),opacity
       });
       if (handled) {
         // The composite wrote scene depth for the original ID and marker passes.
@@ -1230,7 +1237,7 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
         // ArcGIS may stop issuing frames as soon as the gesture ends.
         restore=setTimeout(()=>{
           if (!disposed && !failed && visible && adaptive) requestFrame();
-        },85);
+        },motion ? Math.max(1,Math.ceil(151-(nowMs-lastGesture))) : 85);
       }
     };
   }

@@ -8,8 +8,8 @@ function load(file){
 }
 const {createEnhancedPass,pointSamples}=load('edlPostProcess')
 const rows=[{r:1,g:1,b:1,alt:5},{r:255,g:0,b:9,alt:10,classification:'Tree'}]
-test('GPU ordering preserves dark RGB, missing labels and semantic data',()=>{
-  assert.deepEqual([...pointSamples(rows,new Uint32Array([1,0]))],[0xff0009,10,1,0,0x10101,5,0,0])
+test('GPU ordering preserves dark RGB without large float buffers',()=>{
+  assert.deepEqual([...pointSamples(rows,new Uint32Array([1,0]))],[255,0,9,0,1,1,1,0])
 })
 function fixture(){
   const log=[], viewport=[2,3,50,30]
@@ -18,7 +18,7 @@ function fixture(){
   const gl=new Proxy({
     TEXTURE0:100,isContextLost:()=>false,createVertexArray:()=>({}),getParameter:k=>values[k],
     getShaderParameter:()=>true,getProgramParameter:()=>true,isEnabled:()=>false,
-    checkFramebufferStatus:()=>'FRAMEBUFFER_COMPLETE',getBufferParameter:()=>32
+    checkFramebufferStatus:()=>'FRAMEBUFFER_COMPLETE',getBufferParameter:()=>8
   },{get(o,k){return o[k] ?? (/^[A-Z]/.test(k)?k:(...args)=>{log.push([k,...args]);return {} })}})
   let draws=0,repaints=0
   const f={display:{enhancedMode:1},draw(){draws++},redraw(){repaints++},rows,position:{},mask:{},
@@ -31,7 +31,8 @@ test('legacy and WebGL1 bypass the pass',()=>{
   assert.equal(pass.render({},{display:{}}),false)
 })
 test('isolated depth, restored bindings, reuse, resize, transitions and disposal',()=>{
-  const {gl,f,calls,viewport,counts}=fixture(),pass=createEnhancedPass()
+  const {gl,f,calls,viewport,counts}=fixture(),pass=createEnhancedPass({subscribe:(_,__,done)=>{done({classIds:new Uint8Array(2),hag:new Float32Array(2)});return ()=>{}}})
+  let bytes=0;gl.getBufferParameter=()=>[8,2,8][bytes++]
   assert.ok(pass.render(gl,f))
   assert.deepEqual(calls('depthMask').slice(0,2),[['depthMask',true],['depthMask',false]])
   assert.equal(calls('bindFramebuffer').at(-1)[2],'scene')
@@ -41,12 +42,12 @@ test('isolated depth, restored bindings, reuse, resize, transitions and disposal
   f.metrics={}
   assert.ok(pass.render(gl,f))
   assert.equal(calls('depthMask').at(-2)[1],true)
-  assert.deepEqual(counts(),[2,1])
+  assert.deepEqual(counts(),[2,2])
   assert.equal(calls('texImage2D').length,2)
   viewport[2]++
   assert.ok(pass.render(gl,f))
   assert.equal(calls('texImage2D').length,4)
-  assert.equal(calls('bufferData').length,1)
+  assert.equal(calls('bufferData').length,3)
   pass.dispose()
   assert.equal(calls('deleteTexture').length,2)
 })
@@ -81,4 +82,54 @@ test('EDL projection inversion and premultiplied composite preserve both depth c
     assert.deepEqual(calls('blendFuncSeparate')[0].slice(1),['ONE','ONE_MINUS_SRC_ALPHA','ONE','ONE_MINUS_SRC_ALPHA'])
     pass.dispose()
   }
+})
+const {classifyCloud,semanticSource}=load('semanticWorker')
+test('worker finds ground, object, tree, structure and isolated sky, including sparse fallback',()=>{
+  for(const offset of [16,6000]){
+    const positions=new Float32Array([0,0,0,1,0,.01,1,1,1,1,2,4,1,3,7,offset,0,40])
+    const colors=new Uint8Array(positions.length).fill(100)
+    colors[10]=230
+    const result=classifyCloud({positions,colors,trajectoryPoints:new Float32Array([0,0])})
+    assert.deepEqual([...result.classIds],[1,1,4,3,2,255])
+    assert.equal(result.hag[2],1)
+  }
+})
+test('inline source has no imports and transfers both outputs',()=>{
+  const self={postMessage:(data,buffers)=>{
+    assert.equal(data.classIds[0],1)
+    assert.deepEqual(buffers,[data.classIds.buffer,data.hag.buffer])
+  }}
+  new Function('self',semanticSource())(self)
+  self.onmessage({data:{positions:new Float32Array(3),colors:new Uint8Array(3)}})
+})
+test('one worker serves both point orders and terminates on completion or disposal',async()=>{
+  const {SemanticController}=load('semanticController')
+  const original=global.Worker
+  let workers=0,closed=0
+  global.Worker=class {
+    constructor(){workers++}
+    terminate(){closed++}
+    postMessage(data,buffers){
+      assert.equal(buffers.length,3)
+      if(workers===1)this.onmessage({data:classifyCloud(data)})
+    }
+  }
+  const c=new SemanticController(()=>[],()=>10)
+  const sample=rows.map((p,i)=>({...p,lon:0,lat:0,alt:10+2*i}))
+  try{
+    const values=await Promise.all([undefined,new Uint32Array([1,0])].map(indices=>
+      new Promise(resolve=>c.subscribe(sample,indices,result=>resolve([...result.hag])))))
+    assert.deepEqual(values,[[0,2],[2,0]])
+    assert.equal(workers,1);assert.equal(closed,1)
+    c.subscribe([...sample],undefined,()=>assert.fail())
+    await new Promise(r=>setTimeout(r,15))
+    c.dispose()
+    assert.equal(closed,2)
+  } finally {global.Worker=original}
+})
+test('shaded canopy gains vegetation without promoting neutral, blue, bright or ground samples',()=>{
+  const samples=[[24,27,25],[27,27,27],[23,26,28],[96,108,100],[4,6,6],[24,27,25]]
+  const positions=new Float32Array(samples.flatMap((_,i)=>[i*8,0,i===5?0:9]))
+  const {classIds}=classifyCloud({positions,colors:new Uint8Array(samples.flat())})
+  assert.deepEqual([...classIds],[3,0,0,0,0,1])
 })

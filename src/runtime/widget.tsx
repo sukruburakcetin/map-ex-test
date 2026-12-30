@@ -190,6 +190,8 @@ import { nativeCoverageOffsetMeters, nativeCoverageSourceFootprint } from '../fe
 import { nativeImageAnchor } from '../features/coverage/nativeImageAnchor';
 import { NativeCoverageAlignmentDiagnostic } from '../features/coverage/NativeCoverageAlignmentDiagnostic';
 import { localGroundModel, localGroundColor, photoAnchorSample, filterPointCloudCorridor, pitchTransform, supportedPitch, inspectSourceOrientation, pointCloudCorridorBasis, preparePointCloudMapGeometry } from '../features/point-cloud/pointCloudGeometry';
+import { ScanReveal } from '../features/point-cloud/scanReveal';
+import { SemanticController } from '../features/point-cloud/semanticController';
 import { createEnhancedPass } from '../features/point-cloud/edlPostProcess';
 import { ENABLE_ENHANCED_POINT_CLOUD, CLOUD_DEFAULT, cloudRoles, distanceColor, styledCloudRenderer, pointCloudMapRenderer } from '../features/point-cloud/pointCloudMapPolicy';
 import { LocalNoteCollection } from '../features/field-notes/LocalNoteCollection';
@@ -2192,6 +2194,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.clearPointCloudSceneFocus?.();
       this.highlightPointCloudMapSelection(null);
       this._pointCloudSequenceContext = null;
+      this.cloudScan?.reset();
       this.removeViewerPointCloudRenderer(); this._filteredPointCloudPoints = [];
     },
     setState: (patch, callback) => this.setState(patch, callback),
@@ -10290,6 +10293,34 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (restyle || recolor) this.redrawPhoto();
   };
 
+  private cloudScan?:ScanReveal;
+  private semanticController?:SemanticController;
+  private enhancedCloudPass(){
+    this.semanticController ??= new SemanticController(()=>this.state.sequenceImages ?? [],()=>this._baseAlt-this._nudgeZ);
+    this.cloudScan ??= new ScanReveal(()=>{
+      const result=this._pointCloudAcquisition.result,display=this.state.cloudDisplay;
+      if(this._startupDisposed || !result || !display.enhancedMode || display.scanReveal===false ||
+        display.comparing || !this.state.pointCloudVisible || this.state.pointCloudPrevious)return;
+      const widget=this;
+      return {key:result,rows:result.points,east:this._nudgeX,north:this._nudgeY,
+        get marker(){
+          const id=widget.state.imageId;
+          if(!id)return undefined;
+          const g=widget.currentGreenGraphic;
+          const p=g?.attributes?.image_id===id ? g?.geometry as __esri.Point : undefined;
+          if(p && Number.isFinite(p.longitude) && Number.isFinite(p.latitude))return {lon:p.longitude!,lat:p.latitude!};
+          return widget.state.sequenceImages?.find(v=>v.id===id) ?? result.mapImageLocation ?? result.computedImageLocation;
+        }};
+
+    },()=>{
+      if(this._startupDisposed)return;
+      const target=this.state.cloudDisplay.target;
+      if(target!=='photo')this.gpuSession?.node?.refreshEnhancement?.();
+      if(target!=='scene')this.mapillaryViewer?.triggerRerender?.();
+    });
+    return createEnhancedPass(this.semanticController,this.cloudScan);
+  }
+
   private changeCloudDisplay = (patch: Partial<State['cloudDisplay']>, color?: State['pointCloudColorMode']) => {
     const previous = this.state;
     if (patch.comparing !== undefined) {
@@ -10314,7 +10345,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (this.state.isLassoMode && this.state.lassoPolygon?.length >= 3) this.calculateLassoSelection();
         return;
       }
-      if (patch.enhancedMode!==undefined || patch.edlStrength!==undefined || patch.edlRadius!==undefined)
+      if (patch.enhancedMode===0 || patch.scanReveal!==undefined)this.cloudScan?.reset();
+      if (patch.enhancedMode===0)this.semanticController?.dispose();
+      if (patch.enhancedMode!==undefined || this.state.cloudDisplay.enhancedMode)
         this.gpuSession?.node?.refreshEnhancement?.();
       if (!recolor && previous.cloudDisplay.size === this.state.cloudDisplay.size) this.redrawPhoto();
     });
@@ -10733,7 +10766,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         model ??= localGroundModel(result,this._baseAlt);
         return model(localRows[index]);
       },{
-        create:()=>createEnhancedPass(),rows:localRows,
+        create:()=>this.enhancedCloudPass(),rows:localRows,
         display:()=>this.state.cloudDisplay?.enhancedMode && ENABLE_ENHANCED_POINT_CLOUD ? this.state.cloudDisplay : undefined
       });
       if (session.resident && this.state.cloudArea) {
@@ -10889,6 +10922,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         if (!bounds) { this.showToast(this._owned('Unavailable')); return; }
         const extent=new Extent({...bounds,spatialReference:{wkid:4326}});
         await view.goTo(extent.width || extent.height ? extent.expand(1.25) : {target:extent.center,zoom:19});
+        if (!ids && this.cloudScan && current() && this.state.cloudDisplay.enhancedMode && this.state.cloudDisplay.scanReveal!==false) this.cloudScan.replay();
       } catch (error) {
         if (current() && (error as Error).name!=='AbortError') this.showToast(this._owned('Unavailable'));
       }
@@ -10912,6 +10946,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (!current()) return;
       if (!extent || count === 0) { this.showToast(this._owned('Unavailable')); return; }
       await view.goTo(extent.width || extent.height ? extent.expand(1.25) : {target:extent.center, zoom:19});
+      if (!ids && this.cloudScan && current() && this.state.cloudDisplay.enhancedMode && this.state.cloudDisplay.scanReveal!==false) this.cloudScan.replay();
     } catch (error) {
       if (current() && (error as Error).name !== 'AbortError') this.showToast(this._owned('Unavailable'));
     } finally {
@@ -10996,7 +11031,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (!this.mapillaryViewer) return;
     const owner = this._pointCloudViewerRenderer ?? new PointCloudViewerRenderer({
       cameraHeightChanged: this.photoCameraMoved,
-      makePass:()=>ENABLE_ENHANCED_POINT_CLOUD ? createEnhancedPass() : undefined,
+      makePass:()=>ENABLE_ENHANCED_POINT_CLOUD ? this.enhancedCloudPass() : undefined,
       redraw:()=>this.mapillaryViewer?.triggerRerender?.(),
       projectionChanged:()=>{ this.depthPickToken=undefined; this.photoOutlineWatch?.schedule(); },
       readResident: () => {
@@ -13379,6 +13414,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * This is the final teardown path; minimize/close cleanup is handled separately.
    */
   componentWillUnmount() {
+    this.cloudScan?.reset();
+    this.semanticController?.dispose();
     this.lassoJob?.abort?.(); this.lassoJob=undefined;
     this.syncLassoPopup(true);
     this.photoOutlineWatch?.remove();

@@ -71,8 +71,12 @@ export const ImageInformationSection = React.memo(function ImageInformationSecti
   const projectionLabel = projection === 'perspective' ? t('imageInfoPerspective') :
     projection === 'fisheye' ? t('imageInfoFisheye') : spherical ? t('imageInfoEquirectangular') : data?.projection;
   const captured = data?.capturedAt != null ? new Intl.DateTimeFormat(formatLocale, {
-    dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC'
+    dateStyle: 'medium', timeZone: 'UTC'
   }).format(new Date(data.capturedAt)) : unavailable;
+  const clock = data?.capturedAt != null ? new Intl.DateTimeFormat(formatLocale, {
+    timeStyle: 'medium', timeZone: 'UTC'
+  }).format(new Date(data.capturedAt)) : null;
+  const panorama = data?.panorama === true || spherical;
   const dimensions = data?.width && data.height
     ? `${format.format(data.width)} × ${format.format(data.height)} · ${format.format(data.width * data.height / 1000000)} MP` : null;
   const original = data?.originalPosition;
@@ -87,11 +91,31 @@ export const ImageInformationSection = React.memo(function ImageInformationSecti
       <div className="mly-image-information-content">
         {view.kind !== 'ready' && <div role="status">{t(view.kind === 'deferred' ? 'imageInfoDeferred' : view.kind === 'error' ? 'imageInfoError' : view.kind === 'empty' ? 'imageInfoNoImage' : 'imageInfoLoading')}</div>}
         {data && <React.Fragment>
-          {page === 'image-info' && <dl>
-            {row(t('imageInfoCaptured'), captured)}
-            {row(t('imageInfoFormat'), formatLabel)}
-            {row(t('imageInfoContributor'), data.contributor)}
-            {row(t('imageInfoMapPosition'), position && pointLabel(position))}
+          {page === 'image-info' && <dl className="mx-capture">
+            <div className="mx-capture-date">
+              <dt>{t('imageInfoCaptured')}</dt>
+              <dd><bdi>{captured}</bdi>{clock && <bdi>{clock}</bdi>}</dd>
+            </div>
+            {formatLabel && <div className="mx-capture-format">
+              <dt>{t('imageInfoFormat')}</dt>
+              <dd>
+                <svg aria-hidden="true" viewBox="0 0 64 40" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path fill="currentColor" fillOpacity=".09" d={panorama ?
+                    'M7 4 Q32 13 57 4 V32 Q32 23 7 32Z' : 'M10 5H54Q57 5 57 8V31Q57 34 54 34H10Q7 34 7 31V8Q7 5 10 5Z'}/>
+                  <path d="M8 26L20 16L29 23L39 14L56 26"/><circle cx="29" cy="15" r="2.5"/>
+                  {panorama && <path d="M3 30C-2 40 66 40 61 30M34 33L38 36.8L34 39"/>}
+                </svg>
+                <bdi>{formatLabel}</bdi>
+              </dd>
+            </div>}
+            {data.contributor && <div className="mx-capture-fact">
+              <dt><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/></svg>{t('imageInfoContributor')}</dt>
+              <dd><bdi>{data.contributor}</bdi></dd>
+            </div>}
+            {position && <div className="mx-capture-fact">
+              <dt><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>{t('imageInfoMapPosition')}</dt>
+              <dd><bdi dir="ltr">{pointLabel(position)}</bdi></dd>
+            </div>}
           </dl>}
           {page === 'image-alignment' && (hasAlignment ?
             <dl>
@@ -124,7 +148,7 @@ export const ImageInformationSection = React.memo(function ImageInformationSecti
         </React.Fragment>}
         {view.kind === 'error' && <button className="mly-text-action" type="button" onClick={() => owner.current?.controller.refresh()}>{t('uiRetry')}</button>}
       </div>
-      {page === 'image-info' && data && <nav className="mly-task-list" aria-label={t('imageInfoTitle')}>
+      {page === 'image-info' && data && <nav className="mly-task-list mx-capture-links" aria-label={t('imageInfoTitle')}>
         {hasAlignment && renderPageLink('image-alignment')}
         {hasCapture && renderPageLink('image-capture')}
         {data.organization && renderPageLink('image-organization')}

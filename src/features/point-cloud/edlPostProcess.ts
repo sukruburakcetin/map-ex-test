@@ -5,24 +5,22 @@ import type { CloudDisplay } from './pointCloudMapPolicy';
 type GL=WebGL2RenderingContext;
 type Matrix=Float32Array | number[];
 type Frame={
+  space?:import('./scanReveal').Space;
   display:CloudDisplay; draw:()=>void; redraw:()=>void;
   position:WebGLBuffer; mask?:WebGLBuffer|null; bytes?:boolean;
   metrics?:WebGLBuffer; clip?:WebGLBuffer; filters?:number[]; limits?:number[];
-  rows:readonly PointCloudPoint[]; indices?:Uint32Array; floor?:number;
+  rows:readonly PointCloudPoint[]; indices?:Uint32Array;
   projection:Matrix; view:Matrix; model?:Matrix; diameter:number; opacity:number;
 };
 const identity=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
-const classes:Record<string,number>={vegetation:1,tree:1,building:2,ground:3,road:3,vehicle:4,car:4};
+// Keep the first RGB frame cheap. Use four bytes per point instead of four floats.
 export function pointSamples(rows:Frame['rows'],indices?:Uint32Array){
-  const values=new Float32Array((indices?.length ?? rows.length)*4);
-  for(let i=0;i<values.length/4;i++){
-    const p=rows[indices ? indices[i] : i] as PointCloudPoint & {classification?:string};
-    const channel=(x:number)=>Number.isFinite(x)?Math.min(255,Math.max(0,Math.round(x))):160;
-    values[4*i]=(channel(p.r)<<16)|(channel(p.g)<<8)|channel(p.b);
-    values[4*i+1]=p.alt;
-    values[4*i+2]=classes[p.classification?.toLowerCase?.() ?? ''] ?? 0;
+  const values=new Uint8ClampedArray((indices?.length ?? rows.length)*4);
+  for(let i=0,j=0;i<values.length/4;i++,j+=4){
+    const p=rows[indices ? indices[i] : i];
+    values[j]=p.r ?? 160;values[j+1]=p.g ?? 160;values[j+2]=p.b ?? 160;
   }
-  return values;
+  return new Uint8Array(values.buffer);
 }
 function program(g:GL,vert:string,frag:string){
   const p=g.createProgram();
@@ -74,15 +72,22 @@ function save(g:GL){
   }};
 }
 
-export function createEnhancedPass(){
+export function createEnhancedPass(controller?:import('./semanticController').SemanticController,scan?:import('./scanReveal').ScanReveal){
+  let sweep=-1,readyRadius=0;
+  let unsubscribe:(()=>void)|undefined, pending:import('./semanticWorker').Classification|undefined;
+  let labels:WebGLBuffer|null=null, heights:WebGLBuffer|null=null, ready=false;
   let gl:GL|undefined, failed=false;
   let points:WebGLProgram|null=null,quad:WebGLProgram|null=null,vao:WebGLVertexArrayObject|null=null;
   let target:WebGLFramebuffer|null=null,color:WebGLTexture|null=null,depth:WebGLTexture|null=null,extra:WebGLBuffer|null=null;
   let width=0,height=0,rows:Frame['rows']|undefined,indices:Frame['indices'];
-  let mode=0,previous=0,start=0;
+  let mode=0,previous=0,start=0,generation=controller?.generation;
   const locations=new Map<string,WebGLUniformLocation|null>();
   function dispose(){
+    unsubscribe?.();unsubscribe=undefined;pending=undefined;ready=false;
     if(gl){
+      if(labels)gl.deleteBuffer(labels);
+      if(heights)gl.deleteBuffer(heights);
+      labels=heights=null;
       gl.deleteProgram(points);gl.deleteProgram(quad);gl.deleteFramebuffer(target);
       gl.deleteTexture(color);gl.deleteTexture(depth);gl.deleteVertexArray(vao);gl.deleteBuffer(extra);
     }
@@ -134,21 +139,55 @@ export function createEnhancedPass(){
         g.bindBuffer(g.ARRAY_BUFFER,b);g.enableVertexAttribArray(i);g.vertexAttribPointer(i,n,type,false,0,0);
       };
       attr(0,f.position,3,g.FLOAT);attr(1,f.mask,4,f.bytes?g.UNSIGNED_BYTE:g.FLOAT);
-      attr(2,f.metrics,4,g.FLOAT);attr(3,f.clip,3,g.UNSIGNED_SHORT);attr(4,extra,4,g.FLOAT);
-      if(rows!==f.rows || indices!==f.indices){
+      attr(2,f.metrics,4,g.FLOAT);attr(3,f.clip,3,g.UNSIGNED_SHORT);attr(4,extra,4,g.UNSIGNED_BYTE);
+      if(rows!==f.rows || indices!==f.indices || generation!==controller?.generation){
+        generation=controller?.generation;
         const data=pointSamples(f.rows,f.indices);
         g.bufferData(g.ARRAY_BUFFER,data,g.STATIC_DRAW);
         if(g.getBufferParameter(g.ARRAY_BUFFER,g.BUFFER_SIZE)!==data.byteLength) throw Error('Incomplete point attributes');
         rows=f.rows;indices=f.indices;
+        unsubscribe?.();pending=undefined;ready=false;mode=0;
+        const redraw=f.redraw;
+        unsubscribe=controller?.subscribe(rows,indices,data=>{pending=data;redraw();});
       }
+      if(pending){
+        labels ??=g.createBuffer();heights ??=g.createBuffer();
+        if(!labels || !heights)throw Error('Semantic buffer allocation failed');
+        for(const [buffer,values] of [[labels,pending.classIds],[heights,pending.hag]] as const){
+          g.bindBuffer(g.ARRAY_BUFFER,buffer);g.bufferData(g.ARRAY_BUFFER,values,g.STATIC_DRAW);
+          if(g.getBufferParameter(g.ARRAY_BUFFER,g.BUFFER_SIZE)!==values.byteLength)throw Error('Incomplete semantic upload');
+        }
+        pending=undefined;ready=true;
+      }
+      attr(5,ready?labels:null,1,g.UNSIGNED_BYTE);attr(6,ready?heights:null,1,g.FLOAT);
       g.useProgram(points);
+      const wave=scan && f.space && f.display.scanReveal!==false ? scan.sample(f.space) : undefined;
+      g.uniform1f(uniform('u_scanActive'),wave?1:0);
+      if(wave){
+        if(wave.start!==sweep){sweep=wave.start;readyRadius=ready?0:-1;}
+        if(ready && readyRadius<0)readyRadius=wave.radius;
+        g.uniform1f(uniform('u_readyRadius'),readyRadius);
+        g.uniform1f(uniform('u_scanMaxRadius'),wave.max);
+        g.uniform1f(uniform('u_scanRadius'),wave.radius);
+        g.uniform1f(uniform('u_scanRiseWindow'),wave.rise);
+        g.uniform3fv(uniform('u_scanOrigin'),wave.basis.origin);
+        g.uniform3fv(uniform('u_scanEast'),wave.basis.east);
+        g.uniform3fv(uniform('u_scanNorth'),wave.basis.north);
+        g.uniform3fv(uniform('u_scanUp'),wave.basis.up);
+      }
+      g.uniform1i(uniform('classified'),Number(ready));
+      g.uniform1i(uniform('hiddenClasses'),f.display.hiddenClasses ?? 0);
+      g.uniform1i(uniform('hideSky'),Number(f.display.hideSky!==false));
+      g.uniform1i(uniform('dimGround'),Number(!!f.display.dimGround));
+      g.uniform1f(uniform('u_minHag'),f.display.hagRange?.[0] ?? -1e10);
+      g.uniform1f(uniform('u_maxHag'),f.display.hagRange?.[1] ?? 1e10);
       g.uniformMatrix4fv(uniform('projection'),false,f.projection);
       g.uniformMatrix4fv(uniform('view'),false,f.view);
       g.uniformMatrix4fv(uniform('model'),false,f.model ?? identity);
-      g.uniform1f(uniform('diameter'),f.diameter);g.uniform1f(uniform('floorZ'),f.floor ?? 0);
+      g.uniform1f(uniform('diameter'),f.diameter);
       g.uniform1i(uniform('scene'),Number(!!f.metrics));
       g.uniform4fv(uniform('filters'),f.filters ?? [0,0,0,0]);g.uniform3fv(uniform('limits'),f.limits ?? [0,0,0]);
-      const now=performance.now(),next=f.display.enhancedMode ?? 1;
+      const now=performance.now(),next=ready ? f.display.enhancedMode : 1;
       if(mode!==next){previous=mode||next;mode=next;start=now;}
       const progress=previous===mode || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 1 : Math.min(1,(now-start)/250);
       g.uniform1i(uniform('u_prevColorMode'),previous);g.uniform1i(uniform('u_colorMode'),mode);
@@ -168,7 +207,7 @@ export function createEnhancedPass(){
       g.uniform1i(u('reverseZ'),Number(reversed));
       g.uniform4f(u('depthTerms'),p[14]-sign*p[15],sign*p[11]-p[10],2*sign*p[15],-2*sign*p[11]);
       g.uniform1f(u('opacity'),f.opacity);
-      g.uniform1f(u('u_edlStrength'),f.display.edlStrength ?? 1.5);
+      g.uniform1f(u('u_edlStrength'),f.metrics ? (f.display.edlStrength ?? 1.5) : 0);
       g.uniform1f(u('u_edlRadius'),f.display.edlRadius ?? 2);
       g.drawArrays(g.TRIANGLE_STRIP,0,4);
       if(progress<1) f.redraw(); else previous=mode;

@@ -331,6 +331,46 @@ export const imageInformationCss = `
   .mly-image-information .mly-image-information-row dt { font-size: 11px !important; }
 }
 .mly-image-information .mly-text-action { min-height: 26px; text-align: start; overflow-wrap: anywhere; white-space: normal; }
+/* Image Info overview only. Nested technical pages retain the full data grid. */
+.mly-image-information .mly-image-information-content dl.mx-capture {
+  --capture-ink: var(--mly-theme-accent,#60e4bf);
+  display:grid;grid-template-columns:minmax(0,1fr) fit-content(39%);align-items:center;
+  gap:12px 10px;padding:14px 12px !important;border-radius:12px;
+  background:color-mix(in srgb,var(--capture-ink) 6%,var(--mly-theme-panel,#14191d));
+}
+.mx-capture :is(dt,dd) {
+  margin:0!important;padding:0!important;float:none;width:auto;white-space:normal;
+  text-align:start;overflow-wrap:anywhere;line-height:1.35;font-variant-numeric:tabular-nums
+}
+.mx-capture dt {color:var(--mly-theme-muted,#b7c5c6);font-size:.75rem;font-weight:500}
+.mx-capture dd {color:var(--mly-theme-text,#edf5f3);font-size:.875rem;font-weight:600}
+.mx-capture-date dd bdi {display:block}
+.mx-capture-date dd bdi:first-child {font-size:1.19rem;letter-spacing:-.02em;font-weight:650;margin-block:3px}
+.mx-capture-date dd bdi+bdi {font-size:.8125rem;font-weight:450}
+.mx-capture-format dt {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.mx-capture-format dd {display:grid;justify-items:center;gap:5px;text-align:center;color:var(--capture-ink);font-size:.75rem}
+.mx-capture-format svg {width:54px;max-width:100%;height:auto}
+.mx-capture-fact {grid-column:1/-1;position:relative;padding-inline-start:26px}
+.mx-capture-date+.mx-capture-fact,.mx-capture-format+.mx-capture-fact {
+  padding-block-start:12px;border-block-start:1px solid color-mix(in srgb,currentColor 14%,transparent)
+}
+.mx-capture-fact svg {position:absolute;inset-inline-start:0;width:17px;height:17px;fill:none;stroke:var(--capture-ink);stroke-width:1.7;stroke-linecap:round}
+.mx-capture-fact dd {margin-block-start:2px!important;user-select:text}
+.mx-capture-fact bdi[dir=ltr] {font-family:ui-monospace,monospace;font-size:.8125rem;font-weight:500}
+.mly-info-panel .mly-image-information .mx-capture-links {grid-template-columns:minmax(0,1fr);gap:2px}
+.mx-inspector .mly-info-scroll .mx-capture-links .mly-task-link {
+  min-height:40px;padding:7px 10px;border:0;border-radius:7px;font-weight:550
+}
+.mx-inspector .mly-info-scroll .mx-capture-links .mly-task-chevron {color:var(--mly-theme-accent,#60e4bf)}
+.mx-inspector .mx-capture-links .mly-task-link:focus-visible {outline:2px solid var(--mly-theme-accent);outline-offset:-2px}
+.mx-inspector .mly-info-scroll .mx-capture-links .mly-task-link:is(:hover,:focus-visible) {background:var(--mly-theme-hover);color:var(--mly-theme-accent)}
+@container mx-image-data (max-width:224px) {
+  .mly-image-information .mly-image-information-content dl.mx-capture {grid-template-columns:minmax(0,1fr);padding:10px!important;gap:9px}
+  .mx-capture-format dd {display:flex;text-align:start;gap:8px;align-items:center}
+  .mx-capture-format svg {width:30px;flex:none}
+}
+@media(pointer:coarse){.mx-inspector .mly-info-scroll .mx-capture-links .mly-task-link{min-height:44px}}
+
 `;
 
 /** Task navigation keeps the location header and each page's scroll area independent. */

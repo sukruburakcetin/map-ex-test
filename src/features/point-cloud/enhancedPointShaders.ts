@@ -1,3 +1,4 @@
+import {semanticGLSL} from './semanticShaders';
 // WebGL2 only. Locations are private to the enhanced VAO.
 export const splatVertex = `#version 300 es
 precision highp float;
@@ -9,12 +10,16 @@ layout(location=4) in vec4 sampleData;
 uniform mat4 projection, view, model;
 uniform vec3 limits;
 uniform vec4 filters;
-uniform float diameter, floorZ, u_transitionProgress;
+uniform float diameter, u_transitionProgress;
 uniform bool scene;
 uniform int u_prevColorMode, u_colorMode;
+uniform float u_scanActive,u_scanRadius,u_scanRiseWindow,u_scanMaxRadius,u_readyRadius;
+uniform vec3 u_scanOrigin,u_scanEast,u_scanNorth,u_scanUp;
+flat out float v_scanAlpha,v_scanGlow;
 flat out vec3 tint;
 flat out float widthPx;
 
+${semanticGLSL}
 // Smooth cubic interpolation through Viridis samples, equal steps in height.
 vec3 viridis(float t) {
   const vec3 ramp[6]=vec3[6](vec3(68,1,84),vec3(65,68,135),vec3(42,120,142),
@@ -27,42 +32,57 @@ vec3 viridis(float t) {
 }
 vec3 palette(int mode,vec3 rgb,float h) {
   if(mode==3) return viridis((h+.5)/15.5);
-  if(mode==2) {
-    int id=int(sampleData.z);
-    if(id==1) return vec3(.11,.69,.46);
-    if(id==2) return vec3(.85,.81,.74);
-    if(id==3) return vec3(.39,.48,.57);
-    if(id==4) return vec3(1.,.48,.10);
-  }
-  return rgb;
+  if(mode==4)return turbo(clamp(h/15.,0.,1.));
+  if(mode==2)return semantic(int(a_classId),rgb);
+  return pow(rgb,vec3(.82));
 }
 void main(){
-  if(scene ? ((filters.x>0. && floor(metrics.z/4.)!=filters.x) ||
+  v_scanAlpha=1.;v_scanGlow=0.;
+  int id=classified ? int(a_classId) : 0;
+  pointAlpha=dimGround && id==1 ? .20 : 1.;
+  if(filtered(id) || (scene ? ((filters.x>0. && floor(metrics.z/4.)!=filters.x) ||
     metrics.w>=filters.y || metrics.w<filters.z || metrics.w>filters.w || any(greaterThan(cutoff,limits)))
-    : photoMask.a<127.5) {
+    : photoMask.a<127.5)) {
     gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=1.; tint=vec3(0.); widthPx=1.; return;
   }
-  vec4 eye=view*model*vec4(position,1.);
+  vec3 pos=position;
+  if(u_scanActive>.5){
+    vec3 delta=pos-u_scanOrigin;
+    float dist=min(u_scanMaxRadius,length(vec2(dot(delta,u_scanEast),dot(delta,u_scanNorth))));
+    if(dist>u_scanRadius){
+      v_scanAlpha=0.;gl_PointSize=0.;gl_Position=vec4(2.,2.,2.,1.);return;
+    }
+    float t=clamp((u_scanRadius-dist)/u_scanRiseWindow,0.,1.);
+    float q=1.-t;
+    // Points already revealed before HAG arrived must never jump down.
+    if(scene && classified && dist>=u_readyRadius && a_hag>=0.)
+      pos-=u_scanUp*(a_hag*q*q*q);
+    v_scanAlpha=smoothstep(0.,scene?.14:.36,t);
+    v_scanGlow=(scene?.94:.42)*smoothstep(0.,.09,t)*(1.-smoothstep(.16,.58,t));
+  }
+  vec4 eye=view*model*vec4(pos,1.);
   gl_Position=projection*eye;
   widthPx=scene ? diameter : max(1.5,diameter*mix(1.65,1.,smoothstep(3.,32.,length(eye.xyz))));
   gl_PointSize=widthPx;
-  uint bits=uint(sampleData.x);
-  vec3 rgb=vec3(bits>>16,(bits>>8)&255u,bits&255u)/255.;
-  float h=scene ? metrics.x : sampleData.y-floorZ;
+  vec3 rgb=sampleData.rgb/255.;
+  float h=classified ? a_hag : 0.;
   tint=mix(palette(u_prevColorMode,rgb,h),palette(u_colorMode,rgb,h),u_transitionProgress);
 }`;
 
 export const splatFragment = `#version 300 es
 precision highp float;
+flat in float v_scanAlpha,v_scanGlow;
 flat in vec3 tint;
+flat in float pointAlpha;
 flat in float widthPx;
 out vec4 pixel;
 void main(){
+  if(v_scanAlpha<=.01)discard;
   float r=length(gl_PointCoord-vec2(.5));
   if(r>=.5) discard;
   float coverage=1.-smoothstep(max(.12,.5-.85/widthPx),.5,r);
   if(coverage<.035) discard;
-  pixel=vec4(tint,coverage);
+  pixel=vec4(mix(tint,vec3(.05,.96,.80),v_scanGlow),coverage*pointAlpha*v_scanAlpha);
 }`;
 
 export const quadVertex = `#version 300 es

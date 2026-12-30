@@ -1434,21 +1434,59 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               </div>
               {ENABLE_ENHANCED_POINT_CLOUD && <label>{this.context.owned('Rendering')}
                 <select value={display.enhancedMode ?? 0}
-                  onChange={e=>change({enhancedMode:Number(e.currentTarget.value) as 0|1|2|3})}>
+                  onChange={e=>change({enhancedMode:Number(e.currentTarget.value) as 0|1|2|3|4})}>
                   <option value="0">{this.context.owned('Legacy / Original')}</option>
                   <option value="1">{this.context.owned('True RGB · EDL')}</option>
                   <option value="2">{this.context.owned('Semantic · EDL')}</option>
                   <option value="3">{this.context.owned('Elevation · Viridis')}</option>
+                  <option value="4">{this.context.owned('Elevation · Turbo')}</option>
                 </select>
               </label>}
+              {ENABLE_ENHANCED_POINT_CLOUD && <>
+                <button className="mly-text-action" type="button" disabled={!display.enhancedMode}
+                  aria-label={this.context.owned('Scan reveal')}
+                  aria-pressed={!!display.enhancedMode && display.scanReveal!==false}
+                  onClick={()=>change({scanReveal:display.scanReveal===false})}>
+                  {this.context.owned('Scan reveal')}{!!display.enhancedMode && <span aria-hidden="true"> · {this.context.owned(display.scanReveal===false?'Off':'On')}</span>}
+                </button>
+                {!display.enhancedMode && <small>{this.context.owned('Choose True RGB, Semantic or an elevation mode to enable Scan reveal.')}</small>}
+              </>}
               {ENABLE_ENHANCED_POINT_CLOUD && display.enhancedMode ? <>
-                {display.enhancedMode===2 && <small>{this.context.owned('Unclassified points use RGB.')}</small>}
+                {display.enhancedMode===4 && <div>
+                  <div className="mly-cloud-ramp" style={{background:'linear-gradient(to right,#30123b,#4685fa,#1ae4b6,#a4fc3c,#faba39,#e3440a,#7a0403)'}}/>
+                  <div dir="ltr" style={{display:'flex',justifyContent:'space-between'}}><span>0 m</span><span>≥ 15 m</span></div>
+                </div>}
                 {display.enhancedMode===3 && <div>
-                  <small>{this.context.owned('Estimated height (m)')}</small>
+                  <small>{this.context.owned('Height above ground (m)')}</small>
                   <div className="mly-cloud-ramp" style={{background:'linear-gradient(to right,#440154,#414487,#2a788e,#22a884,#7ad151,#fde725)'}}/>
                   <div dir="ltr" style={{display:'flex',justifyContent:'space-between'}}><span>≤ −0.5</span><span>≥ 15</span></div>
                 </div>}
-                <label>{this.context.owned('EDL strength')} <bdi>{(display.edlStrength ?? 1.5).toFixed(1)}</bdi>
+                <small>{this.context.owned('Estimated classes and height above ground. RGB while loading or unavailable.')}</small>
+                <div role="group" aria-label={this.context.owned('Visible classes')} style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:5}}>
+                  {(['Trees','Buildings','Ground','Objects','Hide sky noise','Dim ground'] as const).map((name,i)=>{
+                    const bit=1<<[3,2,1,4,0,0][i];
+                    const active=i===4 ? display.hideSky!==false : i===5 ? !!display.dimGround : !((display.hiddenClasses??0)&bit);
+                    return <button type="button" key={name} className="mly-text-action" aria-pressed={active}
+                      style={{borderRadius:18,minHeight:34,padding:'4px 6px',fontSize:'0.85em',whiteSpace:'normal'}}
+                      onClick={()=>change(i===4?{hideSky:!active}:i===5?{dimGround:!active}:{hiddenClasses:(display.hiddenClasses??0)^bit})}>
+                      {active && <span aria-hidden="true">✓ </span>}{this.context.owned(name)}
+                    </button>;
+                  })}
+                </div>
+                <button className="mly-text-action" type="button" aria-pressed={!!display.hagRange}
+                  onClick={()=>change({hagRange:display.hagRange?undefined:[0,35]})}>
+                  {this.context.owned('Height slice (m)')} <bdi>{display.hagRange?.join(' – ') ?? this.context.owned('Off')}</bdi>
+                </button>
+                {display.hagRange && (['Minimum','Maximum'] as const).map((label,i)=>
+                  <label key={label}>{this.context.owned(label)} <bdi>{display.hagRange![i]} m</bdi>
+                    <input type="range" min={0} max={35} step={.1} value={display.hagRange![i]}
+                      onChange={e=>{
+                        const [lo,hi]=display.hagRange!,v=e.currentTarget.valueAsNumber;
+                        change({hagRange:i?[lo,Math.max(lo,v)]:[Math.min(v,hi),hi]});
+                      }}/>
+                  </label>)}
+                {display.target!=='photo' && <>
+                <label>{this.context.owned('3D EDL strength')} <bdi>{(display.edlStrength ?? 1.5).toFixed(1)}</bdi>
                   <input type="range" min={0} max={4} step={0.1} value={display.edlStrength ?? 1.5}
                     onChange={e=>change({edlStrength:e.currentTarget.valueAsNumber})}/>
                 </label>
@@ -1456,6 +1494,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                   <input type="range" min={1} max={5} step={1} value={display.edlRadius ?? 2}
                     onChange={e=>change({edlRadius:e.currentTarget.valueAsNumber})}/>
                 </label>
+                </>}
                 <small>{this.context.owned('Requires WebGL2. Unsupported views keep original colors.')}</small>
               </> : <>
               <label>{this.context.t('appColorMode')}
@@ -1495,7 +1534,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               <button className="mly-text-action" type="button" aria-pressed={display.comparing} onClick={()=>change({comparing:!display.comparing})}>
                 {display.comparing ? this.context.t('cloudRestore') : this.context.t('cloudCompare')}
               </button>
-              <button className="mly-text-action" type="button" onClick={()=>{change({...CLOUD_DEFAULT,enhancedMode:0,edlStrength:1.5,edlRadius:2},'rgb');this.props.onPointCloudAdaptiveChange?.(false);}}>
+              <button className="mly-text-action" type="button" onClick={()=>{change({...CLOUD_DEFAULT,enhancedMode:0,hiddenClasses:0,dimGround:false,hideSky:true,hagRange:undefined,edlStrength:1.5,edlRadius:2},'rgb');this.props.onPointCloudAdaptiveChange?.(false);}}>
                 {this.context.t('cloudReset')}
               </button>
               {this.props.sampleCloudMotion && display.target!=='photo' && !display.comparing &&

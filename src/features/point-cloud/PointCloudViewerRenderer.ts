@@ -993,6 +993,7 @@ export class PointCloudViewerRenderer {
         if (!program || !this._positionBuffer || this._vertexCount === 0) return;
 
         const display = dependencies.readDisplay?.();
+        if (!display?.enhancedMode && enhanced) { enhanced.dispose(); enhanced=undefined; }
         if (display?.comparing || display?.target === 'scene') return;
         const size = display?.size ?? 1;
         const opacity = (display?.opacity ?? 100)/100;
@@ -1031,15 +1032,13 @@ export class PointCloudViewerRenderer {
           withElements(gl,()=>gl.drawElements(gl.POINTS,ids.length,
             ids instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT,0));
         };
-        if (!display?.enhancedMode && enhanced) { enhanced.dispose(); enhanced=undefined; }
         if (display?.enhancedMode && !this._previewHidden && !enhanced) enhanced=dependencies.makePass?.();
-        const appearance=enhanced && dependencies.readAppearance();
         const handled=!this._previewHidden && display?.enhancedMode && enhanced?.render(gl,{
+          space:this._currentReference ? {reference:this._currentReference,toEnu:geodeticToEnu} : undefined,
           display,draw:drawPoints,redraw:()=>dependencies.redraw?.(),
           position:this._positionBuffer,mask:this._colorBuffer,bytes:byteColors,
           projection:projectionMatrix,view:viewMatrix,model:this._modelMatrix,
-          diameter:this._pixelRatio*size,opacity,rows:full ?? this._points,
-          floor:(appearance?.baseAltitude ?? 0)-(appearance?.nudgeZ ?? 0)
+          diameter:this._pixelRatio*size,opacity,rows:full ?? this._points
         });
         if (handled) {
           // Continue through the original selection and marker passes below.
