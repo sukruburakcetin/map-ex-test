@@ -1242,6 +1242,11 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       isViewshedMode ? this.context.owned('Viewshed') : undefined;
     const display = this.props.cloudDisplay ?? CLOUD_DEFAULT;
     const change = this.props.changeCloudDisplay;
+    const health=this.props.rendererHealth;
+    const liveOn=!!(display.liveFocus && display.enhancedMode && this.props.cloudGpu && display.target!=='photo');
+    const liveBlocker=health?.liveBlocker ?? health?.blocker;
+    const liveHint=liveOn ? (health && health.status!=='Ready' ? health.status : '') :
+      liveBlocker || health?.reason || 'Highlight points visible from your current camera.';
     const area = this.props.cloudArea;
     const unlimited = area?.mode === 'all' || (area?.mode !== 'radius' &&
       this.props.pointCloudLength === 0 && this.props.pointCloudWidth === 0);
@@ -1442,15 +1447,32 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                   <option value="4">{this.context.owned('Elevation · Turbo')}</option>
                 </select>
               </label>}
-              {ENABLE_ENHANCED_POINT_CLOUD && <>
-                <button className="mly-text-action" type="button" disabled={!display.enhancedMode}
-                  aria-label={this.context.owned('Scan reveal')}
-                  aria-pressed={!!display.enhancedMode && display.scanReveal!==false}
-                  onClick={()=>change({scanReveal:display.scanReveal===false})}>
-                  {this.context.owned('Scan reveal')}{!!display.enhancedMode && <span aria-hidden="true"> · {this.context.owned(display.scanReveal===false?'Off':'On')}</span>}
-                </button>
-                {!display.enhancedMode && <small>{this.context.owned('Choose True RGB, Semantic or an elevation mode to enable Scan reveal.')}</small>}
-              </>}
+              {ENABLE_ENHANCED_POINT_CLOUD && <div role="group" aria-label={this.context.owned('Scan reveal')}>
+                <div style={{fontWeight:600,marginBlockEnd:5}}>{this.context.owned('Scan reveal')}</div>
+                <div style={{display:'grid',gridTemplateColumns:'minmax(0,.7fr) minmax(0,1.1fr) minmax(0,1.45fr) 36px',gap:3}}>
+                  {(['off','load','auto'] as const).map((mode,i)=>
+                    <button key={mode} className="mly-text-action" type="button" disabled={!display.enhancedMode}
+                      style={{padding:'5px 2px',minWidth:0,minHeight:36,whiteSpace:'normal',overflowWrap:'anywhere',fontSize:'.8rem'}}
+                      aria-pressed={(display.scanMode ?? 'auto')===mode}
+                      onClick={()=>{if((display.scanMode ?? 'auto')!==mode)change({scanMode:mode});}}>
+                      {this.context.owned(['Off','On load','Automatic'][i])}
+                    </button>)}
+                  <button className="mly-text-action" type="button" aria-label={this.context.owned('Replay scan')}
+                    title={this.context.owned('Replay scan')} style={{padding:0,minWidth:0}}
+                    disabled={!display.enhancedMode || !this.props.replayScan || this.props.scanPaused || display.comparing ||
+                      this.props.pointCloudPrevious || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches}
+                    onClick={this.props.replayScan}>
+                    <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 4v6h6M3.5 10a9 9 0 1 1 1 7"/>
+                    </svg>
+                  </button>
+                </div>
+                <small>{this.context.owned(!display.enhancedMode ? 'Choose True RGB, Semantic or an elevation mode to enable Scan reveal.' :
+                  globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'Reduced motion is enabled.' :
+                  this.props.scanPaused ? 'Scans pause during playback and inspection.' :
+                  display.scanMode==='off' ? 'Replay manually without moving the camera.' :
+                  display.scanMode==='load' ? 'Scan once per new cloud.' : 'Scan on load, when leaving Legacy and after Frame cloud.')}</small>
+              </div>}
               {ENABLE_ENHANCED_POINT_CLOUD && display.enhancedMode ? <>
                 {display.enhancedMode===4 && <div>
                   <div className="mly-cloud-ramp" style={{background:'linear-gradient(to right,#30123b,#4685fa,#1ae4b6,#a4fc3c,#faba39,#e3440a,#7a0403)'}}/>
@@ -1573,12 +1595,38 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
 
           {page === 'cloud-focus' && <section className="mly-task-content mly-info-point-cloud mly-cloud-compact" aria-label={labels['cloud-focus']}>
             <div className="mly-cloud-tools mly-cloud-focus-actions">
+              {ENABLE_ENHANCED_POINT_CLOUD && change && <>
+                <div style={{display:'grid',gap:6,gridColumn:'1 / -1',minWidth:0}}>
+                  <button type="button" className="mly-text-action"
+                    style={{minHeight:34,fontSize:'inherit',fontWeight:600}}
+                    disabled={!liveOn && !!liveBlocker} aria-pressed={liveOn}
+                    onClick={()=>liveOn ? change({liveFocus:false}) :
+                      this.props.enableLiveFocus ? this.props.enableLiveFocus() : change({liveFocus:true})}>
+                    {this.context.owned(liveOn?'Disable Live focus':'Enable Live focus')}
+                  </button>
+                  {liveHint && <small role="status" style={{lineHeight:1.45,overflowWrap:'anywhere'}}>
+                    {this.context.owned(liveHint)}
+                  </small>}
+                </div>
+                {liveOn && <>
+                    <div style={{display:'flex',gap:4}}>
+                      {(['spotlight','isolate'] as const).map(style=><button type="button" className="mly-text-action" key={style}
+                        aria-pressed={(display.focusStyle ?? 'spotlight')===style} onClick={()=>change({focusStyle:style})}>
+                        {this.context.owned(style==='spotlight'?'Spotlight':'Isolate')}</button>)}
+                    </div>
+                    {!liveHint && <span role="status">{this.context.owned('Live GPU focus')}</span>}
+                    <button type="button" className="mly-text-action" aria-pressed={!!display.chaseCamera}
+                      onClick={()=>change({chaseCamera:!display.chaseCamera})}>{this.context.owned('Chase camera (3D)')}</button>
+                  </>}
+                {display.liveFocus && !this.props.pointCloudSceneFocus && <button type="button" className="mly-text-action"
+                  onClick={this.props.onClearPointCloudSceneFocus}>{this.context.owned('Clear Scene Focus')}</button>}
+              </>}
               <div className="mly-focus-row">
                 <button className="mly-text-action mly-coverage-action" type="button"
                   disabled={!!this.props.pointCloudPrevious}
                   title={this.context.t('cloudFocusHelp')}
                   onClick={() => this.props.onFocusPointCloudScene?.("photo")}>
-                  {this.context.owned(this.props.pointCloudSceneFocus?.mode === "photo" ? "Refocus Photo View" : "Focus Photo View")}
+                  {this.context.owned(display.liveFocus || this.props.pointCloudSceneFocus?.mode === "photo" ? "Refocus Photo View" : "Focus Photo View")}
                 </button>
                 <details>
                   <summary className="mly-cloud-guide" aria-label={this.context.t('cloudFocusHelp')}><CloudInfoIcon /></summary>

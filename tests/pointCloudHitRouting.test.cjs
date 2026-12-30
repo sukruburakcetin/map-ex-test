@@ -40,18 +40,39 @@ test('native redraw keeps camera unchanged for point selection and clear',()=>{
  assert.ok(!h.trace.some(e=>['resize','getCenter','setCenter'].includes(e[0])));
 });
 
-test('scene clicks leave inspection to the native popup without a photo toast',()=>{
- const h=setup('working'),seen=[];
- h.w.state.pointCloudVisible=true;
- h.w._filteredPointCloudPoints=[h.points[2],h.points[0]];
- h.w.describeCloudPoint=p=>seen.push(p);
- h.click([hit({pointindex:0,originalindex:2})]);
- h.click([hit({pointIndex:0,originalIndex:1})]);
- h.w.state.isMeasureMode=true;
- h.click([hit({pointIndex:1,originalIndex:0})]);
- assert.deepEqual(seen,[]);
+function sceneFixture(){
+ const h=setup('working'),seen=[],marks=[],pins=[],layer={id:'point-cloud-layer',visible:true,popupEnabled:false};
+ const w=h.w; w.state.pointCloudVisible=true;
+ w.state.imageId=w._pointCloudAcquisition.result.imageId='A';
+ w._filteredPointCloudPoints=[h.points[2],h.points[0]];
+ w._pointCloudMapLayer={layer,view:w.state.jimuMapView.view,
+   resolveHoverIndex:a=>(a.objectid??a.ObjectID)===145 ? 0 : -1,objectIds:()=>[145]};
+ w.describeCloudPoint=p=>seen.push(p);
+ w.highlightPointCloudMapSelection=id=>marks.push(id);
+ w._pointCloudViewerRenderer.setPinnedPoint=p=>pins.push(p);
+ w.redrawPhoto=()=>h.trace.push(['redraw']);
+ const click=(attrs={objectid:145,originalindex:2})=>h.click([{...hit(attrs),layer}]);
+ return {...h,click,seen,marks,pins};
+}
+test('FeatureLayer picks use the same original point for the card and photo, and the assigned map ID',()=>{
+ const h=sceneFixture();h.click();
+ assert.equal(h.seen[0],h.points[2]);assert.equal(h.pins[0],h.seen[0]);
+ assert.deepEqual(h.marks,[145]);assert.deepEqual(h.trace,[['redraw']]);
+ h.w.state.isMeasureMode=true;h.click({ObjectID:145,originalIndex:2});
+ assert.equal(h.seen.length,1);assert.equal(h.w.state.measurePoints.length,1);
 });
-
+test('stale ObjectIDs, replaced crops, lasso and previous clouds do not inspect or navigate',()=>{
+ const h=sceneFixture();h.click({ObjectID:99,originalIndex:2});
+ h.click({ObjectID:145,originalIndex:1});
+ h.w.state.isLassoMode=true;h.click();h.w.state.isLassoMode=false;
+ h.w.state.pointCloudPrevious=true;h.click();
+ assert.deepEqual([h.seen,h.marks,h.pins,h.trace],[[],[],[],[]]);
+});
+test('scene-only inspection works without a photo renderer',()=>{
+ const h=sceneFixture();h.w._pointCloudViewerRenderer=null;
+ h.w.state.cloudDisplay={target:'scene'};h.click();
+ assert.deepEqual(h.marks,[145]);assert.equal(h.seen[0],h.points[2]);
+});
 test('scene popup reads either field casing and keeps coordinate copy',()=>{
  const methods=['cloudSourceLabel','pointCloudPopupContent'].map(key=>cl.members.find(n=>n.name?.getText(sf)===key).getText(sf)).join('\n');
  const doc={createElement:tag=>({tag,style:{},children:[],append(...items){this.children.push(...items)},addEventListener(_,fn){this.click=fn}})};

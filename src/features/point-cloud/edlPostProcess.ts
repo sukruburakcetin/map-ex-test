@@ -1,3 +1,5 @@
+import {beamVertex,beamFragment} from './fovBeam';
+import { scanBasis } from './scanReveal';
 import { splatVertex,splatFragment,quadVertex,edlFragment } from './enhancedPointShaders';
 import type { PointCloudPoint } from '../../utils/pointCloudUtils';
 import type { CloudDisplay } from './pointCloudMapPolicy';
@@ -72,12 +74,21 @@ function save(g:GL){
   }};
 }
 
-export function createEnhancedPass(controller?:import('./semanticController').SemanticController,scan?:import('./scanReveal').ScanReveal){
+export function createEnhancedPass(controller?:import('./semanticController').SemanticController,scan?:import('./scanReveal').ScanReveal,
+  readFocus?:()=>import('./livePhotoFocus').LivePose|undefined,
+  readSwap?:()=>{image:string|null|undefined;time:number}|undefined){
+  let history:{color:WebGLTexture;depth:WebGLTexture}|undefined;
+  let lastSwap=-Infinity,fadeStart=-Infinity,lastPhoto:string|null|undefined,lastRef:unknown;
+  const matrices=new Float64Array(48);
+  let basis:ReturnType<typeof scanBasis>,lastOrigin:Float64Array|undefined,lastLon=NaN,lastLat=NaN;
   let sweep=-1,readyRadius=0;
   let unsubscribe:(()=>void)|undefined, pending:import('./semanticWorker').Classification|undefined;
   let labels:WebGLBuffer|null=null, heights:WebGLBuffer|null=null, ready=false;
   let gl:GL|undefined, failed=false;
   let points:WebGLProgram|null=null,quad:WebGLProgram|null=null,vao:WebGLVertexArrayObject|null=null;
+  let beam:WebGLProgram|null=null,beamFailed=false;
+  const beamLocations=new Map<string,WebGLUniformLocation|null>();
+  const eye=new Float32Array(3);
   let target:WebGLFramebuffer|null=null,color:WebGLTexture|null=null,depth:WebGLTexture|null=null,extra:WebGLBuffer|null=null;
   let width=0,height=0,rows:Frame['rows']|undefined,indices:Frame['indices'];
   let mode=0,previous=0,start=0,generation=controller?.generation;
@@ -85,12 +96,16 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
   function dispose(){
     unsubscribe?.();unsubscribe=undefined;pending=undefined;ready=false;
     if(gl){
+      if(history){gl.deleteTexture(history.color);gl.deleteTexture(history.depth);history=undefined;}
+      lastRef=undefined;
       if(labels)gl.deleteBuffer(labels);
       if(heights)gl.deleteBuffer(heights);
       labels=heights=null;
+      if(beam)gl.deleteProgram(beam);
       gl.deleteProgram(points);gl.deleteProgram(quad);gl.deleteFramebuffer(target);
       gl.deleteTexture(color);gl.deleteTexture(depth);gl.deleteVertexArray(vao);gl.deleteBuffer(extra);
     }
+    beam=null;beamFailed=false;beamLocations.clear();
     points=quad=null;target=null;color=depth=null;vao=null;extra=null;
     gl=undefined;rows=undefined;indices=undefined;locations.clear();width=height=mode=previous=0;
   }
@@ -115,7 +130,32 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
       };
       g.bindFramebuffer(g.DRAW_FRAMEBUFFER,target);
       g.bindBuffer(g.PIXEL_UNPACK_BUFFER,null);
-      const resize=w!==width||h!==height;
+      let resize=w!==width||h!==height;
+      // Only reuse pixels when the photo, ENU reference and all matrices
+      // match. Moving cameras fade in fresh points, never a stale silhouette.
+      const stamp=readSwap?.(),nowMs=performance.now();
+      const reference=f.space && 'reference' in f.space ? f.space.reference : undefined;
+      const same=!!reference && lastPhoto===stamp?.image && lastRef===reference &&
+        matrices.every((n,i)=>n===(i<16?f.view[i]:i<32?f.projection[i-16]:(f.model ?? identity)[i-32]));
+      const begin=stamp && stamp.time!==lastSwap && nowMs-stamp.time<240 &&
+        !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if(stamp)lastSwap=stamp.time;
+      if(begin)fadeStart=nowMs;
+      const blend=Math.min(1,(nowMs-fadeStart)/160);
+      if(history && (resize || begin || !same || blend>=1)){
+        g.deleteTexture(history.color);g.deleteTexture(history.depth);history=undefined;
+      }
+      if(begin && same && !resize && color && depth && w*h<=2500000){
+        const c=g.createTexture(),z=g.createTexture();
+        if(c && z){
+          history={color,depth};resize=true;color=c;depth=z;
+        }else{g.deleteTexture(c);g.deleteTexture(z);}
+      }
+      if(reference && stamp){
+        matrices.set(f.view);matrices.set(f.projection,16);matrices.set(f.model ?? identity,32);
+        lastPhoto=stamp.image;lastRef=reference;
+      }else lastRef=undefined;
+
       for(let i=0;i<2;i++){
         const tex=i?depth:color;
         g.activeTexture(g.TEXTURE0+i);g.bindSampler(i,null);g.bindTexture(g.TEXTURE_2D,tex);
@@ -161,7 +201,28 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
       }
       attr(5,ready?labels:null,1,g.UNSIGNED_BYTE);attr(6,ready?heights:null,1,g.FLOAT);
       g.useProgram(points);
-      const wave=scan && f.space && f.display.scanReveal!==false ? scan.sample(f.space) : undefined;
+      const pose=f.metrics && f.display.liveFocus ? readFocus?.() : undefined;
+      if(pose && f.space && 'origin' in f.space){
+        const {lon,lat}=pose;
+        if(lastOrigin!==f.space.origin || lastLon!==lon || lastLat!==lat){
+          lastOrigin=f.space.origin;lastLon=lon;lastLat=lat;
+          basis=scanBasis({lon,lat,rawLon:lon,rawLat:lat,max:150,scale:111320*Math.cos(lat*Math.PI/180)},f.space);
+        }
+        if(basis){
+          const {up,origin}=basis,scale=1/(up[0]*up[0]+up[1]*up[1]+up[2]*up[2]);
+          eye[0]=origin[0]+up[0]*pose.height;
+          eye[1]=origin[1]+up[1]*pose.height;
+          eye[2]=origin[2]+up[2]*pose.height;
+          g.uniform3fv(uniform('u_fovOrigin'),eye);
+          g.uniform3fv(uniform('u_fovEast'),basis.east);g.uniform3fv(uniform('u_fovNorth'),basis.north);
+          g.uniform3f(uniform('u_fovUp'),up[0]*scale,up[1]*scale,up[2]*scale);
+          g.uniform3fv(uniform('u_fovDir'),pose.dir);
+          g.uniform1f(uniform('u_fovCosHalf'),pose.cos);g.uniform1f(uniform('u_fovMaxDist'),150);
+          g.uniform1i(uniform('u_isolate'),Number(f.display.focusStyle==='isolate'));
+        }
+      }
+      g.uniform1f(uniform('u_fovActive'),pose && basis ? 1:0);
+      const wave=scan && f.space ? scan.sample(f.space) : undefined;
       g.uniform1f(uniform('u_scanActive'),wave?1:0);
       if(wave){
         if(wave.start!==sweep){sweep=wave.start;readyRadius=ready?0:-1;}
@@ -197,6 +258,33 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
       g.depthMask(!!f.metrics);g.enable(g.BLEND);g.blendEquation(g.FUNC_ADD);
       g.disable(g.SAMPLE_ALPHA_TO_COVERAGE);
       g.blendFuncSeparate(g.ONE,g.ONE_MINUS_SRC_ALPHA,g.ONE,g.ONE_MINUS_SRC_ALPHA);
+      // Behind the point composite, depth-tested against the existing scene.
+      // No geometry uploads, React state, extra clock or framebuffer.
+      if(pose && basis && f.space && 'origin' in f.space && !beamFailed &&
+         Math.hypot(pose.dir[0],pose.dir[1])>.001 && Number.isFinite(pose.height+pose.cos)){
+        try{
+          beam ??= program(g,beamVertex,beamFragment);
+          const loc=(key:string)=>{
+            if(!beamLocations.has(key))beamLocations.set(key,g.getUniformLocation(beam!,key));
+            return beamLocations.get(key)!;
+          };
+          g.useProgram(beam);
+          g.depthMask(false);
+          g.uniformMatrix4fv(loc('projection'),false,f.projection);
+          g.uniformMatrix4fv(loc('view'),false,f.view);
+          g.uniform3fv(loc('u_fovOrigin'),eye);
+          g.uniform3fv(loc('u_fovDir'),pose.dir);
+          g.uniform1f(loc('u_fovCosHalf'),pose.cos);
+          g.uniform3fv(loc('u_fovEast'),basis.east);
+          g.uniform3fv(loc('u_fovNorth'),basis.north);
+          g.uniform3fv(loc('u_groundUp'),basis.up);
+          g.uniform1f(loc('u_groundDelta'),.08-f.space.offset-pose.height);
+          g.drawArrays(g.TRIANGLE_STRIP,0,4);
+        }catch(error){
+          beamFailed=true;
+          console.warn('Live focus beam unavailable',error);
+        }finally{g.depthMask(!!f.metrics);}
+      }
       g.useProgram(quad);
       const u=(s:string)=>uniform(s,true),p=f.projection;
       g.uniform1i(u('cloudColor'),0);g.uniform1i(u('cloudDepth'),1);
@@ -206,11 +294,21 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
       const sign=reversed ? -1 : 1;
       g.uniform1i(u('reverseZ'),Number(reversed));
       g.uniform4f(u('depthTerms'),p[14]-sign*p[15],sign*p[11]-p[10],2*sign*p[15],-2*sign*p[11]);
-      g.uniform1f(u('opacity'),f.opacity);
+      if(history){
+        g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,history.color);
+        g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,history.depth);
+        g.uniform1f(u('opacity'),f.opacity*(1-blend));
+        g.uniform1f(u('u_edlStrength'),0);
+        g.drawArrays(g.TRIANGLE_STRIP,0,4);
+        g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,color);
+        g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,depth);
+      }
+      g.uniform1f(u('opacity'),f.opacity*(history?blend:0.55+0.45*blend));
       g.uniform1f(u('u_edlStrength'),f.metrics ? (f.display.edlStrength ?? 1.5) : 0);
       g.uniform1f(u('u_edlRadius'),f.display.edlRadius ?? 2);
       g.drawArrays(g.TRIANGLE_STRIP,0,4);
-      if(progress<1) f.redraw(); else previous=mode;
+      if(progress>=1)previous=mode;
+      if(progress<1 || blend<1)f.redraw();
       return true;
     } catch(error){
       failed=true;console.warn('Enhanced cloud unavailable. Using original renderer.',error);dispose();return false;

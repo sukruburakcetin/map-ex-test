@@ -28,6 +28,11 @@ export interface PointCloudLoadSession<V> {
   finishProgress(): void;
 }
 export interface PointCloudAcquisitionDependencies<V, R> {
+  playing?():boolean;
+  windowFor?(id:string):PointCloudSequencePosition[]|undefined;
+  covers?(result:R,id:string):boolean;
+  anchor?(result:R,id:string):R|undefined;
+  onStreaming?(active:boolean):void;
   defaultScope?: PointCloudScope;
   read(): PointCloudAcquisitionState<V>;
   readSequence(): { complete: PointCloudSequencePosition[] | null; sequenceId: string | null };
@@ -96,8 +101,127 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
     return automatic && follow && this.failures >= 3;
   }
 
-  /** Cancel just the delayed follow callback; disabling follow does not abort a current load. */
+  private stream?: {view:V; sequence:string|null; latest:string; busy:boolean; ready?:R;
+    controller?:AbortController; attempted?:string; last?:string; direction?:number};
+  private streaming=false;
+  get committingStream(){return this.streaming;}
+  private stopStream(){
+    const s=this.stream;
+    if(!s)return;
+    this.stream=undefined;
+    if(s.controller){s.controller.abort();this.dependencies.onStreaming?.(false);}
+  }
+
+  // A single transport and one replaceable destination. A completed prediction
+  // is retained only until we need it or invalidate this playback generation.
+  private advanceStream(imageId:string,view:V){
+    const d=this.dependencies,sequence=d.readSequence().sequenceId;
+    if(this.stream && (this.stream.view!==view || this.stream.sequence!==sequence))this.stopStream();
+    if(!this.stream){
+      if(this.followTimer)this.dependencies.cancelTimer(this.followTimer);
+      this.followTimer=null;
+      this.stream={view,sequence,latest:imageId,busy:false};
+    }
+    const s=this.stream;
+    s.latest=imageId;
+    if(s.busy)return;
+    const valid=()=>{
+      const a=d.read();
+      return this.stream===s && a.view===view && !view.destroyed && !!view.map &&
+        a.follow && !a.fullscreen && !a.paused && d.playing?.() &&
+        d.readSequence().sequenceId===sequence && !!(this.modeActive || a.visible);
+    };
+    const run=async()=>{
+      while(valid()){
+        const a=d.read(),id=s.latest;
+        if(a.imageId!==id)return;
+        const frames=d.windowFor?.(id) ?? d.readSequence().complete ?? a.sequenceImages;
+        const index=frames.findIndex(x=>String(x.id)===id);
+        const last=s.last ?? this.retained?.imageId;
+        const prior=last ? frames.findIndex(x=>String(x.id)===last) : -1;
+        if(index>=0 && prior>=0 && prior!==index){
+          const sign=Math.sign(index-prior);
+          if(s.direction && s.direction!==sign){s.ready=undefined;s.attempted=undefined;}
+          s.direction=sign;
+        }
+        s.last=id;
+        const covered=(key:string)=>!!this.retained && d.covers!(this.retained,key);
+        const need=!covered(id);
+        let target=id;
+        if(!need){
+          if(s.ready || index<0 || !s.direction)return;
+          const ahead=frames[index+3*s.direction] ?? frames[index+s.direction];
+          if(!ahead || covered(String(ahead.id)))return;
+          target=String(ahead.id);
+        }
+        if(s.ready){
+          const result=d.anchor!(s.ready,id);
+          // Keep a useful prediction through a hole between reconstructions.
+          // Never apply it to the wrong frame, or retain it after passing it.
+          if(!result && s.direction && index>=0){
+            const lead=(frames.findIndex(x=>String(x.id)===s.ready!.imageId)-index)*s.direction;
+            if(lead>0 && lead<=3 && frames[index+lead*s.direction])return;
+          }
+          s.ready=undefined;
+          if(result && valid() && d.read().imageId===id){
+            const signal=new AbortController().signal;
+            this.streaming=true;
+            try{
+              d.onContext(id,frames);
+              d.onResult(result,{imageId:id,view,automatic:true,forceDiscovery:false,
+                scope:d.defaultScope,sequenceImages:frames,signal,
+                current:()=>!!valid() && d.read().imageId===id,finishProgress:()=>{}});
+            }finally{this.streaming=false;}
+            await d.waitForMapEdits();
+            if(id===s.latest)return;
+            continue;
+          }
+        }
+        if(s.attempted===target)return;
+        s.attempted=target;
+        const controller=s.controller=new AbortController();
+        const deadline=d.schedule(()=>controller.abort(),90000);
+        const session:PointCloudLoadSession<V>={imageId:target,view,automatic:true,forceDiscovery:false,
+          scope:d.defaultScope,sequenceImages:frames,signal:controller.signal,
+          current:()=>!!valid() && !controller.signal.aborted,finishProgress:()=>{}};
+        d.onStreaming?.(true);
+        try{
+          const result=await d.loadTransport(session,frames,()=>{});
+          if(!valid())return;
+          if(result && !controller.signal.aborted)s.ready=result;
+          else if(target===s.latest && d.read().imageId===target)d.onResult(null,session);
+        }catch(error){
+          if(valid() && target===s.latest && d.read().imageId===target)d.onError(error,session);
+        }finally{
+          d.cancelTimer(deadline);
+          s.controller=undefined;
+          if(this.stream===s)d.onStreaming?.(false);
+        }
+      }
+    };
+    s.busy=true;
+    const prior=this.task;
+    const task=Promise.resolve(prior).catch(()=>{}).then(run).catch(error=>{
+      if(valid())console.warn('Point cloud streaming failed',error);
+    });
+    this.task=task;
+    void task.finally(()=>{
+      s.busy=false;
+      if(this.task===task)this.task=null;
+      if(valid() && s.latest!==s.last && d.read().imageId===s.latest)this.advanceStream(s.latest,view);
+    });
+  }
+
+  settlePlayback(){
+    if(!this.stream)return;
+    this.stopStream();
+    const a=this.dependencies.read();
+    if(a.imageId && a.follow && !a.paused && !a.fullscreen && this.retained?.imageId!==a.imageId)
+      this.onImage(a.imageId);
+  }
+  /** Stop speculative playback and delayed follow, leaving explicit loads alone. */
   cancelFollow(): void {
+    this.stopStream();
     if (this.followTimer) this.dependencies.cancelTimer(this.followTimer);
     this.followTimer = null;
   }
@@ -122,12 +246,18 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
    */
   onImage(imageId: string): void {
     const state = this.dependencies.read();
+    if(!this.dependencies.playing?.() || state.fullscreen || state.paused || !state.follow)this.stopStream();
     const previous = !!this.retained && this.retained.imageId !== imageId;
     if (state.fullscreen) { this.dependencies.onPrevious(previous); return; }
     if (!this.modeActive && !state.visible && !state.loading) return;
     if (!state.follow) { this.dependencies.onCloseForBrowsing(); return; }
     this.dependencies.onPrevious(previous);
     if (state.paused) return;
+    if(this.dependencies.playing?.() && this.dependencies.covers && this.dependencies.anchor &&
+       state.view?.type==='3d' && (this.retained || this.modeActive)){
+      this.advanceStream(imageId,state.view);
+      return;
+    }
     this.controller?.abort(); ++this.request;
     if (this.followTimer) this.dependencies.cancelTimer(this.followTimer);
     this.followTimer = this.dependencies.schedule(() => {
@@ -142,6 +272,7 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
    * a replacement is never allowed to overlap the previous map-edit barrier.
    */
   async load(automatic = false, forceDiscovery = false, scope = this.dependencies.defaultScope ?? 'street', source?: PointCloudLoadSession<V>['source']): Promise<void> {
+    this.stopStream();
     const { imageId, view } = this.dependencies.read();
     const version = this.queueVersion = (this.queueVersion || 0) + 1;
     const previous = this.task;

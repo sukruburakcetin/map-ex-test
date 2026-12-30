@@ -1,6 +1,18 @@
 import type {PointCloudPoint} from '../../utils/pointCloudUtils';
+export type ScanMode='off'|'load'|'auto';
+const preferenceKey='mapillary-explorer.scan-mode.v1';
+export function readScanMode():ScanMode{
+  try {
+    const value=globalThis.localStorage?.getItem(preferenceKey);
+    if(value==='off'||value==='load')return value;
+  }catch{/* Browser storage may be restricted. */}
+  return 'auto';
+}
+export function saveScanMode(mode:ScanMode){
+  try{globalThis.localStorage?.setItem(preferenceKey,mode);}catch{/* Keep the in-session selection. */}
+}
 type XY={lon:number;lat:number};
-type Source={key:object;rows:readonly PointCloudPoint[];marker?:XY;east:number;north:number};
+type Source={mode?:ScanMode;blocked?:boolean;loadedInLegacy?:boolean;key:object;rows:readonly PointCloudPoint[];marker?:XY;east:number;north:number};
 type Scene={origin:Float64Array;offset:number;convert:(src:Float64Array,out:Float64Array)=>unknown};
 type Photo={reference:{lng:number;lat:number;alt:number};toEnu:(...values:number[])=>number[]};
 export type Space=Scene|Photo;
@@ -50,6 +62,8 @@ export function scanBasis(b:Bounds,space:Space):Basis|undefined{
 
 export class ScanReveal {
   private key?:object;
+  private manual?:object;
+  private seen=new WeakSet<object>();
   private cached?:{rows:Source['rows'];bounds:Bounds;east:number;north:number};
   private bounds?:Bounds;
   private bases=new WeakMap<object,Basis>();
@@ -64,20 +78,33 @@ export class ScanReveal {
     this.motion?.removeEventListener?.('change',this.cancelMotion);
     this.motion=undefined;
   }
-  reset(){this.stop();this.key=undefined;this.bounds=undefined;this.cached=undefined;}
-  replay(){this.stop();this.key=undefined;this.redraw();}
+  reset(){this.manual=undefined;this.stop();this.key=undefined;this.bounds=undefined;this.cached=undefined;}
+  replay(){
+    const s=this.source();
+    if(!s || s.blocked || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
+    this.stop();this.manual=s.key;this.key=undefined;this.redraw();
+  }
+  cancel(){this.stop();this.manual=undefined;}
   private tick=()=>{
     this.frame=undefined;
     const s=this.source();
-    if(!s || s.key!==this.key || performance.now()-this.start>=duration || this.motion?.matches)this.stop();
+    if(!s || s.blocked || s.key!==this.key || performance.now()-this.start>=duration || this.motion?.matches)this.stop();
     else this.frame=requestAnimationFrame(this.tick);
     this.redraw();
   };
   sample(space:Space){
     const s=this.source();
     if(!s || !s.rows.length){this.stop();return;}
+    if(s.blocked){
+      this.cancel();this.key=s.key;this.seen.add(s.key);return;
+    }
     if(s.key!==this.key){
+      const requested=this.manual===s.key;
+      this.manual=undefined;
+      const skip=s.mode==='off'||(s.mode==='load' && (s.loadedInLegacy || this.seen.has(s.key)));
+      this.seen.add(s.key);
       this.stop();this.key=s.key;
+      if(!requested && skip)return;
       if(typeof requestAnimationFrame!=='function')return;
       this.motion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
       if(this.motion?.matches)return;

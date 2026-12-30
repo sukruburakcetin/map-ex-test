@@ -784,6 +784,18 @@ async function findNearbyCluster(meta: PointCloudMeta, token: string, signal?: A
 // Recover the camera in the same datum as the raw vertices, before cache
 // eviction. Opaque shot keys require a unique sub-metre computed position.
 // A GPS-only location, a neighbouring cluster or a suffix match cannot identify a shot.
+export function followCenter(result:PointCloudResult,id:string):PointCloudResult['captureCenter']{
+    if(id===result.imageId && result.captureCenter)return result.captureCenter;
+    const records=result.primaryPoseSample?.records;
+    if(records?.length!==1)return;
+    const rec=records[0],shot=rec._rawRec?.shots?.[id];
+    if(![shot?.rotation,shot?.translation].every(a=>Array.isArray(a)&&a.length===3&&a.every(Number.isFinite)))return;
+    const pose=extractCameraPose(rec._rawRec,id);
+    if(!pose)return;
+    const [x,y,z]=pose.origin,center=enuToWgs84({x,y,z},rec.refLla);
+    if(Number.isFinite(center.lon+center.lat+center.alt))return {...center,match:'id'};
+}
+
 function captureCenter(records: ParsedReconstruction[], meta: PointCloudMeta): PointCloudResult['captureCenter'] {
     if (records.length !== 1) return;
     const record = records[0], shots = record._rawRec?.shots;
@@ -821,6 +833,20 @@ function sampleViewerPoses(records: ParsedReconstruction[], source: number): Poi
         shots['sample_'+kept++] = {rotation:[...shot.rotation], translation:[...shot.translation]};
     }
     if (kept) return {source, records:[{refLla:{...rec.refLla},_rawRec:{shots}}]};
+}
+
+// Capture scope is the default for Follow images. Keep only real sequence
+// shots, independently of the LRU lifetime of the decoded point arrays.
+function captureShots(records:ParsedReconstruction[],frames:{id:string}[],id:string,url:string):PointCloudResult['primaryPoseSample']{
+    if(records.length!==1)return;
+    const {refLla,_rawRec}=records[0],index=frames.findIndex(frame=>String(frame.id)===id);
+    if(index<0 || !_rawRec?.shots?.[id])return;
+    const shots=Object.create(null);
+    for(const frame of frames.slice(Math.max(0,index-32),index+33)){
+        const shot=_rawRec.shots[frame.id];
+        if(shot)shots[frame.id]=shot;
+    }
+    return {key:clusterKey(url),records:[{refLla,_rawRec:{shots}}]};
 }
 
 export async function loadPointCloud(
@@ -883,6 +909,8 @@ export async function loadPointCloud(
                 const center = source.imageId === imageId && source.url === meta.sfmClusterUrl ? captureCenter(records,meta) : undefined;
                 return {
                     captureCenter: center, captureAltitude: center?.alt,
+                    ...(scope==='capture' && source.imageId===imageId && source.url===meta.sfmClusterUrl
+                      ? {primaryPoseSample:captureShots(records,sequenceImages,imageId,source.url)} : {}),
                     diagnosticPoses: sampleViewerPoses(records,0),
                     points: merged.points, totalPoints, wasDownsampled: false, referenceLla: records[0].refLla,
                     imageId, scope, sourceImageId: source.imageId, sfmClusterUrl: source.url, clusterCount: 1,

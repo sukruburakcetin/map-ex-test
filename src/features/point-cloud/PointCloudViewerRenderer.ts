@@ -19,6 +19,7 @@ export interface PointCloudRendererDependencies {
   readResident?(): {points: readonly PointCloudPoint[]; originalIndex(index:number):number} | undefined;
   readDisplay?(): import('./pointCloudMapPolicy').CloudDisplay;
   projectionChanged?():void;
+  syncFrame?(v:number[]|Float32Array,p:number[]|Float32Array,ref:PointCloudReference):Float32Array|null|undefined;
   cameraHeightChanged?(eye:number,east:number,north:number,reference:PointCloudReference):void;
   readPixelRatio(): number;
   readOpaquePass(): number;
@@ -187,6 +188,11 @@ export class PointCloudViewerRenderer {
       return {viewMatrix, heightMask:renderer._heightMask, photoSource:renderer._photoSource, projectionMatrix:renderer._lastProjMatrix, reference:renderer._currentReference};
     }
     return { ...(includePreview && renderer._heightMask ? {heightMask:renderer._heightMask} : {}), ...(includePreview && renderer._excluded ? {excluded:renderer._excluded} : {}), ...(includePreview && renderer._focus ? {focus: renderer._focus} : {}), ...(includePreview && renderer._offset ? {offset: renderer._offset} : {}), viewMatrix: renderer._lastViewMatrix, projectionMatrix: renderer._lastProjMatrix, reference: renderer._currentReference };
+  }
+
+  prepareReplacementAlignment(callback:()=>void){
+    const r=this.renderer;
+    if(r)r._firstFrame=()=>queueMicrotask(()=>{if(this.active && this.renderer===r && this.ready)callback();});
   }
 
   prepareReplacement(firstFrame: () => void) {
@@ -970,6 +976,10 @@ export class PointCloudViewerRenderer {
       /** Snapshot camera matrices and draw points/highlight with the original depth and attribute order. */
       render(context: PointCloudGL, viewMatrix: number[] | Float32Array, projectionMatrix: number[] | Float32Array) {
         if (this._gl!==context) return;
+        const aligned=this._currentReference && this._photoSource===undefined
+          ? dependencies.syncFrame?.(viewMatrix,projectionMatrix,this._currentReference) : undefined;
+        if(aligned===null){this._lastViewMatrix=null;return;}
+        if(aligned)viewMatrix=aligned;
         // [4.5.0 Update] Intercept and cache matrices for the outside Raycaster
         const moved=changed(this._lastViewMatrix,viewMatrix);
         const zoomed=changed(this._lastProjMatrix,projectionMatrix);
@@ -977,7 +987,7 @@ export class PointCloudViewerRenderer {
         if (moved) this._lastViewMatrix = new Float32Array(viewMatrix);
         if (zoomed) this._lastProjMatrix = new Float32Array(projectionMatrix);
         if (moved || zoomed) dependencies.projectionChanged?.();
-        if (this._currentReference && dependencies.cameraHeightChanged && this._vertexCount) {
+        if (!aligned && this._currentReference && dependencies.cameraHeightChanged && this._vertexCount) {
           const v = viewMatrix;
           const eye = this._currentReference.alt - (v[8]*v[12]+v[9]*v[13]+v[10]*v[14]);
           if (Number.isFinite(eye)) dependencies.cameraHeightChanged(eye,

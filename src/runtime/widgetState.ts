@@ -219,6 +219,7 @@ export interface WidgetState {
   pointCloudIncomplete?: boolean;
   pointCloudExportLoading?: boolean;
   pointCloudLoading?: boolean;
+  cloudStreaming?: boolean;
   pointCloudVisible?: boolean;
   pointCloudCatalog?: { imageId: string; entries: import("../utils/pointCloudUtils").PointCloudCatalogEntry[]; searching: boolean; partial: boolean };
   pointCloudSceneFocus?: { pending?: boolean; mode: 'photo' | 'selection' | 'cluster'; clusterKey?: string; lowHeight?: number; preview?: boolean; comparison?: import('../features/point-cloud/PointCloudMapLayer').PreviewComparison; showingOriginal?: boolean; pitchPreview?: boolean; heightPreview?: boolean; count: number };

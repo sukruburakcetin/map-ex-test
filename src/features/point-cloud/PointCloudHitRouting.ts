@@ -24,6 +24,7 @@ export interface PointCloudHitRoutingDependencies<G extends PointCloudHitGeometr
   readRenderer(): { setHighlight(index: number): void; setPinnedPoint?(point: PointCloudPoint | null): void } | null;
   readViewer(): { triggerRerender?(): void; resize(): void; getCenter(): Promise<number[]>; setCenter(center: number[]): void } | null;
   notifyUpdating(): void;
+  inspectFeature?(layer:unknown, attrs:Record<string,unknown>):boolean;
   highlightMapSelection?(objectId: number | null): void;
 }
 
@@ -179,6 +180,9 @@ export class PointCloudHitRouting<G extends PointCloudHitGeometry> {
       if (d.readState().isViewshedMode && d.readState().jimuMapView) {
         void d.placeViewshed(geom); return true;
       }
+      // Only ordinary scene clicks reach inspection. Tool owners consume their
+      // own endpoints above. A handled stale hit must not navigate the viewer.
+      if (d.inspectFeature?.(hit.graphic.layer ?? hit.layer, attrs)) return true;
       d.highlightMapSelection?.(typeof rawObjectId === "number" && Number.isFinite(rawObjectId) ? rawObjectId : null);
       const renderer = d.readRenderer();
       if (renderer) {

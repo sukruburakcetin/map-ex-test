@@ -284,12 +284,15 @@ export interface InfoBoxProps {
   inspectPhotoHost?: HTMLElement | null;
   inspectPhotoImage?: string | null;
   changeCloudDisplay?: (patch: Partial<import('../features/point-cloud/pointCloudMapPolicy').CloudDisplay>, color?: import('../features/point-cloud/pointCloudMapPolicy').CloudColor) => void;
-  rendererHealth?:{status:string;points:number;resident:boolean;reason?:string;blocker:string;retry?:()=>void};
+  enableLiveFocus?:()=>void;
+  rendererHealth?:{liveBlocker?:string;status:string;points:number;resident:boolean;reason?:string;blocker:string;retry?:()=>void};
   cloudAuto?: boolean;
   cloudGpu?: boolean;
   changeCloudGpu?: (mode:'auto'|'layer'|'gpu')=>void;
   sampleCloudMotion?: (done:(report:string)=>void, hidden?:boolean) => () => void;
   frameCloud?: () => void;
+  replayScan?: () => void;
+  scanPaused?: boolean;
   pointCloudColorMode?: import('../features/point-cloud/pointCloudMapPolicy').CloudColor;
   pointCloudCorridorPointCount?: number;
   cloudArea?: import('../features/point-cloud/pointCloudGeometry').CloudArea;

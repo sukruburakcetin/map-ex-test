@@ -12,6 +12,9 @@ uniform vec3 limits;
 uniform vec4 filters;
 uniform float diameter, u_transitionProgress;
 uniform bool scene;
+uniform float u_fovActive,u_fovCosHalf,u_fovMaxDist;
+uniform vec3 u_fovOrigin,u_fovDir,u_fovEast,u_fovNorth,u_fovUp;
+uniform bool u_isolate;
 uniform int u_prevColorMode, u_colorMode;
 uniform float u_scanActive,u_scanRadius,u_scanRiseWindow,u_scanMaxRadius,u_readyRadius;
 uniform vec3 u_scanOrigin,u_scanEast,u_scanNorth,u_scanUp;
@@ -44,6 +47,18 @@ void main(){
     metrics.w>=filters.y || metrics.w<filters.z || metrics.w>filters.w || any(greaterThan(cutoff,limits)))
     : photoMask.a<127.5)) {
     gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=1.; tint=vec3(0.); widthPx=1.; return;
+  }
+  if(scene && u_fovActive>.5){
+    vec3 offset=position-u_fovOrigin;
+    vec3 ray=vec3(dot(offset,u_fovEast),dot(offset,u_fovNorth),dot(offset,u_fovUp));
+    float distanceM=length(ray);
+    float cosine=dot(ray/max(distanceM,.0001),u_fovDir);
+    if(u_isolate && (cosine<u_fovCosHalf || distanceM>u_fovMaxDist)){
+      gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;v_scanAlpha=0.;return;
+    }
+    float weight=smoothstep(u_fovCosHalf-.04,u_fovCosHalf+.04,cosine)
+      *(1.-smoothstep(.85*u_fovMaxDist,u_fovMaxDist,distanceM));
+    if(!u_isolate)pointAlpha*=mix(.18,1.,weight);
   }
   vec3 pos=position;
   if(u_scanActive>.5){

@@ -39,3 +39,31 @@ test('one clock, no idle frames, replay, cancellation, reduced motion and unmoun
  current={...src,key:{}};scan.sample(space);assert.equal(frames.size,1)
  scan.reset();assert.equal(frames.size+events.size,0)
 })
+test('Off allows manual replay, On load skips Legacy and repeated clouds, playback cancels',()=>{
+ const s={...src,key:{},mode:'off'}
+ const scan=new api.ScanReveal(()=>s,()=>{})
+ assert.equal(scan.sample(space),undefined)
+ scan.replay();assert.ok(scan.sample(space))
+ scan.cancel();s.mode='load';assert.equal(scan.sample(space),undefined)
+ scan.reset();assert.equal(scan.sample(space),undefined)
+ s.key={};s.loadedInLegacy=true;assert.equal(scan.sample(space),undefined)
+ s.key={};s.loadedInLegacy=false;assert.ok(scan.sample(space))
+ s.blocked=true;step(now+10);assert.equal(frames.size,0)
+ scan.replay();assert.equal(scan.sample(space),undefined)
+ s.key={};scan.sample(space);s.blocked=false
+ assert.equal(scan.sample(space),undefined)
+ scan.reset();s.mode='auto';s.loadedInLegacy=true;assert.ok(scan.sample(space))
+ scan.reset();assert.equal(frames.size,0)
+})
+test('scan preference persists, invalid or blocked storage defaults to automatic',()=>{
+ const scope={},m={}
+ const values=new Map()
+ scope.localStorage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)}
+ new Function('exports','globalThis',ts.transpile(source,{module:1,target:7}))(m,scope)
+ assert.equal(m.readScanMode(),'auto')
+ for(const v of ['off','load','auto','unknown']){
+   m.saveScanMode(v);assert.equal(m.readScanMode(),v==='unknown'?'auto':v)
+ }
+ Object.defineProperty(scope,'localStorage',{get(){throw Error('denied')}})
+ m.saveScanMode('load');assert.equal(m.readScanMode(),'auto')
+})

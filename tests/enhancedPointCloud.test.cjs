@@ -133,3 +133,49 @@ test('shaded canopy gains vegetation without promoting neutral, blue, bright or 
   const {classIds}=classifyCloud({positions,colors:new Uint8Array(samples.flat())})
   assert.deepEqual([...classIds],[3,0,0,0,0,1])
 })
+test('stream crossfade reuses only a matching photo and drops its old textures on movement',()=>{
+ const {gl,f,calls}=fixture()
+ let time=-Infinity
+ const pass=createEnhancedPass(undefined,undefined,undefined,()=>({image:'A',time}))
+ f.space={reference:{lng:1,lat:2,alt:3}}
+ assert.ok(pass.render(gl,f));time=performance.now()
+ assert.ok(pass.render(gl,f));assert.equal(calls('drawArrays').length,3)
+ f.view[12]=1;assert.ok(pass.render(gl,f))
+ assert.equal(calls('drawArrays').length,4);assert.equal(calls('deleteTexture').length,2)
+ pass.dispose()
+})
+test('beam shares the scene pose, writes no depth and adds no uploads or redraw loop',()=>{
+ const {gl,f,calls,counts}=fixture()
+ let pose={lon:0,lat:0,height:1.7,dir:[0,1,0],cos:0.8}
+ const pass=createEnhancedPass(undefined,undefined,()=>pose)
+ const writes=[],depth=gl.depthMask,draw=gl.drawArrays
+ let mask
+ gl.depthMask=v=>{mask=v;depth(v)}
+ gl.drawArrays=(...args)=>{writes.push(mask);draw(...args)}
+ gl.getUniformLocation=(_,name)=>name
+ f.metrics={}
+ f.space={origin:new Float64Array(3),offset:3,convert:(src,dest)=>{
+   for(let i=0;i<12;i++)dest[i]=src[i]*(i%3===2?1:111320)
+   return true
+ }}
+ assert.ok(pass.render(gl,f));assert.deepEqual(writes,[true])
+ const initial=calls('bufferData').length
+ f.display.liveFocus=true
+ for(const style of ['spotlight','isolate']){
+   f.display.focusStyle=style
+   assert.ok(pass.render(gl,f))
+   assert.deepEqual(writes.slice(-2),[false,true])
+   const values=k=>calls('uniform3fv').filter(a=>a[1]===k).slice(-2).map(a=>Array.from(a[2]))
+   assert.deepEqual(values('u_fovDir'),[pose.dir,pose.dir])
+   const [a,b]=values('u_fovOrigin');assert.deepEqual(a,b)
+   assert.ok(Math.abs(b[2]+calls('uniform1f').find(a=>a[1]==='u_groundDelta')[2]-.08)<1e-5)
+   pose.dir=[1,0,0]
+ }
+ assert.equal(calls('bufferData').length,initial)
+ assert.equal(counts()[1],0)
+ const n=writes.length
+ delete f.metrics;assert.ok(pass.render(gl,f));assert.equal(writes.length,n+1)
+ f.metrics={};pose=undefined;assert.ok(pass.render(gl,f));assert.equal(writes.length,n+2)
+ f.display.enhancedMode=0;assert.equal(pass.render(gl,f),false);assert.equal(writes.length,n+2)
+ pass.dispose();assert.equal(calls('deleteProgram').length,3)
+})

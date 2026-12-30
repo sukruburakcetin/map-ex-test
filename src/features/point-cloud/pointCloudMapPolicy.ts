@@ -106,7 +106,7 @@ export function pointCloudMapLayerProperties<R>(activeRenderer: R, definitionExp
       { name: "distanceFromCamera", type: "double", alias: "Distance from Car (m)" },
     ],
     outFields: ["*"],
-    popupEnabled: true,
+    popupEnabled: false,
     popupTemplate: {
       title: "Point Cloud Node",
       content: `
@@ -130,7 +130,10 @@ export function pointCloudMapLayerProperties<R>(activeRenderer: R, definitionExp
 export type CloudColor = 'local' | 'rgb' | 'elevation' | 'distance' | 'source' | 'mono';
 export const ENABLE_ENHANCED_POINT_CLOUD = true;
 export interface CloudDisplay {
-  scanReveal?:boolean;
+  liveFocus?:boolean;
+  focusStyle?:'spotlight'|'isolate';
+  chaseCamera?:boolean;
+  scanMode?:import('./scanReveal').ScanMode;
   enhancedMode?:0|1|2|3|4;
   hiddenClasses?:number;
   hideSky?:boolean;
