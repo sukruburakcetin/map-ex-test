@@ -1,3 +1,13 @@
+import type {PointCloudPoint} from '../../utils/pointCloudUtils';
+
+export function observerScreen(frame:{viewMatrix:Float32Array;projectionMatrix:Float32Array;offset?:{east?:number;north?:number;shift:number}},v:number[]){
+  const mul=(m:Float32Array,b:number[])=>[0,1,2,3].map(i=>m[i]*b[0]+m[i+4]*b[1]+m[i+8]*b[2]+m[i+12]*b[3]);
+  const offset=frame.offset;
+  const [x,y,z,w]=mul(frame.projectionMatrix,mul(frame.viewMatrix,
+    [v[0]+(offset?.east??0),v[1]+(offset?.north??0),v[2]+(offset?.shift??0),1]));
+  if(![x,y,z,w].every(Number.isFinite)||w<=0||Math.max(Math.abs(x),Math.abs(y),Math.abs(z))>w)return;
+  return [50*(1+x/w),50*(1-y/w)];
+}
 /** Picked shifted ArcGIS coordinates; z is retained in the point-cloud map height frame. */
 export interface ViewshedPick { longitude: number; latitude: number; z: number; }
 export interface ViewshedSpecification {
@@ -21,6 +31,7 @@ export interface PointCloudViewshedDependencies<A, V> {
   read(): { enabled: boolean; view: V | null | undefined };
   /** Load SDK constructors only; stale clicks must not construct detached analysis objects. */
   loadFactory(): Promise<(specification: ViewshedSpecification) => A>;
+  groundOverlay?:()=>void;
   warn(...args: unknown[]): void;
 }
 
@@ -29,7 +40,9 @@ export interface PointCloudViewshedDependencies<A, V> {
  * this feature adds no timers, point-cloud requests or alternative height policy.
  */
 export class PointCloudViewshed<A extends ViewshedResource, V extends ViewshedView<A>> {
+  source?:PointCloudPoint;
   private analysis: A | null = null;
+  get sdkAnalysis(){return this.analysis;}
   private context: { view: V; map: unknown; collection: ViewshedCollection<A> } | null = null;
   private revision = 0;
   /** Reject GPU readbacks started before clear or replacement. */
@@ -42,7 +55,7 @@ export class PointCloudViewshed<A extends ViewshedResource, V extends ViewshedVi
    * Check enabled SceneView/map/collection/revision before and after SDK construction.
    * Failed current requests are contained/retryable; stale requests remain silent.
    */
-  async place(point: ViewshedPick): Promise<void> {
+  async place(point: ViewshedPick,source?:PointCloudPoint): Promise<void> {
     this.clear();
     const { enabled, view } = this.dependencies.read();
     if (!enabled || !view?.map || view.destroyed || view.type !== '3d' || !view.analyses) return;
@@ -60,7 +73,10 @@ export class PointCloudViewshed<A extends ViewshedResource, V extends ViewshedVi
       created = factory(pointCloudViewshedSpecification(point));
       if (!current()) { this.destroy(created); return; }
       this.analysis = created;
-      context.collection.add(created);
+      this.source=source;
+      // The native visualization paints every scene fragment including cloud points.
+      if(this.dependencies.groundOverlay)this.dependencies.groundOverlay();
+      else context.collection.add(created);
     } catch (error) {
       const report = current();
       if (created && this.analysis === created) this.clear();
@@ -78,11 +94,12 @@ export class PointCloudViewshed<A extends ViewshedResource, V extends ViewshedVi
    * Clear is reusable/idempotent even after host view replacement or SDK cleanup errors.
    */
   clear(): void {
+    this.source=undefined;
     ++this.revision;
     const analysis = this.analysis, context = this.context;
     this.analysis = null; this.context = null;
     if (!analysis) return;
-    try { context?.collection.remove(analysis); } catch (error) { this.dependencies.warn('Could not remove viewshed analysis:', error); }
+    try { if(!this.dependencies.groundOverlay)context?.collection.remove(analysis); } catch (error) { this.dependencies.warn('Could not remove viewshed analysis:', error); }
     this.destroy(analysis);
   }
 

@@ -135,11 +135,13 @@ export interface CloudDisplay {
   liveFocus?:boolean;
   focusStyle?:'spotlight'|'isolate';
   chaseCamera?:boolean;
+  scanOnModeChange?:boolean;
   scanMode?:import('./scanReveal').ScanMode;
   enhancedMode?:0|1|2|3|4|5;
   hiddenClasses?:number;
   hideSky?:boolean;
   dimGround?:boolean;
+  nearGround?:boolean;
   hagRange?:readonly [number,number];
   edlStrength?:number;
   edlRadius?:number;

@@ -3,6 +3,7 @@ const root=path.join(__dirname,'../src');
 function fixture(){
  let index=0,dirty=false;const slots=[],pending=[],scrolls=[],jsx=(type,props,...children)=>({type,props:props||{},children}),cache=new Map();
  const React={useState(initial){const i=index++;if(!(i in slots))slots[i]=initial;return[slots[i],value=>{const next=typeof value==='function'?value(slots[i]):value;if(next!==slots[i]){slots[i]=next;dirty=true}}]},useRef(initial){const i=index++;return slots[i]||(slots[i]={current:initial})},useMemo:fn=>fn(),useEffect(fn,deps){const i=index++;if(!slots[i]||deps.some((v,n)=>v!==slots[i][n])){slots[i]=deps;pending.push(fn)}}};
+ React.useLayoutEffect=React.useEffect;
  function load(file){if(cache.has(file))return cache.get(file);const m={exports:{}};cache.set(file,m.exports);new Function('exports','require',ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.React}}).outputText)(m.exports,id=>{
  if(id==='jimu-core')return{React,jsx};if(id.endsWith('WidgetLocale'))return{useWidgetLocale:()=>({t:k=>k,owned:s=>s,formatLocale:'en-US'})};if(id.endsWith('placeIcons'))return{placeCategoryIcon:()=>''};if(id.endsWith('PresentationText'))return{englishPresentation:{text:s=>s}};
  return load(path.relative(root,path.resolve(root,path.dirname(file),id+'.ts')));
@@ -14,7 +15,7 @@ function fixture(){
   for(let turns=0;turns<10;turns++){
    index=0;dirty=false;const tree=LoadedPlacesList(props);nodes=[];
    function walk(n){if(Array.isArray(n))n.forEach(walk);else if(n&&typeof n==='object'){nodes.push(n);walk(n.children)}}walk(tree);
-   const rowNodes=nodes.filter(n=>n.props['data-place-id']);for(const n of nodes)if(n.props.ref&&n.props.role==='group')n.props.ref.current={querySelectorAll:()=>rowNodes.map(row=>({dataset:{placeId:row.props['data-place-id']},scrollIntoView:()=>scrolls.push(row.props['data-place-id'])}))};
+   const rowNodes=nodes.filter(n=>n.props['data-place-id']);for(const n of nodes)if(n.props.ref&&n.props.role==='group')n.props.ref.current={querySelector:selector=>{assert.equal(selector,"button[data-place-id]");return {focus(){}}},querySelectorAll:()=>rowNodes.map(row=>({dataset:{placeId:row.props['data-place-id']},scrollIntoView:()=>scrolls.push(row.props['data-place-id'])}))};
    while(pending.length)pending.shift()();if(!dirty)return nodes;
   }throw Error('Effects did not settle');
  }

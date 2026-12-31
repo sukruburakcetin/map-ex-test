@@ -77,13 +77,16 @@ test('coverage guide retains live status, input hints, focus bindings and action
   assert.equal(checkbox.props.checked, false);
   checkbox.props.onChange({ currentTarget: { checked: false } });
   checkbox.props.onChange({ currentTarget: { checked: true } });
-  tree.find(node => node.type === 'button' && node.children.includes('Reduce tilt')).props.onClick();
+  assert.equal(find('aria-label','Reduce tilt'), undefined);
+  const ready = render({status:{...props.status, busy:false}});
+  ready.find('aria-label','Reduce tilt').props.onClick();
+  assert.deepEqual(ready.calls, [['action','tilt']]);
 
   const alert = find('role', 'alert');
   assert.ok(nodes(alert).some(node => node.type === 'OwnedMessage' && node.props.source === 'Image error'));
   nodes(alert).find(node => node.type === 'button' && node.children.includes('appRetryImage')).props.onClick();
   find('aria-label', 'appDismissImageError').props.onClick();
-  assert.deepEqual(calls, [['toggle'], ['close'], ['close'], ['hide'], ['action', 'tilt'], ['retry'], ['dismiss']]);
+  assert.deepEqual(calls, [['toggle'], ['close'], ['close'], ['hide'], ['retry'], ['dismiss']]);
 });
 
 test('image error can render independently of the guide, with retry gated by availability', () => {

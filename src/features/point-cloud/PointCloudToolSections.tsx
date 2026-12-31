@@ -4,7 +4,7 @@ import { React, jsx } from 'jimu-core';
 import type { InfoBoxProps } from '../../components/types';
 import { cloudMeasurePanelStyle, cloudToolToggleStyle, cloudMeasureHeadingStyle, cloudMeasureTrackStyle, cloudMeasureThumbStyle, cloudToolHelpStyle, cloudToolNextStepStyle, cloudToolClearStyle, cloudLassoPanelStyle, cloudLassoHeadingStyle, cloudLassoTrackStyle, cloudLassoThumbStyle, cloudSightPanelStyle, cloudSightHeadingStyle, cloudSightTrackStyle, cloudSightThumbStyle, cloudViewshedPanelStyle, cloudViewshedHeadingStyle, cloudViewshedTrackStyle, cloudViewshedThumbStyle } from '../../styles/pointCloudTools';
 
-export type PointCloudMeasureToolsProps = Pick<InfoBoxProps, 'isMeasureMode' | 'measurePoints' | 'measurementUnit' | 'measurementRows' | 'onMeasurementFile' | 'measurementEdit' | 'onMeasurementAction' | 'onMeasurementUnit' | 'onToggleMeasureMode' | 'onClearMeasurement'>;
+export type PointCloudMeasureToolsProps = Pick<InfoBoxProps, 'isMeasureMode' | 'measurePoints' | 'measurementUnit' | 'measurementRows' | 'onMeasurementFile' | 'measurementEdit' | 'onMeasurementAction' | 'onMeasurementUnit' | 'onToggleMeasureMode' | 'onClearMeasurement'> & {children?:React.ReactNode};
 
 type CheckSupport = NonNullable<NonNullable<InfoBoxProps['measurementEdit']>['checkSupport']>;
 
@@ -51,7 +51,7 @@ function CopyMeasurement({ text }: { text: string }) {
 /** Show the supplied measurement progress and forward toggle/clear actions; no distances are calculated here.
  * InfoBox retains the point-cloud visibility guard. No tool state or event subscriptions are owned here.
  */
-export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ isMeasureMode, measurePoints, onMeasurementFile, measurementEdit, onMeasurementAction, measurementRows, measurementUnit, onMeasurementUnit, onToggleMeasureMode, onClearMeasurement }) => {
+export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ children, isMeasureMode, measurePoints, onMeasurementFile, measurementEdit, onMeasurementAction, measurementRows, measurementUnit, onMeasurementUnit, onToggleMeasureMode, onClearMeasurement }) => {
   const { t, owned } = useWidgetLocale();
   const summary = [owned('Approximate measurements from reconstructed points.'),
     ...(measurementRows ?? []).map(([name, value]) => owned(name) + '  ' + value)].join('\n');
@@ -71,7 +71,7 @@ export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ 
                 style={cloudToolToggleStyle}
               >
                 <span className="mly-tool-heading" style={cloudMeasureHeadingStyle(isMeasureMode)}>
-                  <span className="mly-tool-text"> {t('uiMeasure')} </span>
+                  <span className="mly-tool-text"><span className="mx-case">{t('uiMeasure').toLowerCase()}</span><small>{owned('Distance & height')}</small></span>
                 </span>
                 <div
                   style={cloudMeasureTrackStyle(isMeasureMode)}
@@ -84,6 +84,7 @@ export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ 
 
               {isMeasureMode && (
                 <div className="mx-analysis" style={cloudToolHelpStyle}>
+                  {children}
                   {measurementEdit?.endpoint !== undefined && (
                     <div role="status" style={cloudToolNextStepStyle}>
                       {owned(measurementEdit.endpoint === 0 ? 'Pick a new start point.' : 'Pick a new end point.')}
@@ -187,7 +188,7 @@ export const PointCloudMeasureTools: React.FC<PointCloudMeasureToolsProps> = ({ 
                       data-cloud-clear="" type="button"
                     style={cloudToolClearStyle}
                     >
-                       {t('uiClear')} </button>
+                       {t('uiClear')==='CLEAR'?'Clear':t('uiClear')} </button>
                   )}
                 </div>
               )}
@@ -202,7 +203,7 @@ export type PointCloudLassoToolsProps = Pick<InfoBoxProps, 'isLassoMode' | 'hasL
 export const PointCloudLassoTools: React.FC<PointCloudLassoToolsProps> = ({
   isLassoMode, hasLassoDrawing, lassoSelectionCount, onToggleLassoMode, onClearLasso,
 }) => {
-  const { t } = useWidgetLocale();
+  const { t, owned } = useWidgetLocale();
   const completed = lassoSelectionCount != null;
   return (
 <div
@@ -218,7 +219,7 @@ export const PointCloudLassoTools: React.FC<PointCloudLassoToolsProps> = ({
                 style={cloudToolToggleStyle}
               >
                 <span className="mly-tool-heading" style={cloudLassoHeadingStyle(isLassoMode)}>
-                  <span className="mly-tool-text"> {t('uiLasso')} </span>
+                  <span className="mly-tool-text"><span className="mx-case">{t('uiLasso').toLowerCase()}</span><small>{owned('Select region')}</small></span>
                 </span>
                 <div
                   style={cloudLassoTrackStyle(isLassoMode)}
@@ -242,7 +243,7 @@ export const PointCloudLassoTools: React.FC<PointCloudLassoToolsProps> = ({
                         onClearLasso?.();
                       }}
                       style={cloudToolClearStyle}
-                    >{t('uiClear')}</button>
+                    >{t('uiClear')==='CLEAR'?'Clear':t('uiClear')}</button>
                   )}
                 </div>
               )}
@@ -268,7 +269,7 @@ export const PointCloudSightTools: React.FC<PointCloudSightToolsProps> = ({ isSi
                 style={cloudToolToggleStyle}
               >
                 <span className="mly-tool-heading" style={cloudSightHeadingStyle(isSightMode)}>
-                  <span className="mly-tool-text"> {t('uiSight')} </span>
+                  <span className="mly-tool-text"><span className="mx-case">{t('uiSight').toLowerCase()}</span><small>{owned('Line of sight')}</small></span>
                 </span>
                 <div
                   style={cloudSightTrackStyle(isSightMode)}
@@ -295,19 +296,19 @@ export const PointCloudSightTools: React.FC<PointCloudSightToolsProps> = ({ isSi
                       data-cloud-clear="" type="button"
                     style={cloudToolClearStyle}
                     >
-                       {t('uiClear')} </button>
+                       {t('uiClear')==='CLEAR'?'Clear':t('uiClear')} </button>
                   )}
                 </div>
               )}
             </div>
 ); };
 
-export type PointCloudViewshedToolsProps = Pick<InfoBoxProps, 'isViewshedMode' | 'onToggleViewshedMode' | 'onClearViewshed'>;
+export type PointCloudViewshedToolsProps = Pick<InfoBoxProps, 'isViewshedMode' | 'onToggleViewshedMode' | 'onClearViewshed'> & {children?:React.ReactNode};
 
 /** Show viewshed instructions and forward toggle/clear actions; blind-spot calculations stay runtime-owned.
  * InfoBox retains the point-cloud visibility guard. No tool state or event subscriptions are owned here.
  */
-export const PointCloudViewshedTools: React.FC<PointCloudViewshedToolsProps> = ({ isViewshedMode, onToggleViewshedMode, onClearViewshed }) => { const { t, locale } = useWidgetLocale(); return (
+export const PointCloudViewshedTools: React.FC<PointCloudViewshedToolsProps> = ({ isViewshedMode, onToggleViewshedMode, onClearViewshed,children }) => { const { t, locale, owned } = useWidgetLocale(); return (
 <div
               className="mly-cloud-tool-card"
               style={cloudViewshedPanelStyle(isViewshedMode)}
@@ -321,7 +322,7 @@ export const PointCloudViewshedTools: React.FC<PointCloudViewshedToolsProps> = (
                 style={cloudToolToggleStyle}
               >
                 <span className="mly-tool-heading" style={cloudViewshedHeadingStyle(isViewshedMode)}>
-                  <span className="mly-tool-text"> {t('uiViewshed')} </span>
+                  <span className="mly-tool-text"><span className="mx-case">{t('uiViewshed').toLowerCase()}</span><small>{owned('Visible area')}</small></span>
                 </span>
                 <div
                   style={cloudViewshedTrackStyle(isViewshedMode)}
@@ -335,12 +336,13 @@ export const PointCloudViewshedTools: React.FC<PointCloudViewshedToolsProps> = (
               {isViewshedMode && (
                 <div className="mx-analysis" style={cloudToolHelpStyle}>
                    <div role="status">{t('uiClickCloudToCalculateBlindSpots')}</div>
+                   {children}
                    <button className="mly-text-action"
                     onClick={onClearViewshed}
                     data-cloud-clear="" type="button"
                     style={cloudToolClearStyle}
                   >
-                     {t('uiClear')} </button>
+                     {t('uiClear')==='CLEAR'?'Clear':t('uiClear')} </button>
                 </div>
               )}
             </div>

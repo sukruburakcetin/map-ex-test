@@ -67,3 +67,15 @@ test('scan preference persists, invalid or blocked storage defaults to automatic
  Object.defineProperty(scope,'localStorage',{get(){throw Error('denied')}})
  m.saveScanMode('load');assert.equal(m.readScanMode(),'auto')
 })
+test('initial scan waits for both uploads and limits a slow startup frame',()=>{
+ media.matches=false;frames.clear();events.clear();now=0
+ const data={...src,key:{},target:'both'},scan=new api.ScanReveal(()=>data,()=>{})
+ assert.equal(scan.sample(space,false).radius,0)
+ now=300;scan.sample(space,true);assert.equal(frames.size,0)
+ scan.sample({origin:[0,0,0],offset:0,convert:(v,d)=>{d.set(v);return d}},true)
+ assert.equal(frames.size,1)
+ step(400);assert.equal(scan.sample(space,true).radius,0)
+ step(600);assert.equal(scan.sample(space,true).radius,15*50/2400)
+ step(3200);assert.equal(frames.size,0);assert.equal(events.size,0)
+ scan.reset();scan.sample(space,false);scan.reset();assert.equal(events.size,0)
+})

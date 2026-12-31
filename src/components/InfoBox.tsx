@@ -27,7 +27,7 @@ import { PointCloudCorridorControls } from '../features/point-cloud/PointCloudCo
 import { PointCloudElevationLegend } from '../features/point-cloud/PointCloudElevationLegend';
 import { PointCloudExportControls } from '../features/point-cloud/PointCloudExportControls';
 import { getCloudAdaptiveButtonStyle, getCloudAdaptiveTrackStyle, getCloudAdaptiveThumbStyle } from '../styles/pointCloudControls';
-import { CloudInfoIcon, PointCloudAdaptiveControl, PointCloudStatus } from '../features/point-cloud/PointCloudStatusSection';
+import { CloudHelp, PointCloudAdaptiveControl, PointCloudStatus } from '../features/point-cloud/PointCloudStatusSection';
 import { PointCloudMeasureTools, PointCloudLassoTools, PointCloudSightTools, PointCloudViewshedTools } from '../features/point-cloud/PointCloudToolSections';
 import { RouteControls, RoutePointControls } from '../features/routing/RouteControls';
 import { SolarToolsSection } from '../features/solar/SolarToolsSection';
@@ -69,6 +69,12 @@ function useSliceActive(control?:SliceControl){
   return active;
 }
 
+function ActiveToolBadge({control,enabled}:{control?:SliceControl;enabled:boolean}){
+  const {owned}=React.useContext(WidgetLocaleContext);
+  const slicing=useSliceActive(control);
+  return enabled || slicing ? <small className="mx-tool-active">{owned('Active')}</small> : null;
+}
+
 function SpatialSlicing({control,height,children}:{control?:SliceControl;height:boolean;children?:React.ReactNode}){
   const {owned}=React.useContext(WidgetLocaleContext);
   const active=useSliceActive(control);
@@ -77,12 +83,10 @@ function SpatialSlicing({control,height,children}:{control?:SliceControl;height:
     <button type="button" className="mly-text-action mx-slice-toggle" data-cloud-tool-toggle=""
       aria-expanded={open} onClick={()=>setOpen(!open)}>
       <span className="mly-tool-heading">
-        <span className="mly-tool-text">{owned('Spatial slicing')}</span>
+        <span className="mly-tool-text">{owned('Spatial slicing')}<small>{owned('Tomography & height cut')}</small></span>
       </span>
-      {(active || height) && <small>{owned(active && height?'Both':active?'Tomography':'Height')}</small>}
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-        <path d={open?'M3 10 8 5 13 10':'M3 6 8 11 13 6'}/>
-      </svg>
+      {(active || height) && <small className="mx-tool-active">{owned('Active')}</small>}
+      <span aria-hidden="true">{open?'▾':'▸'}</span>
     </button>
     {open && <div className="mly-cloud-display mx-cloud-slicing">{children}</div>}
   </div>;
@@ -95,17 +99,6 @@ function SliceStatus({control,height,clear}:{control?:SliceControl;height:boolea
   const title=owned(active && height?'Tomography + height active':active?'Tomography active':'Height slice active');
   return <button type="button" className="mly-text-action mx-slice-clear" aria-label={title+' · '+owned('Clear slices')}
     onClick={()=>{if(control?.active)control.toggle();if(height)clear();}}>{title} <span aria-hidden="true">×</span></button>;
-}
-
-function CloudHelp({note}:{note:string}){
-  const [open,setOpen]=React.useState(false);
-  return <span className="mx-cloud-help" onMouseEnter={()=>setOpen(true)} onMouseLeave={()=>setOpen(false)}>
-    <button type="button" aria-label={note} onFocus={()=>setOpen(true)} onBlur={()=>setOpen(false)}
-      onClick={()=>setOpen(true)} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();setOpen(false);}}}>
-      <CloudInfoIcon/>
-    </button>
-    {open && <span role="tooltip">{note}</span>}
-  </span>;
 }
 
 function TomographyControls({control,blocked,children}:{children?:React.ReactNode;control:NonNullable<InfoBoxProps['tomography']>;blocked:string}){
@@ -185,7 +178,7 @@ function MotionCheck({sample,rendererHealth:health,cloudAuto,cloudGpu:gpu,change
       </button>}
     </div>}
     <label style={{display:'block',fontSize:'0.8em'}}>
-      <input type="checkbox" checked={hidden} disabled={report===null}
+      <input className="mx-guides" type="checkbox" checked={hidden} disabled={report===null}
         onChange={e=>{setHidden(e.target.checked);setReport('');}}/> {t('cloudGpuTrial')}
     </label>
     <small>{t('cloudBenchHelp')}</small>
@@ -209,7 +202,7 @@ function CloudHeightFilter({range,change,ground}: {
   change: NonNullable<InfoBoxProps['changeCloudDisplay']>;
   ground?: boolean;
 }) {
-  const {t} = React.useContext(WidgetLocaleContext);
+  const {t,owned} = React.useContext(WidgetLocaleContext);
   const [values,setValues] = React.useState(() => [String(range?.[0] ?? ''),String(range?.[1] ?? '')]);
   const numeric = values.map(v=>v.trim().replace(/[٠-٩]/g,c=>String(c.charCodeAt(0)-1632))
     .replace(/[٫,]/g,'.').replace('−','-'));
@@ -221,12 +214,12 @@ function CloudHeightFilter({range,change,ground}: {
     if (!invalid) change({heightRange:min == null && max == null ? undefined : [min,max]});
   };
   return <div className="mly-cloud-display"><details>
-    <summary style={{cursor:'pointer',paddingBlock:5}}>{t('cloudHeightRange')}
+    <summary style={{cursor:'pointer',paddingBlock:5}}>{owned('Height from cloud floor (m)')}
       {range && <span dir="ltr" style={{display:'inline-block',marginInlineStart:4,padding:'1px 5px',borderRadius:6,
         background:'var(--mly-action-active)',color:'var(--mly-theme-text)',border:'1px solid var(--mly-theme-accent)',
         fontSize:10,fontWeight:600}}>{range[0] ?? '…'} – {range[1] ?? '…'} m</span>}
     </summary>
-    <small>{t('cloudRelativeHeight')}</small>
+    <small>{owned('Relative to the estimated cloud floor. Both height filters apply when enabled.')}</small>
     {ground && <div><small>{t('appGroundMode')} &lt; 1.5 m</small></div>}
     {values.map((v,index)=><label key={index} style={{display:'block'}}>
       {index ? t('cloudUpper') : t('cloudLower')}
@@ -484,12 +477,49 @@ function NoiseReview({scan,selection,review,pick,sceneOnly}:{pick:InfoBoxProps['
   </React.Fragment>;
 }
 
+type ViewshedWork=NonNullable<NonNullable<InfoBoxProps['obstacles']>['progress']>;
+function ViewshedProgress({work}:{work:ViewshedWork}){
+  const {owned}=React.useContext(WidgetLocaleContext);
+  // Only this small readout repaints while the SDK is processing a batch.
+  const [,tick]=React.useReducer((n:number)=>n+1,0);
+  React.useEffect(()=>{
+    const timer=setInterval(tick,300);
+    return ()=>clearInterval(timer);
+  },[]);
+  const {done,total,started,first,latest}=work;
+  const now=performance.now();
+  const elapsed=Math.floor((now-started)/1000);
+  const finishing=total>0 && done===total;
+  const percent=done && total?Math.floor(100*done/total):undefined;
+  // Exclude SDK setup from throughput. Stop predicting if the current batch stalls.
+  const average=done>=2?(latest-first)/(done-1):0;
+  const remaining=average*(total-done)-(now-latest);
+  const estimate=average>0 && remaining>0 && now-latest<Math.max(2000,average*3);
+  const label=owned(finishing?'Drawing viewshed':done?'Sampling visibility':'Preparing viewshed');
+  const time=estimate?'≈ '+Math.ceil(remaining/1000)+' '+owned('s left'):
+    elapsed>0?elapsed+' '+owned('s elapsed'):owned('Estimating…');
+  return <div style={{background:'var(--mly-theme-control)',borderRadius:8,padding:'8px 10px',display:'grid',gap:6,
+    fontSize:12,fontVariantNumeric:'tabular-nums'}}>
+    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:6}}>
+      <strong role="status">{label}</strong>
+      <span style={{whiteSpace:'nowrap'}}>{time}</span>
+    </div>
+    <div style={{display:'flex',gap:8,alignItems:'center'}}>
+      <progress aria-label={label} max={100} value={percent}
+        style={{width:'100%',minWidth:0,flex:1,height:7,accentColor:'var(--mly-theme-accent,#53dcad)'}}/>
+      {percent!=null && <bdi>{percent}%</bdi>}
+    </div>
+  </div>;
+}
+
 function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}: {
   visible?:boolean;
   tools:InfoBoxProps; depth:React.ReactNode; canIsolate:boolean; selectionIsolated:boolean;
 }) {
-  const {owned,t,presentation,direction}=React.useContext(WidgetLocaleContext);
-  const exitRef=React.useRef<HTMLButtonElement>(null);
+  const {owned,t,presentation}=React.useContext(WidgetLocaleContext);
+  const polygons=tools.outlineMode!=='hidden';
+  const previousOutline=React.useRef<'both'|'original'|'latest'>('both');
+  const polygonRef=React.useRef<HTMLButtonElement>(null);
   const [section,setSection]=React.useState('Select');
   const depthMode=tools.depthChoice?.mode ?? 'all';
   const visibleOnly=depthMode==='surface';
@@ -524,9 +554,14 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
   return <div className="mly-lasso-workspace">
     <div className="mly-lasso-header" role="group" aria-label={t('uiLasso')}>
       <div className="mly-lasso-summary">
-        <button type="button" className="mly-text-action mly-compact-action mly-lasso-exit" ref={exitRef} data-cloud-tool-toggle=""
-          title={t('uiToggleLassoPointSelection')} onClick={tools.onToggleLassoMode}>
-          {count!=null || tools.hasLassoDrawing ? t('uiClear') : owned('Back')} <span aria-hidden="true">{direction==='rtl'?'←':'→'}</span> {owned('Tools')}
+        <button type="button" className="mly-text-action mly-compact-action mly-lasso-exit" ref={polygonRef}
+          aria-label={owned('Show polygons')} aria-pressed={polygons} disabled={!tools.onOutlineMode}
+          title={owned('Show or hide completed polygons without changing selected points')}
+          onClick={()=>{
+            if(tools.outlineMode && tools.outlineMode!=='hidden') previousOutline.current=tools.outlineMode;
+            tools.onOutlineMode?.(polygons?'hidden':previousOutline.current);
+          }}>
+          {owned('Polygons')} · {owned(polygons?'On':'Off')}
         </button>
       </div>
       {(tools.hasLassoDrawing || count!=null || tools.onUndoLasso || tools.onRedoLasso) &&
@@ -539,7 +574,7 @@ function LassoWorkspace({tools,depth,canIsolate,selectionIsolated,visible=true}:
           </button>
           <button type="button" aria-label={t('uiClear')} title={t('uiClear')}
             disabled={!tools.onClearLasso} data-cloud-clear="" onClick={event=>{
-              if (!event.detail) exitRef.current?.focus({preventScroll:true});
+              if (!event.detail) polygonRef.current?.focus({preventScroll:true});
               tools.onClearLasso?.();
             }}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -950,7 +985,7 @@ function PhotoPointTool({host, pick, measuring, revision}: {revision?:number; me
     <button type="button" className="mly-text-action" data-cloud-tool-toggle="" style={cloudToolToggleStyle}
       aria-pressed={armed} title={armed ? t('cloudTapPoint') : t('cloudInspectPoint')} onClick={()=>setArmed(!armed)}>
       <span className="mly-tool-heading" style={{...cloudMeasureHeadingStyle(armed),whiteSpace:'normal'}}>
-        <span className="mly-tool-text">{t('cloudInspectShort')}</span>
+        <span className="mly-tool-text">{t('cloudInspectShort')}<small>{owned('Point coordinates')}</small></span>
       </span>
       <span aria-hidden="true" style={cloudMeasureTrackStyle(armed)}><span style={{...cloudMeasureThumbStyle(armed),display:'block'}}/></span>
     </button>
@@ -958,9 +993,9 @@ function PhotoPointTool({host, pick, measuring, revision}: {revision?:number; me
   </div>;
 }
 
-type CloudToolPage = 'cloud-display' | 'cloud-help' | 'cloud-coverage' | 'cloud-sources' | 'cloud-area' | 'cloud-focus' | 'cloud-tools' | 'cloud-settings';
+type CloudToolPage = 'cloud-display' | 'cloud-coverage' | 'cloud-sources' | 'cloud-area' | 'cloud-focus' | 'cloud-tools' | 'cloud-settings';
 const isCloudToolPage = (page: InfoBoxPage): page is CloudToolPage =>
-  page === 'cloud-display' || page === 'cloud-help' || page === 'cloud-coverage' || page === 'cloud-sources' || page === 'cloud-area' || page === 'cloud-focus' || page === 'cloud-tools' || page === 'cloud-settings';
+  page === 'cloud-display' || page === 'cloud-coverage' || page === 'cloud-sources' || page === 'cloud-area' || page === 'cloud-focus' || page === 'cloud-tools' || page === 'cloud-settings';
 
 type InfoBoxPage = 'home' | 'details' | 'coverage' | 'route' | 'cloud' | CloudToolPage | 'scene' | ImageInformationPage;
 
@@ -1343,14 +1378,13 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       coverage: this.context.t('uiStreetCoverage'),
       route: this.context.t('appPlanRoute'),
       cloud: this.context.t('appInfoPointCloud'),
-      'cloud-help': this.context.t('cloudCoverageGuide'),
       'cloud-coverage': this.context.t('cloudExpand'),
       'cloud-sources': this.context.owned('Inspect sources'),
       'cloud-display': this.context.t('cloudDisplay'),
       'cloud-area': this.context.owned('Visible Area'),
       'cloud-focus': this.context.owned('Focus'),
       'cloud-tools': this.context.owned('Tools'),
-      'cloud-settings': this.context.t('appInfoCloudSettings'),
+      'cloud-settings': this.context.owned('Settings & Export'),
       scene: this.context.t('appInfoSceneAnalysis'),
     };
     const pageLabel = (target: InfoBoxPage) => isImageInformationPage(target) ?
@@ -1374,23 +1408,57 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       this.props.pointCloudLength === 0 && this.props.pointCloudWidth === 0);
     const areaLoaded = this.props.pointCloudScope === 'area';
     const catalog = this.props.pointCloudCatalog;
+    const {owned}=this.context;
+    const groundOn=display.enhancedMode ? !!display.nearGround : !!this.props.pointCloudGroundMode;
+    const groundBlocked=!!display.enhancedMode && display.target!=='photo' && !this.props.cloudGpu;
+    const groundName=owned(display.enhancedMode?'Near-ground view':'Ground Mode');
+    const groundStatus=groundOn && <button type="button" className="mly-text-action mx-slice-clear"
+      onClick={this.props.onToggleCloudGround}>{groundName} ×</button>;
+    const toggleLive=()=>liveOn ? change?.({liveFocus:false}) :
+      this.props.enableLiveFocus ? this.props.enableLiveFocus() : change?.({liveFocus:true});
+    const rendering=['Legacy / Original','True RGB · EDL','Semantic · EDL','Elevation · Viridis','Elevation · Turbo','Quality · Confidence'];
+    const focus=this.props.pointCloudSceneFocus;
+    const source=page==='cloud' && focus?.mode==='cluster' ? catalog?.entries.findIndex(e=>e.key===focus.clusterKey) ?? -1 : -1;
+    const quick=ENABLE_ENHANCED_POINT_CLOUD && change && page==='cloud' &&
+      <div className="mx-presets" role="group" aria-label={owned('Rendering')}>
+        {([1,2,4,5] as const).map(mode=><button className="mly-text-action" type="button" key={mode} title={owned(rendering[mode])}
+          aria-pressed={display.enhancedMode===mode} onClick={()=>change({enhancedMode:mode})}>
+          {owned(({1:'RGB',2:'Semantic',4:'Turbo',5:'Quality'})[mode])}</button>)}
+        {this.props.onFocusPointCloudScene && <button className="mly-text-action" type="button" aria-pressed={liveOn}
+          disabled={!liveOn && !!liveBlocker} title={owned(liveHint || 'Live focus')} onClick={toggleLive}>{owned('Focus')}</button>}
+      </div>;
+    const completeArea=areaLoaded && !this.props.pointCloudLoading && !this.props.pointCloudIncomplete &&
+      !catalog?.partial && !catalog?.entries.some(e=>e.status!=='loaded' && e.status!=='empty');
+    const maximum=completeArea && unlimited;
     const coverageShortcut = !this.props.pointCloudPrevious && this.props.pointCloudScope &&
-      <div className="mly-cloud-display">
-        {page === 'cloud-area' && (areaLoaded && !catalog?.partial
-          ? <small>{this.context.t('cloudArea')} {catalog && <bdi>{catalog.entries.filter(e=>e.status==='loaded').length}/{catalog.entries.length}</bdi>}</small>
+      <div className={page==='cloud-coverage'?'mx-coverage-actions':'mly-cloud-display'}>
+        {page === 'cloud-area' && (completeArea
+          ? <button type="button" className="mly-text-action mx-tier" disabled aria-pressed="true">{owned('Surrounding area loaded ✓')}</button>
           : <button className="mly-text-action" type="button" disabled={this.props.pointCloudLoading || !this.props.onLoadRemainingPointCloud}
               onClick={this.props.onLoadRemainingPointCloud}>{this.context.t('cloudLoadArea')}</button>)}
-        {this.props.onMaxCoverage && (page === 'cloud-coverage' || this.props.canRestoreCoverage) &&
-          <button className="mly-text-action" type="button" disabled={this.props.pointCloudLoading || (!this.props.canRestoreCoverage &&
-              areaLoaded && !catalog?.partial && unlimited)}
-            onClick={this.props.onMaxCoverage}>{this.context.t(this.props.canRestoreCoverage?'cloudRestoreArea':'cloudMaxArea')}</button>}
+        {this.props.onMaxCoverage && page==='cloud-coverage' &&
+          <div className="mx-help-row"><button className="mly-text-action mx-tier" type="button" aria-pressed={maximum}
+            disabled={this.props.pointCloudLoading || maximum || this.props.canRestoreCoverage}
+            onClick={this.props.onMaxCoverage}>
+            <span>{this.context.t('cloudMaxArea')}</span>
+            <small>{owned('All sources')} {catalog?.entries.length}</small>
+          </button><CloudHelp note={owned('Loads all available sources and removes the horizontal extent limit.')}/></div>}
+        {this.props.onMaxCoverage && this.props.canRestoreCoverage &&
+          <button type="button" className="mly-text-action" disabled={this.props.pointCloudLoading}
+            onClick={this.props.onMaxCoverage}>{this.context.t('cloudRestoreArea')}</button>}
       </div>;
+    // Viewshed clears Measure and Sight on entry. Release it on the reverse
+    // transition too, using its normal cleanup callback before the next tool.
+    const switchPointer = (toggle?:()=>void) => isViewshedMode && toggle
+      ? () => { onToggleViewshedMode?.(); toggle(); }
+      : toggle;
     const resumeLabel = isLassoMode && this.props.lassoSelectionCount != null
       ? activeCloudTool + ' · ' + this.context.presentation.number(this.props.lassoSelectionCount)
       : activeCloudTool;
-    const taskButton = (target: InfoBoxPage, activeTool?: string) => (
+    const taskButton = (target: InfoBoxPage, activeTool?: React.ReactNode) => (
       <button className="mly-task-link" type="button" data-task-page={target} onClick={() => this.showPage(target)}>
-        <span className="mly-task-caption"><span>{pageLabel(target)}</span>{activeTool && <small className="mly-cloud-active-tool">{activeTool}</small>}</span><span className="mly-task-chevron" aria-hidden="true">›</span>
+        <span className="mly-task-caption"><span>{pageLabel(target)}</span>{activeTool && (page==='cloud' ? <span className="mx-nav-value">{activeTool}</span> :
+          <small className="mly-cloud-active-tool">{activeTool}</small>)}</span><span className="mly-task-chevron" aria-hidden="true">›</span>
       </button>
     );
 
@@ -1400,7 +1468,52 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     const dismissLabel = imageId ? this.context.owned('View imagery') : this.context.t('uiClose');
     const caption = inCloud ? resumeLabel || labels.cloud :
       !hideInfoBox && address ? address : labels.home;
-    const title = resumeLasso ? caption : page === 'cloud-tools' && activeCloudTool ? activeCloudTool : pageLabel(page);
+    const title = resumeLasso ? caption : page==='cloud-settings' ? owned('Settings') : pageLabel(page);
+    const coverageLabel=(value:number)=>value>99.9 && value<100?'>99.9':
+      value>0 && value<.1?'<0.1':Number(value.toFixed(1));
+    const options=this.props.obstacles;
+    const obstacleRow=options && <div style={{display:'grid',gap:5,paddingBlock:'4px 8px'}}>
+      <button type="button" className="mly-text-action" aria-pressed={options.enabled}
+        disabled={!display.enhancedMode} onClick={()=>options.toggle(false)}>
+        {owned('SfM obstacles')} · {owned(options.enabled?'On':'Off')}
+      </button>
+      <div className="mx-help-row">
+        <button type="button" className="mly-text-action" disabled={!options.enabled}
+          aria-pressed={options.objects} onClick={()=>options.toggle(true)}>
+          {owned('Incl. street objects')} · {owned(options.objects?'On':'Off')}
+        </button>
+        <CloudHelp note={owned('Include transient street objects such as parked vehicles from capture date')}/>
+      </div>
+      {isViewshedMode && options.setRadius && <React.Fragment>
+        <button className="mly-text-action" type="button" disabled={!options.useImageObserver}
+          onClick={options.useImageObserver} title={owned('Place observer 1.5 m above ground at the selected image')}>
+          {owned('Use current image marker')}
+        </button>
+        <small>{owned('Radius')}</small>
+        <div role="group" aria-label={owned('Radius')} style={{display:'flex',gap:4}}>
+          {[50,80,120].map(radius=><button className="mly-text-action" type="button" key={radius} style={{flex:1}}
+            aria-pressed={options.radius===radius} onClick={()=>options.setRadius?.(radius)}>{radius} m</button>)}
+        </div>
+        {options.percent!=null && <div role="status" title={owned('Estimated share of sampled ground area')}
+          style={{fontSize:12,fontVariantNumeric:'tabular-nums',display:'flex',gap:6,justifyContent:'space-between',flexWrap:'wrap'}}>
+          <span><b style={{color:'#14bd91'}}>●</b> {owned('Visible')} {options.percent}%</span>
+          <span><b style={{color:'#ed5669'}}>●</b> {owned('Blind spot')} {100-options.percent}%</span>
+        </div>}
+        {options.groundCoverage!=null && <div style={{display:'grid',gap:4,fontSize:12,fontVariantNumeric:'tabular-nums'}}>
+          <div style={{display:'flex',justifyContent:'space-between'}}>
+            <span>{owned('Ground coverage')}</span>
+            <strong>{coverageLabel(options.groundCoverage)}%</strong>
+          </div>
+          <div aria-hidden="true" style={{background:'var(--mly-theme-control)',height:4,borderRadius:4,overflow:'hidden'}}>
+            <div style={{height:'100%',width:options.groundCoverage+'%',background:'currentColor',opacity:.65}}/>
+          </div>
+          {options.groundCoverage<100 && <span>{coverageLabel(100-options.groundCoverage)}% {owned('unknown · left uncolored')}</span>}
+        </div>}
+      </React.Fragment>}
+      {options.progress ? <ViewshedProgress work={options.progress}/> : options.message && <small role="status" style={{background:'var(--mly-theme-control)',borderRadius:8,padding:'5px 8px',
+        fontVariantNumeric:'tabular-nums',lineHeight:1.35}}>{options.message}</small>}
+    </div>;
+
     const togglePanel = () => this.setState(previous => ({detailsOpen:!previous.detailsOpen}),
       () => (this.panelToggleRef.current ?? this.panelRef.current?.querySelector<HTMLButtonElement>('.pc-reopen'))?.focus({preventScroll:true}));
     const point = this.props.renderPointDetails?.(opened ? undefined : () => {
@@ -1411,10 +1524,18 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
         this.checkOverflow();
       });
     });
-    const back = () => this.showPage(parentPage, page);
+    const backLabel=resumeLasso ? owned('Exit Lasso')+' · '+owned('Tools') : owned('Back')+' · '+pageLabel(parentPage);
+    const back = () => {
+      if (!resumeLasso || !onToggleLassoMode) return this.showPage(parentPage, page);
+      if ((this.props.hasLassoDrawing || this.props.lassoSelectionCount!=null || this.props.lassoHistory?.length) &&
+          !window.confirm(owned('Exit Lasso and clear the selection and drawing history?'))) return;
+      onToggleLassoMode();
+      if(this.scrollContainerRef.current) this.scrollContainerRef.current.scrollTop=0;
+      this.taskBackRef.current?.focus({preventScroll:true});
+    };
     return (
       <div ref={this.panelRef} data-inspector-page={page}
-        data-short-menu={opened && !point && !this.state.wide && (page==='home' || (page==='cloud-tools' && !activeCloudTool && !isLassoMode)) || undefined}
+        data-short-menu={opened && !point && !this.state.wide && page==='home' || undefined}
         className={`mly-info-panel mx-inspector${opened ? " is-open" : ""}${this.state.wide ? " is-wide" : ""}`}
         onKeyDown={event => {
           if (event.defaultPrevented || event.key !== "Escape" || !opened || !event.currentTarget.contains(event.target as Node)) return;
@@ -1428,7 +1549,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
         <style>{infoPanelResponsiveCss}{infoDetailsCss}{imageInformationCss}{coverageActionCss}{infoTaskNavigationCss}{inspectorWorkspaceCss}</style>
         {!opened && point ? point : <div className="mly-info-header">
           {opened && page !== 'home' && <button ref={this.taskBackRef} type="button" className="mx-back"
-            aria-label={this.context.owned('Back')+' · '+pageLabel(parentPage)} title={pageLabel(parentPage)} onClick={back}>
+            aria-label={backLabel} title={backLabel} onClick={back}>
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M13 4l-6 6 6 6"/></svg>
           </button>}
           {opened && <strong title={title} className={resumeLasso ? "mx-lasso-title" : undefined} role={resumeLasso ? 'status' : undefined} aria-atomic={resumeLasso}>{title}</strong>}
@@ -1563,6 +1684,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                     {target==='photo' ? this.context.t('cloudPhoto') : target==='scene' ? '3D' : this.context.t('cloudBoth')}
                   </button>)}
               </div>
+              {groundStatus}
               {!!display.enhancedMode && <SliceStatus control={this.props.tomography} height={!!display.hagRange} clear={()=>change({hagRange:undefined})}/>}
               {ENABLE_ENHANCED_POINT_CLOUD && <div className="mx-cloud-field">
                 <div className="mx-cloud-caption">{this.context.owned('Rendering')}
@@ -1570,12 +1692,11 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                 </div>
                 <select aria-label={this.context.owned('Rendering')} value={display.enhancedMode ?? 0}
                   onChange={e=>change({enhancedMode:Number(e.currentTarget.value) as 0|1|2|3|4|5})}>
-                  <option value="0">{this.context.owned('Legacy / Original')}</option>
-                  <option value="1">{this.context.owned('True RGB · EDL')}</option>
-                  <option value="2">{this.context.owned('Semantic · EDL')}</option>
-                  <option value="3">{this.context.owned('Elevation · Viridis')}</option>
-                  <option value="4">{this.context.owned('Elevation · Turbo')}</option>
-                  <option value="5">{this.context.owned('Quality · Confidence')}</option>
+                  {rendering.slice(1).map((label,index)=>
+                    <option key={index+1} value={index+1}>{owned(label)}</option>)}
+                  <optgroup label={owned('Compatibility')}>
+                    <option value="0">{owned(rendering[0])}</option>
+                  </optgroup>
                 </select>
               </div>}
               {ENABLE_ENHANCED_POINT_CLOUD && display.enhancedMode===5 && <div>
@@ -1639,14 +1760,16 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                     onChange={e=>change({photoDim:e.currentTarget.valueAsNumber})}/>
                 </label>}
               </>}
-            <PointCloudAdaptiveControl cloudGpu={this.props.cloudGpu} count={this.props.pointCloudCorridorPointCount ?? 0}
+            <div className="mx-adaptive"><PointCloudAdaptiveControl cloudGpu={this.props.cloudGpu} count={this.props.pointCloudCorridorPointCount ?? 0}
               paused={!!(this.props.pointCloudSceneFocus || isMeasureMode || isLassoMode || isSightMode || isViewshedMode)}
               pointCloudAdaptive={this.props.pointCloudAdaptive} onPointCloudAdaptiveChange={this.props.onPointCloudAdaptiveChange} />
+              <CloudHelp note={owned('Reduces the number of points drawn during navigation to target 60 FPS. Full detail returns at rest.')}/>
+            </div>
               <div className="mx-cloud-actions">
                 <div>
               <button className="mly-text-action" type="button" disabled={display.target==='photo' || display.comparing || this.props.pointCloudPrevious}
                 onClick={this.props.frameCloud}>{this.context.t('cloudFrame')}</button>
-                {ENABLE_ENHANCED_POINT_CLOUD && (
+                {ENABLE_ENHANCED_POINT_CLOUD && !!display.enhancedMode && (
                   <button className="mly-text-action" type="button" aria-label={this.context.owned('Replay scan')}
                     title={this.context.owned('Replay scan')} style={{padding:0,minWidth:0}}
                     disabled={!display.enhancedMode || !this.props.replayScan || !!scanBlocker}
@@ -1659,7 +1782,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               <button className="mly-text-action" type="button" aria-pressed={display.comparing} onClick={()=>change({comparing:!display.comparing})}>
                 {display.comparing ? this.context.t('cloudRestore') : this.context.t('cloudCompare')}
               </button>
-              <button className="mly-text-action" type="button" onClick={()=>{this.props.tomography?.reset();change({...CLOUD_DEFAULT,enhancedMode:0,photoContrast:false,photoDim:25,hiddenClasses:0,dimGround:false,hideSky:true,hagRange:undefined,edlStrength:1.5,edlRadius:2},'rgb');this.props.onPointCloudAdaptiveChange?.(false);}}>
+              <button className="mly-text-action" type="button" onClick={()=>{this.props.tomography?.reset();change({...CLOUD_DEFAULT,scanOnModeChange:false,nearGround:false,enhancedMode:ENABLE_ENHANCED_POINT_CLOUD ? 1 : 0,photoContrast:false,photoDim:25,hiddenClasses:0,dimGround:false,hideSky:true,hagRange:undefined,edlStrength:1.5,edlRadius:2},'rgb');this.props.onPointCloudAdaptiveChange?.(false);}}>
                 {this.context.t('cloudReset')}
               </button>
               </div>
@@ -1714,6 +1837,11 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                       {this.context.owned(['Off','On load','Automatic'][i])}
                     </button>)}
                 </div>
+                <button type="button" className="mly-text-action" role="switch"
+                  aria-checked={!!display.scanOnModeChange} disabled={display.scanMode==='off' || !!scanBlocker}
+                  onClick={()=>change({scanOnModeChange:!display.scanOnModeChange})}>
+                  {owned('Replay on mode change')} · {owned(display.scanOnModeChange && display.scanMode!=='off'?'On':'Off')}
+                </button>
                 {scanBlocker && <small role="status">{this.context.owned(scanBlocker)}</small>}
                 </div>
                   </div>
@@ -1725,6 +1853,16 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           </section>}
 
           {page === 'cloud-area' && <section className="mly-task-content mly-info-point-cloud mly-cloud-compact" aria-label={labels['cloud-area']}>
+            {this.props.onToggleCloudGround && <div className="mx-help-row">
+              <button type="button" className="mly-text-action mly-cloud-shortcut-switch" role="switch"
+                aria-checked={groundOn} disabled={groundBlocked && !groundOn}
+                aria-keyshortcuts={this.props.cloudShortcutsDisabled ? undefined : 'X'} onClick={this.props.onToggleCloudGround}>
+                <span>{groundName}</span><bdi>{owned(groundOn?'On':'Off')}</bdi>
+              </button>
+              <CloudHelp note={owned(groundBlocked?'Choose Photo or enable GPU under Performance.':display.enhancedMode ?
+                'Shows points below 1.5 m above estimated local ground. Other filters still apply.' :
+                'Shows points below 1.5 m relative to the estimated cloud floor.')}/>
+            </div>}
             {change && <CloudHeightFilter key={display.heightRange?.join(':') ?? 'all'} range={display.heightRange}
               change={change} ground={this.props.pointCloudGroundMode}/>}
             <PointCloudCorridorControls
@@ -1758,15 +1896,13 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               {ENABLE_ENHANCED_POINT_CLOUD && change && <>
                 <div style={{display:'grid',gap:6,gridColumn:'1 / -1',minWidth:0}}>
                   <button type="button" className="mly-text-action"
-                    style={{minHeight:34,fontSize:'inherit',fontWeight:600}}
+                    data-live-primary=""
                     disabled={!liveOn && !!liveBlocker} aria-pressed={liveOn}
-                    onClick={()=>liveOn ? change({liveFocus:false}) :
-                      this.props.enableLiveFocus ? this.props.enableLiveFocus() : change({liveFocus:true})}>
-                    {this.context.owned(liveOn?'Disable Live focus':'Enable Live focus')}
+                    onClick={toggleLive}>
+                    {owned('Live focus')} · {owned(liveOn?'On':'Off')}
+                    <small>{owned('Real-time GPU spotlight synced with camera')}</small>
                   </button>
-                  {liveHint && <small role="status" style={{lineHeight:1.45,overflowWrap:'anywhere'}}>
-                    {this.context.owned(liveHint)}
-                  </small>}
+                  {liveHint && (liveOn || liveBlocker || health?.reason) && <small role="status">{owned(liveHint)}</small>}
                 </div>
                 {liveOn && <>
                     <div style={{display:'flex',gap:4}}>
@@ -1782,16 +1918,13 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                   onClick={this.props.onClearPointCloudSceneFocus}>{this.context.owned('Clear Scene Focus')}</button>}
               </>}
               <div className="mly-focus-row">
-                <button className="mly-text-action mly-coverage-action" type="button"
+                <button className="mly-text-action mx-snapshot" type="button"
                   disabled={!!this.props.pointCloudPrevious}
                   title={this.context.t('cloudFocusHelp')}
                   onClick={() => this.props.onFocusPointCloudScene?.("photo")}>
-                  {this.context.owned(display.liveFocus || this.props.pointCloudSceneFocus?.mode === "photo" ? "Refocus Photo View" : "Focus Photo View")}
+                  {owned("Snapshot Photo View")}
                 </button>
-                <details>
-                  <summary className="mly-cloud-guide" aria-label={this.context.t('cloudFocusHelp')}><CloudInfoIcon /></summary>
-                  <p className="mly-drilldown-action-help">{this.context.t('cloudFocusHelp')}</p>
-                </details>
+                <CloudHelp note={this.context.t('cloudFocusHelp')}/>
               </div>
               {this.props.pointCloudSceneFocus && <>
                 <span role="status" style={{ fontSize: 10, overflowWrap: "anywhere" }}>
@@ -1820,15 +1953,19 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                     hasLassoDrawing={this.props.hasLassoDrawing} lassoSelectionCount={this.props.lassoSelectionCount} />
                   <PointCloudMeasureTools onMeasurementFile={this.props.onMeasurementFile} measurementEdit={this.props.measurementEdit} onMeasurementAction={this.props.onMeasurementAction}
                     measurementRows={this.props.measurementRows} measurementUnit={this.props.measurementUnit}
-                    onMeasurementUnit={this.props.onMeasurementUnit} isMeasureMode={isMeasureMode} measurePoints={measurePoints} onToggleMeasureMode={onToggleMeasureMode} onClearMeasurement={onClearMeasurement} />
+                    onMeasurementUnit={this.props.onMeasurementUnit} isMeasureMode={isMeasureMode} measurePoints={measurePoints} onToggleMeasureMode={switchPointer(onToggleMeasureMode)} onClearMeasurement={onClearMeasurement} >
                   {isMeasureMode && !isLassoMode && !this.props.pointCloudLoading && !this.props.pointCloudPrevious &&
                     display.target !== 'scene' && !display.comparing && display.opacity !== 0 &&
                     this.props.inspectPhotoHost && this.props.measurePhotoPoint &&
                     <PhotoPointTool measuring key={this.props.inspectPhotoImage} revision={this.props.measurementEdit?.revision}
                       host={this.props.inspectPhotoHost} pick={this.props.measurePhotoPoint}/>}
-                  {isMeasureMode && <div className="mx-measure-note">{this.context.owned("Approximate measurements from reconstructed points.")}</div>}
-                  <PointCloudSightTools isSightMode={isSightMode} sightObserver={sightObserver} sightTargets={sightTargets} onToggleSightMode={onToggleSightMode} onClearSight={onClearSight} />
-                  <PointCloudViewshedTools isViewshedMode={isViewshedMode} onToggleViewshedMode={onToggleViewshedMode} onClearViewshed={onClearViewshed} />
+                  <div className="mx-help-row"><span>{owned('Measurement accuracy')}</span>
+                    <CloudHelp note={owned('Approximate measurements from reconstructed points.')}/>
+                  </div>
+                  </PointCloudMeasureTools>
+                  <PointCloudSightTools isSightMode={isSightMode} sightObserver={sightObserver} sightTargets={sightTargets} onToggleSightMode={switchPointer(onToggleSightMode)} onClearSight={onClearSight} />
+                  {isSightMode && obstacleRow}
+                  <PointCloudViewshedTools isViewshedMode={isViewshedMode} onToggleViewshedMode={onToggleViewshedMode} onClearViewshed={onClearViewshed}>{obstacleRow}</PointCloudViewshedTools>
             {ENABLE_ENHANCED_POINT_CLOUD && change && !activeCloudTool && !isLassoMode &&
               <SpatialSlicing control={this.props.tomography} height={!!display.hagRange}>
               {ENABLE_ENHANCED_POINT_CLOUD && this.props.tomography &&
@@ -1841,7 +1978,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                 {!!display.enhancedMode && <>
                 <button className="mly-text-action" type="button" aria-pressed={!!display.hagRange}
                   onClick={()=>change({hagRange:display.hagRange?undefined:[0,35]})}>
-                  {this.context.owned('Height slice (m)')} <bdi>{display.hagRange?.join(' – ') ?? this.context.owned('Off')}</bdi>
+                  {this.context.owned('Height above local ground (HAG, m)')} <bdi>{display.hagRange?.join(' – ') ?? this.context.owned('Off')}</bdi>
                 </button>
                 {display.hagRange && (['Minimum','Maximum'] as const).map((label,i)=>
                   <label key={label}>{this.context.owned(label)} <bdi>{display.hagRange![i]} m</bdi>
@@ -1866,11 +2003,6 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               onResetCalibration={onResetCalibration}
               onSetNudgeStep={onSetNudgeStep}
             />
-            {this.props.onToggleCloudGround && <button type="button" className="mly-text-action mly-compact-action mly-cloud-shortcut-switch"
-              role="switch" aria-checked={!!this.props.pointCloudGroundMode} aria-keyshortcuts={this.props.cloudShortcutsDisabled ? undefined : "X"}
-              onClick={this.props.onToggleCloudGround}>
-              <span>{this.context.owned("Ground Mode")}</span>{!this.props.cloudShortcutsDisabled && <kbd aria-hidden="true">X</kbd>}
-            </button>}
             <PointCloudExportControls
               format={this.state.pointCloudExportFormat || "csv"}
               onFormatChange={format => this.setState({ pointCloudExportFormat: format })}
@@ -1887,8 +2019,11 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                 </label>
               )}
               <dl>
-                <dt><kbd>C</kbd></dt><dd>{this.context.owned("Height Classification")}</dd>
-                <dt><kbd>X</kbd></dt><dd>{this.context.owned("Ground Mode")}</dd>
+                {display.enhancedMode ? <>
+                  <dt><kbd>C</kbd></dt><dd>{owned('Next rendering mode')}</dd>
+                  <dt><kbd>Shift + C</kbd></dt><dd>{owned('Previous rendering mode')}</dd>
+                </> : <><dt><kbd>C</kbd></dt><dd>{owned('RGB / Height Classification')}</dd></>}
+                <dt><kbd>X</kbd></dt><dd>{groundName}</dd>
                 <dt><kbd>T</kbd> / <kbd>G</kbd></dt><dd>{this.context.owned("Forward / Back")}</dd>
                 <dt><kbd>F</kbd> / <kbd>H</kbd></dt><dd>{this.context.owned("Left / Right")}</dd>
                 <dt><kbd>R</kbd> / <kbd>V</kbd></dt><dd>{this.context.owned("Up / Down")}</dd>
@@ -1897,10 +2032,10 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
             </details>
           </section>}
 
-          {(page === 'cloud' || page === 'cloud-sources' || page === 'cloud-coverage' || page === 'cloud-help') && (
+          {(page === 'cloud' || page === 'cloud-sources' || page === 'cloud-coverage') && (
             <section className={`mly-task-content mly-info-section mly-info-point-cloud${page !== 'cloud' ? ' mly-cloud-compact' : ''}`} aria-label={pageLabel(page)}>
-              {this.props.pointCloudSummary && <PointCloudStatus guide={page === 'cloud-help'} coverage={page === 'cloud-coverage'}
-                openHelp={() => this.showPage('cloud-help')} openCoverage={() => this.showPage('cloud-coverage')}
+              {this.props.pointCloudSummary && <PointCloudStatus quick={quick} date={currentImg?.captured_at} maximum={page==='cloud-coverage' && coverageShortcut} coverage={page === 'cloud-coverage'}
+                openCoverage={() => this.showPage('cloud-coverage')}
                 pointCloudSummary={this.props.pointCloudSummary} pointCloudIncomplete={this.props.pointCloudIncomplete} pointCloudPrevious={this.props.pointCloudPrevious} pointCloudLoading={this.props.pointCloudLoading} pointCloudAutoPaused={this.props.pointCloudAutoPaused} onRetryPointCloud={this.props.onRetryPointCloud} pointCloudScope={this.props.pointCloudScope} pointCloudSourceImageId={this.props.pointCloudSourceImageId}
                 onExpandPointCloud={this.props.onExpandPointCloud} onCapturePointCloud={this.props.onCapturePointCloud} onFindNearbyPointCloud={this.props.onFindNearbyPointCloud}
                 inspectSourceOrientation={this.props.inspectSourceOrientation} inspect={page === 'cloud-sources'} onPreviewSourceHeight={this.props.onPreviewSourceHeight}
@@ -1908,14 +2043,20 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                 pointCloudCatalog={this.props.pointCloudCatalog} onLoadRemainingPointCloud={this.props.onLoadRemainingPointCloud}
                 pointCloudSceneFocus={this.props.pointCloudSceneFocus} onClearPointCloudSceneFocus={this.props.onClearPointCloudSceneFocus}
                 onFocusPointCloudCluster={this.props.onFocusPointCloudCluster} />}
-              {page === 'cloud-coverage' && coverageShortcut}
+              {page==='cloud' && groundStatus}
+              {page==='cloud' && !!display.enhancedMode && <SliceStatus control={this.props.tomography} height={!!display.hagRange} clear={()=>change?.({hagRange:undefined})}/>}
               {pointCloudVisible && page === 'cloud' && <>
                 <nav className="mly-task-list mly-cloud-navigation" aria-label={labels.cloud}>
-                  {taskButton('cloud-tools', resumeLabel)}
-                  {this.props.pointCloudCatalog && !this.props.pointCloudPrevious && !this.props.pointCloudLoading && taskButton('cloud-sources')}
-                  {this.props.changeCloudDisplay && taskButton('cloud-display')}
-                  {taskButton('cloud-area',display.heightRange ? (display.heightRange[0] ?? '…') + ' – ' + (display.heightRange[1] ?? '…') + ' m' : undefined)}
-                  {!!this.props.onFocusPointCloudScene && taskButton('cloud-focus')}
+                  {change && taskButton('cloud-display',owned(rendering[display.enhancedMode ?? 0]))}
+                  {!!this.props.onFocusPointCloudScene && taskButton('cloud-focus',owned(liveOn ?
+                    display.focusStyle==='isolate'?'Live Isolate':'Live Spotlight' : focus?.mode==='photo'?'Snapshot':'Off'))}
+                  {taskButton('cloud-area',area?.mode==='radius' ? this.context.t('cloudRadius')+' · '+area.radius+' m' :
+                    this.context.t(unlimited?'uiAll':'cloudStreetMode'))}
+                  <div className="mx-engineering">{owned('Engineering & Diagnostics')}</div>
+                  {taskButton('cloud-tools',<ActiveToolBadge control={display.enhancedMode?this.props.tomography:undefined}
+                    enabled={!!activeCloudTool || !!(display.enhancedMode && display.hagRange)}/>)}
+                  {catalog && !this.props.pointCloudPrevious && !this.props.pointCloudLoading &&
+                    taskButton('cloud-sources',source>=0?'#'+(source+1):this.context.t('uiAll')+' ('+catalog.entries.length+')')}
                   {taskButton('cloud-settings')}
                 </nav>
               </>}

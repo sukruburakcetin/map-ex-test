@@ -4,6 +4,7 @@ async function compare(work,options){const before=fixture(true,options),after=fi
  before.w._coverageFrameHoverTimer=after.w._coverageFrameHoverTimer=null;
  const releases=[];
  Object.assign(after.w,{
+   syncLassoPopup:closing=>assert.equal(closing,true),
    _turboTileCache:{clear:()=>releases.push('tiles')},
    _tileWorker:{clear:()=>releases.push('worker')},
    releasePanoramaHeadingRenderer:()=>releases.push('heading'),

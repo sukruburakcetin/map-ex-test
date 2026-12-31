@@ -192,6 +192,7 @@ import { nativeImageAnchor } from '../features/coverage/nativeImageAnchor';
 import { NativeCoverageAlignmentDiagnostic } from '../features/coverage/NativeCoverageAlignmentDiagnostic';
 import { localGroundModel, localGroundColor, photoAnchorSample, filterPointCloudCorridor, pitchTransform, supportedPitch, inspectSourceOrientation, pointCloudCorridorBasis, preparePointCloudMapGeometry } from '../features/point-cloud/pointCloudGeometry';
 import { ScanReveal, readScanMode, saveScanMode } from '../features/point-cloud/scanReveal';
+import { ObstacleAnalysis } from '../features/point-cloud/obstacleAnalysis';
 import { SemanticController } from '../features/point-cloud/semanticController';
 import {Tomography} from '../features/point-cloud/tomography';
 import { createEnhancedPass } from '../features/point-cloud/edlPostProcess';
@@ -214,7 +215,7 @@ import { showPointCloudExportFeedback } from '../features/point-cloud/PointCloud
 import { PointCloudCalibration } from '../features/point-cloud/PointCloudCalibration';
 import { PointCloudKeyboard } from "../features/point-cloud/PointCloudKeyboard";
 import { PointCloudRings } from '../features/point-cloud/PointCloudRings';
-import { PointCloudViewshed } from '../features/point-cloud/PointCloudViewshed';
+import { PointCloudViewshed, observerScreen } from '../features/point-cloud/PointCloudViewshed';
 import { PointCloudSight } from '../features/point-cloud/PointCloudSight';
 import { PointCloudLasso } from '../features/point-cloud/PointCloudLasso';
 import { pointCloudFocusExpression } from '../features/point-cloud/pointCloudSceneFocus';
@@ -324,6 +325,7 @@ interface CoverageZoomDiscovery {
 // Keep the original form control and its change handlers as the source of truth.
 function WidgetChoices({children}:{children:React.ReactNode}) {
   const close=React.useRef<(()=>void)|null>(null);
+  const trigger=React.useRef<HTMLSelectElement|null>(null);
   React.useEffect(()=>()=>close.current?.(),[]);
   const open=(event:React.SyntheticEvent)=>{
     const field=event.target;
@@ -335,10 +337,12 @@ function WidgetChoices({children}:{children:React.ReactNode}) {
     const top=Math.max(0,box.top)+4,bottom=Math.min(window.innerHeight,box.bottom)-4;
     if (right<=left || bottom<=top) return;
     event.preventDefault();
-    if (close.current) close.current();
+    const same=trigger.current===field;
+    close.current?.();
+    if(same){field.focus({preventScroll:true});return;}
     const list=document.createElement('div');
     list.className='mx-choice-list';
-    list.setAttribute('popover','auto');
+    list.setAttribute('popover','manual');
     list.setAttribute('role','listbox');
     list.setAttribute('aria-label',field.getAttribute('aria-label') || field.title || field.labels?.[0]?.firstChild?.textContent || field.value);
     const width=Math.min(right-left,Math.max(168,rect.width));
@@ -350,9 +354,15 @@ function WidgetChoices({children}:{children:React.ReactNode}) {
     list.style.cssText='position:fixed;inset:auto;margin:0;box-sizing:border-box;padding:3px;border:1px solid var(--mly-theme-border,#536369);border-radius:6px;background:var(--mly-theme-chrome,#182127);color:var(--mly-theme-text,#fff);font:inherit;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--mly-theme-muted,#90a4aa) transparent;';
     Object.assign(list.style,{width:width+'px',maxHeight:limit+'px',left:x+'px',top:(overlap?top:up?rect.top-4-limit:rect.bottom+4)+'px'});
     const buttons:HTMLButtonElement[]=[];
+    const outside=(e:Event)=>{
+      if(e.target!==field && e.target instanceof Node && !list.contains(e.target))dismiss();
+    };
     const dismiss=()=>{
       if (close.current!==dismiss) return;
       close.current=null;
+      trigger.current=null;
+      document.removeEventListener('pointerdown',outside,true);
+      document.removeEventListener('focusin',outside,true);
       observer.disconnect();
       window.removeEventListener('resize',dismiss);
       document.removeEventListener('scroll',scrolled,true);
@@ -414,6 +424,9 @@ function WidgetChoices({children}:{children:React.ReactNode}) {
     };
     field.after(list);
     close.current=dismiss;
+    trigger.current=field;
+    document.addEventListener('pointerdown',outside,true);
+    document.addEventListener('focusin',outside,true);
     list.addEventListener('toggle',()=>{if (!list.matches(':popover-open')) dismiss();});
     observer.observe(root,{childList:true,subtree:true});
     observer.observe(field,{attributes:true,attributeFilter:['disabled']});
@@ -2179,7 +2192,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     setMeasurement: (points, callback) => this.setState({ measurePoints: points }, callback),
     updateMeasurement: () => this.updateMeasurementGraphics(),
     readSight: () => this._sight,
-    placeViewshed: geometry => this.ensureViewshedOwner().place(geometry),
+    placeViewshed: (geometry,index) => this.ensureViewshedOwner().place(geometry,index==null?undefined:this._pointCloudAcquisition?.result?.points[index]),
     readRenderer: () => this._pointCloudViewerRenderer,
     readViewer: () => this.mapillaryViewer,
     notifyUpdating: () => this.showToast(this._t('appUpdatingPointCloudDisplaySelectThePointAgainIn'), 2000),
@@ -2721,7 +2734,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     pointCloudFollowImages: false,
     cloudAuto: true,
     pointCloudAdaptive: false,
-    cloudDisplay: {...CLOUD_DEFAULT,scanMode:readScanMode()},
+    cloudDisplay: {...CLOUD_DEFAULT,...(ENABLE_ENHANCED_POINT_CLOUD ? {enhancedMode:1 as const,hideSky:true} : {}),scanMode:readScanMode()},
     pointCloudColorMode: "rgb",
     pointCloudGroundMode: false,
     isSightMode: false,
@@ -10239,7 +10252,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         this._pointCloudFocusExpression?.startsWith('cloudSource = '))) this.clearPointCloudSceneFocus?.();
     // Resolve once per build. A fallback must never relaunch the failed renderer.
     const useGpu = !forceLayer && (this.state.cloudAuto || this.state.cloudGpu) &&
-      !this.gpuFailedResult?.has(this._pointCloudAcquisition.result) && this.gpuSupported();
+      !this.gpuFailedResult?.has(this._pointCloudAcquisition.result) && this.gpuSupported(true);
     if (this.state.cloudInspection) this.dismissCloudPoint();
     const layerRequest = useGpu ? undefined : owner.beginUpdate();
     const result: PointCloudResult = this._pointCloudAcquisition.result;
@@ -10311,13 +10324,30 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       ready: () => !this.state.cloudShortcutsDisabled && this.state.pointCloudVisible && !!this._pointCloudAcquisition.result,
       calibration: this._pointCloudCalibration,
       toggleGround: () => this.toggleKeyboardGroundMode(),
-      toggleColor: () => this.toggleKeyboardCloudColor(),
+      toggleColor: reverse => this.toggleKeyboardCloudColor(reverse),
       showOffset: () => this.showKeyboardCalibrationOffset(),
     });
   }
 
-  private toggleKeyboardGroundMode() {
-    this._groundMode = !this._groundMode;
+  private toggleKeyboardGroundMode(clearLegacy=false) {
+    const display=this.state.cloudDisplay;
+    if(display?.enhancedMode && !clearLegacy){
+      if(!display.nearGround && display.target!=='photo' && !this.state.cloudGpu){
+        this.showToast(this._owned('Choose Photo or enable GPU under Performance for Near-ground view.'),2600);
+        return;
+      }
+      if(!display.nearGround && !this.semanticController?.cached(this._filteredPointCloudPoints) &&
+         !(this._pointCloudAcquisition.result && this.semanticController?.cached(this._pointCloudAcquisition.result.points))){
+        this.showToast(this._owned('Local ground heights are not ready. Try again after classification.'),2600);
+        return;
+      }
+      const nearGround=!display.nearGround;
+      this.changeCloudDisplay({nearGround},undefined,()=>{
+        this.showToast(this._owned(nearGround?'Near-ground · Below 1.5 m above local ground':'Near-ground off'),1600);
+      });
+      return;
+    }
+    this._groundMode = clearLegacy ? false : !this._groundMode;
     if (this.gpuSession) {
       this.gpuSession.node?.setGroundLimit(this._groundMode ? POINT_CLOUD_CONFIG.GROUND_MODE_HEIGHT_M : undefined);
       if (this.state.cloudInspection) this.dismissCloudPoint();
@@ -10332,8 +10362,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     if (this._pointCloudViewerRenderer) {
       this._pointCloudViewerRenderer.updateColors();
 
-      // FORCE REDRAW: The microscopic camera hack instantly applies the visual change
-      if (this.mapillaryViewer) {
+      if(this.mapillaryViewer?.triggerRerender)this.mapillaryViewer.triggerRerender();
+      else if (this.mapillaryViewer) {
         this.mapillaryViewer
           .getCenter()
           .then((c: number[]) => {
@@ -10343,6 +10373,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       }
     }
 
+    if(clearLegacy)return;
     this.showToast(
       <span style={navigationFeedbackStyle()}>
         <Icons.GroundGrid size={14} />
@@ -10438,15 +10469,92 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   private cloudScan?:ScanReveal;
   private legacyScanCloud?:WeakSet<object>;
+  private viewshedRadius=80;
+  private observerPin=React.createRef<HTMLDivElement>();
+  private projectObserver=()=>{
+    const pin=this.observerPin.current;
+    if(!pin)return;
+    const point=this._viewshed?.source;
+    if(!point){pin.hidden=true;return;}
+    const frame=this._pointCloudViewerRenderer?.getProjection();
+    const s=this.state;
+    if(!frame || !s.isViewshedMode || !s.pointCloudVisible || s.pointCloudPrevious ||
+        s.pointCloudLoading || s.cloudDisplay.target==='scene' || s.cloudDisplay.comparing ||
+        (frame.photoSource!=null && point.sourceCluster!==frame.photoSource)){
+      pin.hidden=true;return;
+    }
+    const ref=frame.reference;
+    const v=geodeticToEnu(point.rawLon,point.rawLat,point.alt,ref.lng,ref.lat,ref.alt);
+    const position=observerScreen(frame,v);
+    pin.hidden=!position;
+    if(position){
+      pin.style.left=position[0]+'%';
+      pin.style.top=position[1]+'%';
+    }
+  };
+  private obstacleAnalysis?:ObstacleAnalysis;
+  private obstacleGround=(lon:number,lat:number)=>{
+    const view=this.state.jimuMapView?.view;
+    if(view?.type!=='3d')return;
+    if(view.map?.ground?.layers?.length===0)return 0;
+    try{
+      const sr=view.spatialReference,sampler=view.groundView?.elevationSampler;
+      const xy=sr.isWebMercator?lonLatToWebMercator(lon,lat):sr.isWGS84?{x:lon,y:lat}:undefined;
+      if(!xy || !sampler)return;
+      const z=sampler.elevationAt(xy.x,xy.y);
+      if(z!=null && Number.isFinite(z) && z!==sampler.noDataValue)return z;
+    }catch{/* Terrain tiles may still be loading. */}
+  };
+  private obstacleOffset(){
+    return this.gpuSession?.offset ?? this._pointCloudMapLayer?.layer?.elevationInfo?.offset ?? 0;
+  }
+  private analysisPoint(p:__esri.Point){
+    if(!this.state.cloudDisplay?.enhancedMode && !this.state.isViewshedMode)return p;
+    const ground=this.obstacleGround(p.longitude!,p.latitude!);
+    if(ground==null)return p;
+    const copy=p.clone();
+    copy.z=p.z!+ground+this.obstacleOffset();
+    return copy;
+  }
+  private refreshObstacles=()=>{
+    if(!this._startupDisposed)this.forceUpdate();
+  };
+  private syncObstacles(){
+    const s=this.state,view=s.jimuMapView?.view,rows=this._pointCloudAcquisition.result?.points;
+    if(this._startupDisposed || !(s.cloudDisplay?.enhancedMode && s.isSightMode || s.isViewshedMode) || !s.pointCloudVisible ||
+       view?.type!=='3d'||view.destroyed||s.pointCloudLoading||s.pointCloudPrevious||!rows?.length){
+      this.obstacleAnalysis?.dispose();return;
+    }
+    const owner=this.obstacleAnalysis??=new ObstacleAnalysis(async()=>await loadArcGISJSAPIModules([
+      'esri/layers/GraphicsLayer','esri/Graphic','esri/geometry/Point','esri/core/reactiveUtils','esri/analysis/LineOfSightAnalysis'
+    ]) as any,this.refreshObstacles);
+    if(s.cloudDisplay.enhancedMode && owner.enabled)this.semanticController??=new SemanticController(
+      ()=>this.state.sequenceImages??[],()=>this._baseAlt-this._nudgeZ,()=>this.tomography?.classificationReady(),this.nearUnavailable);
+    owner.sync({view,rows,radius:this.viewshedRadius,model:s.isSightMode?this._sight?.sdkModel:null,shed:s.isViewshedMode?this._viewshed?.sdkAnalysis:null,
+      classifier:s.cloudDisplay.enhancedMode?this.semanticController:undefined,
+      floor:this._baseAlt-this._nudgeZ,east:this._nudgeX/(111320*Math.cos(this._cameraLat*Math.PI/180)),
+      north:this._nudgeY/111320,offset:s.cloudDisplay.enhancedMode?this.obstacleOffset():0,ground:this.obstacleGround});
+  }
   private semanticController?:SemanticController;
+  private nearUnavailable=()=>{
+    if(this.obstacleAnalysis)queueMicrotask(this.refreshObstacles);
+    if(!this.state.cloudDisplay.nearGround)return;
+    queueMicrotask(()=>{
+      if(this._startupDisposed || !this.state.cloudDisplay.nearGround)return;
+      this.changeCloudDisplay({nearGround:false});
+      this.showToast(this._owned('Near-ground view turned off. Local heights unavailable.'),2600);
+    });
+  };
+
   private enhancedCloudPass(){
-    this.semanticController ??= new SemanticController(()=>this.state.sequenceImages ?? [],()=>this._baseAlt-this._nudgeZ,()=>this.tomography?.classificationReady());
+    this.semanticController ??= new SemanticController(()=>this.state.sequenceImages ?? [],()=>this._baseAlt-this._nudgeZ,()=>this.tomography?.classificationReady(),this.nearUnavailable);
     this.cloudScan ??= new ScanReveal(()=>{
       const result=this._pointCloudAcquisition.result,display=this.state.cloudDisplay;
       if(this._startupDisposed || !result || !display.enhancedMode ||
         display.comparing || !this.state.pointCloudVisible || this.state.pointCloudPrevious)return;
       const widget=this;
-      return {key:result,mode:display.scanMode,loadedInLegacy:this.legacyScanCloud?.has(result),
+      return {key:result,mode:display.scanMode,
+        target:display.target==='both' && !this.state.cloudGpu ? 'photo' as const : display.target,loadedInLegacy:this.legacyScanCloud?.has(result),
         blocked:this._userPaused===false || !!(this.state.isMeasureMode || this.state.isLassoMode ||
           this.state.isSightMode || this.state.isViewshedMode || this.state.cloudInspection),
         rows:result.points,east:this._nudgeX,north:this._nudgeY,
@@ -10467,7 +10575,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     });
     return createEnhancedPass(this.semanticController,this.cloudScan,()=>this.livePose,
       ()=>this.state.pointCloudFollowImages && !this._userPaused ?
-        {image:this.state.imageId,time:this.streamSwap}:undefined,this.getTomography());
+        {image:this.state.imageId,time:this.streamSwap}:undefined,this.getTomography(),this.nearUnavailable);
   }
 
   private enableLiveFocus = () => {
@@ -10490,6 +10598,14 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   private changeCloudDisplay = (patch: Partial<State['cloudDisplay']>, color?: State['pointCloudColorMode'], applied?:()=>void) => {
     const previous = this.state;
+    if(patch.enhancedMode && this._groundMode)this.toggleKeyboardGroundMode(true);
+    if(patch.enhancedMode===0 || (patch.target && patch.target!=='photo' && !previous.cloudGpu))
+      patch={...patch,nearGround:false};
+    if(patch.nearGround!==undefined && !!previous.cloudDisplay.nearGround!==patch.nearGround){
+      if(previous.cloudInspection)this.dismissCloudPoint();
+      this._pointCloudViewerRenderer?.setHighlight(-1);
+      this.lassoJob?.abort?.();this.lassoJob=undefined;this._lassoDepthSnapshot=undefined;
+    }
     if(patch.liveFocus===false || patch.enhancedMode===0 || patch.target==='photo')patch={...patch,liveFocus:false,chaseCamera:false};
     if(patch.chaseCamera && previous.pointCloudFollowImages && previous.pointCloudAutoPaused)
       this.setState({pointCloudAutoPaused:false});
@@ -10521,12 +10637,23 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         applied?.();
         return;
       }
+      if(patch.nearGround!==undefined && Object.keys(patch).length===1 && !color){
+        this.gpuSession?.node?.refreshEnhancement?.();
+        this.redrawPhoto();
+        applied?.();
+        return;
+      }
       // Lighting edits only need the current scene buffers and new uniforms.
       if(Object.keys(patch).length===1 && (patch.edlRadius!==undefined || patch.edlStrength!==undefined) && !color){
         this.gpuSession?.node?.refreshEnhancement?.();
         applied?.();
         return;
       }
+      const next=this.state.cloudDisplay;
+      if(next.scanOnModeChange && next.scanMode!=='off' && patch.enhancedMode &&
+         patch.enhancedMode===next.enhancedMode && previous.cloudDisplay.enhancedMode &&
+         previous.cloudDisplay.enhancedMode!==next.enhancedMode && !patch.scanMode)
+        this.cloudScan?.replay();
       if(patch.scanMode && patch.scanMode!=='off' && this.state.cloudDisplay.scanMode===patch.scanMode &&
          previous.cloudDisplay.scanMode!==patch.scanMode && this.state.cloudDisplay.enhancedMode)
         this.cloudScan?.replay();
@@ -10675,7 +10802,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   };
 
   private gpuFailedResult?:WeakSet<PointCloudResult>;
-  private gpuSupported = () => {
+  private gpuSupported = (allowReplacement=false) => {
     const s=this.state, view=s.jimuMapView?.view;
     // GPU cutoff keys are exact for the whole-metre UI. Keep the CPU path
     // available for fractional values supplied by older custom integrations.
@@ -10688,11 +10815,18 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         this._pointCloudFocusExpression==='cloudSource = '+this.gpuSession.sourceNumber)) &&
       !(s.isViewshedMode && (s.isMeasureMode || s.isSightMode)) &&
       !((s.isMeasureMode || s.isSightMode || s.isViewshedMode) && this.sourceHeightPreview?.gpu) &&
-      ((!s.isMeasureMode && !s.isSightMode && !s.isViewshedMode &&
+      // Coverage swaps can precede teardown of the old node. Allow a fresh
+      // resident build and its async preparation. gpuPick still requires a
+      // ready node and the exact current result before committing a pin.
+      ((s.isViewshedMode && !s.isLassoMode && !!s.cloudArea &&
+        !!this._pointCloudAcquisition?.result?.points?.length &&
+        (allowReplacement || !this.gpuSession ||
+          this.gpuSession.resident?.result===this._pointCloudAcquisition.result)) ||
+       ((!s.isMeasureMode && !s.isSightMode && !s.isViewshedMode &&
         (!s.isLassoMode || (!!s.cloudArea && !!this._pointCloudAcquisition?.result?.points?.length &&
           (!this.gpuSession || this.gpuSession.resident?.result===this._pointCloudAcquisition.result)))) ||
         (!!this.gpuSession?.resident && !!this.gpuSession.node &&
-        this.gpuSession.resident.result===this._pointCloudAcquisition.result));
+        this.gpuSession.resident.result===this._pointCloudAcquisition.result)));
   };
 
   private markGpuPoint = (index:number) => {
@@ -10752,7 +10886,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (measuring) this._pointCloudHits.measurePoint(point,{longitude,latitude,z});
       else if (sightReady && sight?.ready) {
         sight.place(new this.ArcGISModules.Point({longitude,latitude,z,spatialReference:{wkid:4326}}));
-      } else if (viewshed) void viewshed.place({longitude,latitude,z});
+      } else if (viewshed) void viewshed.place({longitude,latitude,z},point);
     } else {
       node.mark(point ? index : -1,true);
       if (!point) this.dismissCloudPoint?.();
@@ -11164,7 +11298,19 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }
   };
 
-  private toggleKeyboardCloudColor() {
+  private toggleKeyboardCloudColor(reverse = false) {
+    const mode = this.state.cloudDisplay?.enhancedMode;
+    if (mode) {
+      const labels = ['True RGB · EDL', 'Semantic · EDL', 'Elevation · Viridis', 'Elevation · Turbo', 'Quality · Confidence'];
+      const index = (mode - 1 + (reverse ? -1 : 1) + labels.length) % labels.length;
+      const enhancedMode = (index + 1) as 1|2|3|4|5;
+      this.changeCloudDisplay({enhancedMode}, undefined, () => {
+        if (this.state.cloudDisplay.enhancedMode === enhancedMode)
+          this.showToast(this._owned(labels[index]), 1400);
+      });
+      return;
+    }
+
     this.setState(
       (prev) => ({
         pointCloudColorMode: prev.pointCloudColorMode === "rgb" ? "elevation" : "rgb",
@@ -11244,7 +11390,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       cameraHeightChanged: this.photoCameraMoved,
       makePass:()=>ENABLE_ENHANCED_POINT_CLOUD ? this.enhancedCloudPass() : undefined,
       redraw:()=>this.mapillaryViewer?.triggerRerender?.(),
-      projectionChanged:()=>{ this.depthPickToken=undefined; this.photoOutlineWatch?.schedule(); },
+      projectionChanged:()=>{ this.depthPickToken=undefined; this.photoOutlineWatch?.schedule();this.projectObserver?.(); },
       readResident: () => {
         const session=this.gpuSession;
         if (session?.resident && session.node && session.resident.result===this._pointCloudAcquisition.result)
@@ -11295,11 +11441,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         // The owner validates 3D before invoking this constructor.
         return view => new LineOfSightViewModel({ view: view as __esri.SceneView }) as __esri.LineOfSightViewModel;
       },
-      setObserver: (model, point) => { model.observer = point; },
+      setObserver: (model, point) => { model.observer = this.analysisPoint?.(point) ?? point; },
       addTarget: (model, point) => {
         // Preserve the existing SDK collection autocast from target properties.
         const targets = model.targets as unknown as { add(properties: __esri.LineOfSightTargetProperties): unknown };
-        targets.add({ location: point });
+        targets.add({ location: this.analysisPoint?.(point) ?? point });
+        if(this.refreshObstacles)queueMicrotask(this.refreshObstacles);
       },
       onObserver: point => this.setState({ sightObserver: point }),
       onTarget: point => this.setState(prev => ({ sightTargets: [...prev.sightTargets, point] })),
@@ -11324,23 +11471,42 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    */
   private toggleViewshedMode = async () => this._pointCloudTools.toggleViewshed();
   /** Bind SDK construction once; the feature owns observer policy and analysis lifetime. */
+  private useImageObserver = () => {
+    const s=this.state;
+    if(!s.isViewshedMode || this._startupDisposed)return;
+    const target=selectedImageZoomTarget(this._zoomToImagesTargetHost);
+    const longitude=Array.isArray(target)?target[0]:target?.longitude;
+    const latitude=Array.isArray(target)?target[1]:target?.latitude;
+    if(longitude==null || latitude==null || !Number.isFinite(longitude) || !Number.isFinite(latitude) ||
+       Math.abs(longitude)>180 || Math.abs(latitude)>90 || this.obstacleGround(longitude,latitude)==null){
+      this.showToast(this._owned('Current image marker or ground elevation unavailable'),3000);
+      return;
+    }
+    // The owner adds eye height. analysisPoint adds terrain and the cloud
+    // display offset, which does not apply to a sequence marker.
+    void this.ensureViewshedOwner().place({longitude,latitude,z:-this.obstacleOffset()});
+  };
+
   private ensureViewshedOwner() {
     return this._viewshed ??= new PointCloudViewshed<__esri.ViewshedAnalysis, __esri.MapView | __esri.SceneView>({
+      groundOverlay:this.refreshObstacles,
       read: () => ({ enabled: this.state.isViewshedMode, view: this.state.jimuMapView?.view }),
       loadFactory: async () => {
         const [ViewshedAnalysis, Viewshed, Point] = await loadArcGISJSAPIModules([
           'esri/analysis/ViewshedAnalysis', 'esri/analysis/Viewshed', 'esri/geometry/Point',
         ]);
-        return specification => new ViewshedAnalysis({
-          viewsheds: [new Viewshed({ ...specification, observer: new Point(specification.observer) })],
-        }) as __esri.ViewshedAnalysis;
+        return specification => {
+          const point=new Point(specification.observer);
+          return new ViewshedAnalysis({
+          viewsheds: [new Viewshed({ ...specification,farDistance:this.viewshedRadius??specification.farDistance, observer: this.analysisPoint?.(point) ?? point })],
+        }) as __esri.ViewshedAnalysis; };
       },
       warn: (...args) => console.warn(...args),
     });
   }
 
   /** Cancel pending creation and release the original view's analysis without changing mode. */
-  private clearViewshed = () => { this._viewshed?.clear(); };
+  private clearViewshed = () => { this._viewshed?.clear(); if(this.obstacleAnalysis && this.refreshObstacles)queueMicrotask(this.refreshObstacles); };
 
   /**
    * Toggles the 3D Measurement Mode on and off.
@@ -11947,7 +12113,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             width,height,geodeticToEnu,capture ? (i,d,x,y)=>{
               if (!ground || points[batch[i]].alt-this._baseAlt+this._nudgeZ<POINT_CLOUD_CONFIG.GROUND_MODE_HEIGHT_M)
                 capture(batch[i],d,x,y);
-            } : undefined,crossings);
+            } : undefined,crossings,i=>batch[i]);
           for (const i of local) if (!ground || points[batch[i]].alt-this._baseAlt+this._nudgeZ <
               POINT_CLOUD_CONFIG.GROUND_MODE_HEIGHT_M) hits.push(batch[i]);
         } else {
@@ -12335,7 +12501,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           } else {
             const batch=points.length<=4096 ? points : points.slice(start,start+4096);
             const hits=selectLassoIndices(batch,lassoPolygon,projection,width,height,geodeticToEnu,
-              (row,distance,x,y)=>capture(start+row,distance,x,y),crossed);
+              (row,distance,x,y)=>capture(start+row,distance,x,y),crossed,row=>start+row);
             for (const row of hits) indices.push(start+row);
           }
         }
@@ -12466,7 +12632,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         }
         const rows=snapshot.indices.slice(i,i+4096);
         selectLassoIndices(rows.map(row=>snapshot.points[row]),box,projection,snapshot.width,snapshot.height,
-          geodeticToEnu,(j,distance,x,y)=>candidates.push({index:rows[j],distance,x,y}));
+          geodeticToEnu,(j,distance,x,y)=>candidates.push({index:rows[j],distance,x,y}),undefined,j=>rows[j]);
       }
     }
     const range = pickLassoDepth(candidates, x, y, snapshot.bounds);
@@ -13470,10 +13636,14 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.tomography.reset();
       this.mapillaryViewer?.triggerRerender?.();
     }
+    if(prevState.cloudGpu && !this.state.cloudGpu && this.state.cloudDisplay?.nearGround && this.state.cloudDisplay.target!=='photo')
+      this.changeCloudDisplay({nearGround:false});
     if(prevState.cloudGpu && !this.state.cloudGpu && this.state.cloudDisplay?.liveFocus)
       this.changeCloudDisplay({liveFocus:false});
     if(prevState.imagePlaybackActive && !this.state.imagePlaybackActive)
       this._pointCloudAcquisition?.settlePlayback?.();
+    this.syncObstacles?.();
+    this.projectObserver?.();
     this.syncLassoPopup();
     this.syncSceneOutlines();
     this.syncPhotoOutlines();
@@ -13491,7 +13661,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         prevState.pointCloudSceneFocus!==this.state.pointCloudSceneFocus)) this.dismissCloudPoint();
     if (this.state.cloudGpu) {
       if (this.gpuSession && this.gpuSession.view!==this.state.jimuMapView?.view) this.stopGpu();
-      if (!this.gpuSupported()) this.changeCloudGpu(false);
+      if (!this.gpuSupported(true)) this.changeCloudGpu(false);
       else if (prevState.isLassoMode!==this.state.isLassoMode || prevState.isMeasureMode!==this.state.isMeasureMode ||
           prevState.isSightMode!==this.state.isSightMode || prevState.isViewshedMode!==this.state.isViewshedMode) {
         this.updatePointCloudDisplay();
@@ -13649,6 +13819,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * This is the final teardown path; minimize/close cleanup is handled separately.
    */
   componentWillUnmount() {
+    this.obstacleAnalysis?.dispose();
     this.poses?.clear();this.chase?.stop();
     this.tomography?.reset();
     this.cloudScan?.reset();
@@ -15282,6 +15453,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         preparing={this.state.showIntro && !this.state.filtersLoaded}
         guidance={mapWidgetId && !this.state.imageId ? coveragePresentation : undefined}
         onGuideAction={action => void this.handleTurboWarningAction(action)}
+        observerRef={this.state.isViewshedMode?this.observerPin:undefined} observerLabel={this._owned('Observer')}
         viewerRef={this.viewerContainer} measurementRef={this.measureLabelRef}
         t={this._t} imageId={this.state.imageId} isLoading={this.state.isLoading}
         turboLoading={this.state.turboLoading} featuresLoading={this.state.featuresLoading}
@@ -15906,6 +16078,24 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             onLengthChange={this.handlePointCloudLengthChange}
             pointCloudExportLoading={!!this.state.pointCloudExportLoading || !!this.state.exportingLasso}
             onDownloadPointCloud={this.downloadPointCloud}
+            obstacles={{
+              progress:this._viewshed?.sdkAnalysis && this.state.isViewshedMode ? this.obstacleAnalysis?.progress : undefined,
+              useImageObserver:this.state.imageId && !this.state.pointCloudLoading && !this.state.pointCloudPrevious &&
+                this.state.jimuMapView?.view?.type==='3d' ? this.useImageObserver : undefined,
+              radius:this.viewshedRadius,
+              setRadius:radius=>{this.viewshedRadius=radius;this.forceUpdate();},
+              percent:this._viewshed?.sdkAnalysis && this.state.isViewshedMode ? this.obstacleAnalysis?.visiblePercent : undefined,
+              groundCoverage:this._viewshed?.sdkAnalysis && this.state.isViewshedMode ? this.obstacleAnalysis?.groundCoverage : undefined,
+              enabled:!!this.state.cloudDisplay.enhancedMode && (this.obstacleAnalysis?.enabled??true),
+              objects:this.obstacleAnalysis?.objects??false,
+              message:this.state.cloudDisplay.enhancedMode || this.state.isViewshedMode ? this.obstacleAnalysis?.message : 'Legacy · Esri only',
+              toggle:objects=>{
+                const owner=this.obstacleAnalysis;
+                if(!owner)return;
+                if(objects)owner.objects=!owner.objects;else owner.enabled=!owner.enabled;
+                this.forceUpdate();
+              }
+            }}
             isSightMode={this.state.isSightMode}
             sightObserver={this.state.sightObserver}
             sightTargets={this.state.sightTargets}

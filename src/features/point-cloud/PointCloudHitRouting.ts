@@ -20,7 +20,7 @@ export interface PointCloudHitRoutingDependencies<G extends PointCloudHitGeometr
   setMeasurement(points: MeasurementPoint[], callback: () => void): void;
   updateMeasurement(): void;
   readSight(): { readonly ready: boolean; place(geometry: G): void } | null;
-  placeViewshed(geometry: G): Promise<unknown>;
+  placeViewshed(geometry: G, originalIndex?:number): Promise<unknown>;
   readRenderer(): { setHighlight(index: number): void; setPinnedPoint?(point: PointCloudPoint | null): void } | null;
   readViewer(): { triggerRerender?(): void; resize(): void; getCenter(): Promise<number[]>; setCenter(center: number[]): void } | null;
   notifyUpdating(): void;
@@ -178,7 +178,7 @@ export class PointCloudHitRouting<G extends PointCloudHitGeometry> {
         d.readSight()!.place(geom); return true;
       }
       if (d.readState().isViewshedMode && d.readState().jimuMapView) {
-        void d.placeViewshed(geom); return true;
+        void d.placeViewshed(geom,originalIdx); return true;
       }
       // Only ordinary scene clicks reach inspection. Tool owners consume their
       // own endpoints above. A handled stale hit must not navigate the viewer.

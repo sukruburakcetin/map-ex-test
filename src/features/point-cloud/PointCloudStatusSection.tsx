@@ -14,6 +14,21 @@ export const CloudInfoIcon = () => (
   </svg>
 );
 
+export function CloudHelp({note}:{note:string}){
+  const [pinned,pin]=React.useState(false);
+  const [preview,show]=React.useState(false);
+  const close=()=>{show(false);pin(false);};
+  return <span className="mx-cloud-help" onMouseEnter={()=>show(true)} onMouseLeave={()=>show(false)}>
+    <button type="button" aria-label={note} aria-expanded={pinned || preview}
+      onFocus={()=>show(true)} onBlur={()=>show(false)}
+      onClick={()=>{show(false);pin(!pinned);}}
+      onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();close();}}}>
+      <CloudInfoIcon/>
+    </button>
+    {(preview || pinned) && <span className={pinned?'mx-inline-note':undefined} role="tooltip">{note}</span>}
+  </span>;
+}
+
 export type PointCloudAdaptiveControlProps = Pick<InfoBoxProps, 'cloudGpu' | 'pointCloudAdaptive' | 'onPointCloudAdaptiveChange'> & { count: number; paused: boolean };
 
 /** Forward the existing adaptive toggle; display sampling and scene behavior remain parent-owned. */
@@ -26,14 +41,14 @@ export const PointCloudAdaptiveControl: React.FC<PointCloudAdaptiveControlProps>
   const pct=(value:number)=>(value/100).toLocaleString(formatLocale,{style:'percent',maximumFractionDigits:1});
   const motion=props.cloudGpu && props.count>15000
     ? pct(props.count>40000 ? 12.5 : 25)+'–'+pct(50) : pct(percent);
-  return (<div style={{width:'100%',overflowWrap:'anywhere'}}>
+  return (<div className="mx-adaptive-control" style={{overflowWrap:'anywhere'}}>
 <button className="mly-text-action"
             type="button" role="switch" aria-checked={!!pointCloudAdaptive}
             aria-label={t('uiAdaptiveSceneDisplay')}
             title={t('uiAdaptiveSceneDisplayFewerScenePointsWhileNavigating')}
             onClick={() => onPointCloudAdaptiveChange?.(!pointCloudAdaptive)}
-            style={{...getCloudAdaptiveButtonStyle(pointCloudAdaptive),width:"100%"}}>
-            <span> {t('uiAdaptive')} </span>
+            style={{...getCloudAdaptiveButtonStyle(pointCloudAdaptive),marginTop:0,width:"100%"}}>
+            <span><span className="mx-case">{t('uiAdaptive').toLowerCase()}</span></span>
             <span aria-hidden="true" style={getCloudAdaptiveTrackStyle(pointCloudAdaptive)}><span style={getCloudAdaptiveThumbStyle(pointCloudAdaptive)} /></span>
           </button>
           {pointCloudAdaptive && <small role="status" style={{display:'block',marginBlock:4}}>
@@ -42,7 +57,7 @@ export const PointCloudAdaptiveControl: React.FC<PointCloudAdaptiveControlProps>
   </div>);
 };
 
-export type PointCloudStatusProps = Pick<InfoBoxProps, 'pointCloudIncomplete' | 'pointCloudPrevious' | 'pointCloudLoading' | 'pointCloudAutoPaused' | 'onRetryPointCloud' | 'pointCloudScope' | 'pointCloudSourceImageId' | 'onExpandPointCloud' | 'onCapturePointCloud' | 'onFindNearbyPointCloud' | 'pointCloudCatalog' | 'onLoadRemainingPointCloud' | 'onFocusPointCloudCluster' | 'pointCloudSceneFocus' | 'onClearPointCloudSceneFocus' | 'inspectSourceOrientation' | 'onPreviewSourceHeight' | 'pointCloudCorridorPointCount'> & { guide?: boolean; coverage?: boolean; openHelp?: () => void; openCoverage?: () => void; inspect?: boolean; pointCloudSummary: string };
+export type PointCloudStatusProps = Pick<InfoBoxProps, 'pointCloudIncomplete' | 'pointCloudPrevious' | 'pointCloudLoading' | 'pointCloudAutoPaused' | 'onRetryPointCloud' | 'pointCloudScope' | 'pointCloudSourceImageId' | 'onExpandPointCloud' | 'onCapturePointCloud' | 'onFindNearbyPointCloud' | 'pointCloudCatalog' | 'onLoadRemainingPointCloud' | 'onFocusPointCloudCluster' | 'pointCloudSceneFocus' | 'onClearPointCloudSceneFocus' | 'inspectSourceOrientation' | 'onPreviewSourceHeight' | 'pointCloudCorridorPointCount'> & { quick?: React.ReactNode; date?: number; maximum?: React.ReactNode; coverage?: boolean; openCoverage?: () => void; inspect?: boolean; pointCloudSummary: string };
 
 type Catalog = NonNullable<PointCloudStatusProps['pointCloudCatalog']>;
 const pageSize = 3;
@@ -86,7 +101,7 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
     <button className="mly-text-action" type="button" style={item} aria-expanded={pane === name} onClick={() => {
       if ((name === 'angles' || name === 'photo') && pane !== name && focus?.clusterKey) setReport(inspect?.(focus.clusterKey,name === 'photo'));
       setPane(pane === name ? null : name);
-    }}>{pane === name ? '− ' : '+ '}{text}</button>;
+    }}>{pane === name ? '▾ ' : '▸ '}{text}</button>;
   const [filter, setFilter] = React.useState('all');
   const [page, setPage] = React.useState(() => Math.max(0, Math.floor(catalog.entries.findIndex(e => e.key === focus?.clusterKey) / pageSize)));
   const [detail, setDetail] = React.useState<string>();
@@ -313,7 +328,7 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
               <span style={{display:'block'}}>{available ? owned('Load only') : !ready ? status : entry.relation === 'nearby' ? t('uiNearby') : entry.relation === 'capture' ? owned('Selected') : relation}</span>
             </button>
             <button type="button" className="mly-cloud-guide" style={{...control,flex:'0 0 24px',minHeight:24}} aria-expanded={expanded} aria-label={t('uiToolsDetails') + ' · ' + title}
-              onClick={() => setDetail(expanded ? undefined : entry.key)}>{expanded ? '−' : '+'}</button>
+              onClick={() => setDetail(expanded ? undefined : entry.key)}>{expanded ? '▾' : '▸'}</button>
           </div>
           {expanded && <div style={{ padding: '2px 3px 6px', userSelect: 'text' }}>
             {relation} · {status}
@@ -335,7 +350,7 @@ function ReconstructionManager({ catalog, focus, isolate, clear, busy, preview, 
 /** Present cloud diagnostics and forward Retry/Resume; no request, formatting policy or mode state is owned here. */
 export const PointCloudStatus: React.FC<PointCloudStatusProps> = props => {
  const { t, owned, formatLocale } = useWidgetLocale();
- const [topic,setTopic] = React.useState(0);
+
 
   const { pointCloudSummary, pointCloudIncomplete, pointCloudPrevious, pointCloudLoading, pointCloudAutoPaused, onRetryPointCloud } = props;
   const {pointCloudScope, pointCloudSourceImageId, onExpandPointCloud, onCapturePointCloud, onFindNearbyPointCloud} = props;
@@ -360,23 +375,14 @@ export const PointCloudStatus: React.FC<PointCloudStatusProps> = props => {
     {id:'area', label:t('cloudArea'), help:t('cloudAreaHelp'), run:props.onLoadRemainingPointCloud}
   ];
   const card = {...getCloudStatusCardStyle(pointCloudIncomplete),width:'100%',overflowWrap:'anywhere' as const};
-  if (props.guide) {
-    const topics = [...choices,{label:owned('Focus Photo View'),help:t('cloudFocusHelp')}];
-    return <div style={card}>
-      <div style={bar}>
-        <button type="button" style={control} aria-label={t('featurePreviousPage')} disabled={!topic} onClick={()=>setTopic(topic-1)}>−</button>
-        <bdi>{topic+1}/{topics.length}</bdi>
-        <button type="button" style={control} aria-label={t('featureNextPage')} disabled={topic===topics.length-1} onClick={()=>setTopic(topic+1)}>+</button>
-      </div>
-      <div aria-live="polite"><strong>{topics[topic].label}</strong><div>{topics[topic].help}</div></div>
-    </div>;
-  }
   const current = choices.find(c=>c.id===currentScope);
-  if (props.coverage && currentScope) return <div style={card}>
+  if (props.coverage && currentScope) return <div style={card} className="mx-coverage-tiers">
     <strong>{t('cloudExpand')}</strong>
-    {choices.map(c=><button className="mly-text-action" key={c.id} type="button" style={{...control,width:'100%',marginBlock:2}}
+    {choices.map(c=><div className="mx-help-row" key={c.id}><button className="mly-text-action mx-tier" type="button" style={{...control,width:'100%',marginBlock:0}}
       aria-pressed={c===current} disabled={pointCloudLoading || !c.run || (c===current && !(c.id==='area' && (failed || remaining || catalog?.partial)))}
-      onClick={c.run}>{c.label}</button>)}
+      onClick={c.run}><span>{c.label}</span>
+      <small>{owned(c.id==='capture'?'1 source · Fast':c.id==='street'?'Along road':'Neighborhood')}</small></button><CloudHelp note={c.help}/></div>)}
+    {props.maximum}
             {catalog && <div style={{overflowWrap:'anywhere',marginTop:4}}>
               <OwnedMessage source="{value0}/{value1} sources loaded" values={{value0:loaded,value1:entries.length}}/>
               {entries.some(e=>e.status==='deferred') && <div><OwnedMessage source="Loading limit reached"/></div>}
@@ -396,16 +402,16 @@ export const PointCloudStatus: React.FC<PointCloudStatusProps> = props => {
       {pointCloudPrevious && <div style={cloudPreviousBadgeStyle}>{t('uiPreviousImageCloud')}</div>}
       {currentScope ? <>
         <div className="mly-cloud-brief">
+          {props.date != null && Number.isFinite(new Date(props.date).getTime()) &&
+            <bdi className="mx-photo-date">{new Date(props.date).toLocaleDateString(formatLocale,{month:'short',year:'numeric',timeZone:'UTC'})}</bdi>}
           <strong title={pointCloudSourceImageId}>{current?.label ?? owned('Nearby capture')}</strong>
           <div role="status">{pointCloudLoading ? owned('Loading point cloud…') :
             t('cloudVisibleCount',{count:(props.pointCloudCorridorPointCount ?? 0).toLocaleString(formatLocale)})}</div>
           <div className="mly-cloud-brief-actions">
             <button className="mly-text-action" type="button" onClick={props.openCoverage}>{t('cloudExpand')} <span aria-hidden="true">›</span></button>
-            <button type="button" className="mly-cloud-guide" aria-label={t('cloudCoverageGuide')}
-              title={t('cloudCoverageGuide')} onClick={props.openHelp}>
-              <CloudInfoIcon />
-            </button>
+            <CloudHelp note={current?.help ?? t('cloudInitialHelp')}/>
           </div>
+          {props.quick}
         </div>
         {pointCloudIncomplete && <small>{t('uiPartial')}</small>}
       </> : <>

@@ -23,9 +23,9 @@ export const PointCloudCalibrationControls: React.FC<PointCloudCalibrationContro
               >
                 <span className="mly-tool-heading" style={calibrationHeadingStyle(showCalibrationPanel)}>
                   <Icons.Crosshair size={12} style={calibrationIconStyle} />
-                  <span className="mly-tool-text"> {t('uiCalibrate')} </span>
+                  <span className="mly-tool-text"> <span className="mx-case">{t('uiCalibrate').toLowerCase()}</span> </span>
                 </span>
-                <span aria-hidden="true" style={calibrationDisclosureStyle}>{showCalibrationPanel ? "▼" : "▸"}</span>
+                <span aria-hidden="true" style={calibrationDisclosureStyle}>{showCalibrationPanel ? "▾" : "▸"}</span>
               </button>
 
               {showCalibrationPanel && (
@@ -58,7 +58,7 @@ export const PointCloudCalibrationControls: React.FC<PointCloudCalibrationContro
                     </button>
                     <div />
                     <button type="button" aria-label={owned("Nudge Back")} aria-keyshortcuts="G" onClick={() => onJoystickNudge?.("y", -1)} style={calibrationNudgeButtonStyle}>
-                      ▼ <kbd aria-hidden="true">G</kbd>
+                      ▾ <kbd aria-hidden="true">G</kbd>
                     </button>
                     <div />
                   </div>

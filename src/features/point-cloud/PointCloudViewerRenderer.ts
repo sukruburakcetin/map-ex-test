@@ -53,6 +53,7 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
   _colorBuffer: WebGLBuffer | null;
   _lassoBuffer: WebGLBuffer | null;
   _vertexCount: number;
+  _nearMask?:(index:number)=>boolean;
   _heightMask?: (alt: number) => boolean;
   _previewHidden?:boolean;
   _focus?: Pick<ReadonlySet<PointCloudPoint>,'has'>;
@@ -85,6 +86,7 @@ interface PointCloudRendererState extends PointCloudRendererCallbacks {
 }
 type PhotoOffset = { readonly source: number; readonly shift: number; readonly east?: number; readonly north?: number; readonly matchedPose?: boolean };
 export interface PointCloudProjection {
+  readonly nearMask?:(index:number)=>boolean;
   readonly offset?: PhotoOffset;
   readonly heightMask?: (alt: number) => boolean;
   readonly focus?: Pick<ReadonlySet<PointCloudPoint>,'has'>;
@@ -137,7 +139,7 @@ export class PointCloudViewerRenderer {
       const z=(m[2]*a+m[6]*b+m[10]*c+m[14])/w;
       if (distance>(assist ? window2 : limit) || !(z>=-1 && z<=1)) continue;
       const point=r._points[index];
-      if (!point || r._heightMask?.(point.alt) || r._excluded?.has(point.sourceCluster ?? -1) ||
+      if (!point || r._nearMask?.(index) || r._heightMask?.(point.alt) || r._excluded?.has(point.sourceCluster ?? -1) ||
           (r._focus && !r._focus.has(point)) || (r._photoSource!==undefined && r._photoSource!==point.sourceCluster)) continue;
       if (eligible && (!eligible(point,index) || Math.abs(dx+x-width/2)>width/2 || Math.abs(dy+y-height/2)>height/2)) continue;
       if (distance<=radius*radius) candidates?.push({index,dx,dy,distance,z});
@@ -185,9 +187,9 @@ export class PointCloudViewerRenderer {
       // Lasso needs the same V * translate(0,0,dz) used by the GPU.
       const viewMatrix = renderer._lastViewMatrix.slice();
       for (let i=0;i<4;i++) viewMatrix[12+i] += viewMatrix[8+i]*renderer._modelMatrix[14];
-      return {viewMatrix, heightMask:renderer._heightMask, photoSource:renderer._photoSource, projectionMatrix:renderer._lastProjMatrix, reference:renderer._currentReference};
+      return {viewMatrix, nearMask:renderer._nearMask,heightMask:renderer._heightMask, photoSource:renderer._photoSource, projectionMatrix:renderer._lastProjMatrix, reference:renderer._currentReference};
     }
-    return { ...(includePreview && renderer._heightMask ? {heightMask:renderer._heightMask} : {}), ...(includePreview && renderer._excluded ? {excluded:renderer._excluded} : {}), ...(includePreview && renderer._focus ? {focus: renderer._focus} : {}), ...(includePreview && renderer._offset ? {offset: renderer._offset} : {}), viewMatrix: renderer._lastViewMatrix, projectionMatrix: renderer._lastProjMatrix, reference: renderer._currentReference };
+    return { ...(renderer._nearMask ? {nearMask:renderer._nearMask} : {}), ...(includePreview && renderer._heightMask ? {heightMask:renderer._heightMask} : {}), ...(includePreview && renderer._excluded ? {excluded:renderer._excluded} : {}), ...(includePreview && renderer._focus ? {focus: renderer._focus} : {}), ...(includePreview && renderer._offset ? {offset: renderer._offset} : {}), viewMatrix: renderer._lastViewMatrix, projectionMatrix: renderer._lastProjMatrix, reference: renderer._currentReference };
   }
 
   prepareReplacementAlignment(callback:()=>void){
@@ -526,6 +528,8 @@ export class PointCloudViewerRenderer {
     let activeMode: string | undefined;
     let activeFilter: string | undefined;
     let alternate: {buffer: WebGLBuffer; bytes: boolean; mode: string} | undefined;
+    let maskHag:Float32Array|undefined;
+    let maskIndices:Uint16Array|Uint32Array|undefined;
     let full: readonly PointCloudPoint[] | undefined;
     let elements: WebGLBuffer | null = null;
     let selectedBuffer: WebGLBuffer | null = null;
@@ -934,7 +938,7 @@ export class PointCloudViewerRenderer {
         this._pinnedPoint=null;
         this._focus=undefined;
         this._excluded=undefined;
-        this._heightMask=undefined;
+        maskHag=undefined;maskIndices=undefined;this._nearMask=undefined;this._heightMask=undefined;
         selected=[];groupPreview=undefined;
         previousFilters=[];
       },
@@ -1050,6 +1054,16 @@ export class PointCloudViewerRenderer {
           projection:projectionMatrix,view:viewMatrix,model:this._modelMatrix,
           diameter:this._pixelRatio*size,opacity,rows:full ?? this._points
         });
+        const hag=handled && display?.nearGround ? enhanced?.localHag : undefined;
+        if(handled && display?.nearGround){
+          const indices=this._photoIndices;
+          if(!this._nearMask || maskHag!==hag || maskIndices!==indices){
+            maskHag=hag;maskIndices=indices;
+            this._nearMask=index=>!hag || !(hag[indices?.[index] ?? index]<1.5);
+          }
+        }else if(this._nearMask){
+          maskHag=undefined;maskIndices=undefined;this._nearMask=undefined;
+        }
         if (handled) {
           // Continue through the original selection and marker passes below.
         } else if (opacity < 1) {
@@ -1123,7 +1137,7 @@ export class PointCloudViewerRenderer {
 
         const source = this._photoSource;
         const pinned = this._pinnedPoint && !this._heightMask?.(this._pinnedPoint.alt) && !this._excluded?.has(this._pinnedPoint.sourceCluster ?? -1) && (!this._focus || this._focus.has(this._pinnedPoint)) && (source === undefined || this._pinnedPoint.sourceCluster === source) ? this._pinnedBuffer : null;
-        const hover = this._selectedIndex >= 0 && !this._heightMask?.(this._points[this._selectedIndex]?.alt) && !this._excluded?.has(this._points[this._selectedIndex]?.sourceCluster ?? -1) && (!this._focus || this._focus.has(this._points[this._selectedIndex])) && (source === undefined || this._points[this._selectedIndex]?.sourceCluster === source) && (!pinned || this._points[this._selectedIndex] !== this._pinnedPoint)
+        const hover = this._selectedIndex >= 0 && !this._nearMask?.(this._selectedIndex) && !this._heightMask?.(this._points[this._selectedIndex]?.alt) && !this._excluded?.has(this._points[this._selectedIndex]?.sourceCluster ?? -1) && (!this._focus || this._focus.has(this._points[this._selectedIndex])) && (source === undefined || this._points[this._selectedIndex]?.sourceCluster === source) && (!pinned || this._points[this._selectedIndex] !== this._pinnedPoint)
           ? this._highlightBuffer : null;
         if (hover || pinned) {
           if (size !== 1 && this._uPixelRatioLoc) gl.uniform1f(this._uPixelRatioLoc, this._pixelRatio);

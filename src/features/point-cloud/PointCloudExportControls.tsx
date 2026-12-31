@@ -22,7 +22,7 @@ export const PointCloudExportControls: React.FC<PointCloudExportControlsProps> =
               title={t('uiExportAllRetainedPointsWithAlignmentAndNudge')}
             >
               <Icons.Download size={12} color="#ffffff" />
-              <span>{pointCloudExportLoading ? t('uiExporting') : t('uiExport2')}</span>
+              <span>{pointCloudExportLoading ? t('uiExporting') : <span className="mx-case">{t('uiExport2').toLowerCase()}</span>}</span>
             </button>
             </div>
 ); };

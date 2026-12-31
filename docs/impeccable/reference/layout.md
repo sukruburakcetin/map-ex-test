@@ -6,7 +6,7 @@ Layout turns product priority into reading order, grouping, rhythm, and usable s
 
 - **Persuade + Experience:** composition may be asymmetric, fluid, or intentionally disruptive when the selected world earns it.
 - **Operate + Read:** predictable structure, stable density, and navigable linearity are affordances.
-- **Native:** follow `ios.md` or `android.md` for navigation, insets, adaptation, and touch targets.
+- **Native:** follow [ios.md](ios.md) or [android.md](android.md) for navigation, insets, adaptation, and touch targets.
 
 Preserve the established visual world. A layout command changes structure inside it; identity replacement belongs to [new-work.md](new-work.md).
 
@@ -81,4 +81,4 @@ Every variant declares a coarse `density` parameter and authors spacing against 
 {"id":"density","kind":"range","min":0.6,"max":1.4,"step":0.05,"default":1,"label":"Density"}
 ```
 
-Add one structural parameter only when the topology genuinely branches. Follow `live.md`'s parameter contract.
+Add one structural parameter only when the topology genuinely branches. Follow [live.md](live.md)'s parameter contract.

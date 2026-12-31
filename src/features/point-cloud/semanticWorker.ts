@@ -140,7 +140,39 @@ export function classifyCloud(input:SemanticInput){
   }
   return {classIds,hag,confidence};
 }
-export type Classification=ReturnType<typeof classifyCloud>;
+export type Classification=ReturnType<typeof classifyCloud> & {voxels?:Int32Array;floor?:number};
 export function semanticSource(){
-  return 'const run=('+classifyCloud.toString()+');self.onmessage=function(e){const r=run(e.data);self.postMessage(r,[r.classIds.buffer,r.hag.buffer,r.confidence.buffer])}';
+  return 'const run=('+classifyCloud.toString()+');const obstacleKey='+obstacleKey.toString()+';const occupied='+occupied.toString()+';self.onmessage=function(e){const r=run(e.data);r.voxels=occupied(e.data.positions,r.classIds,r.hag,obstacleKey);self.postMessage(r,[r.classIds.buffer,r.hag.buffer,r.confidence.buffer,r.voxels.buffer])}';
+}
+// 17 bits per horizontal axis and 14 vertical. Reject overflow instead of wrapping.
+export function obstacleKey(x:number,y:number,z:number){
+  return x>=-65536 && x<65536 && y>=-65536 && y<65536 && z>=-8192 && z<8192
+    ? ((x+65536)*131072+y+65536)*16384+z+8192 : -1;
+}
+export function occupied(p:Float32Array,classes:Uint8Array,hag:Float32Array,key=obstacleKey){
+  const cells=new Map<number,number>();
+  const counts=new Uint32Array(classes.length*4);
+  let size=0;
+  for(let i=0;i<classes.length;i++){
+    const c=classes[i];
+    if(!(hag[i]>=.45) || (c!==0 && c!==2 && c!==3 && c!==4))continue;
+    const k=key(Math.floor(p[3*i]),Math.floor(p[3*i+1]),Math.floor(p[3*i+2]));
+    if(!(k>=0))continue;
+    let j=cells.get(k);
+    if(j===undefined){j=cells.size*4;cells.set(k,j);}
+    counts[j+(c===0?0:c-1)]++;
+    if(counts[j]+counts[j+1]+counts[j+2]+counts[j+3]===2)size++;
+  }
+  const out=new Int32Array(size*4);
+  let n=0;
+  cells.forEach((j,k)=>{
+    if(counts[j]+counts[j+1]+counts[j+2]+counts[j+3]<2)return;
+    let best=0;
+    for(let b=1;b<4;b++)if(counts[j+b]>=counts[j+best])best=b;
+    out[n++]=Math.floor(k/2147483648)-65536;
+    out[n++]=Math.floor(k/16384)%131072-65536;
+    out[n++]=k%16384-8192;
+    out[n++]=best===0?0:best+1;
+  });
+  return out;
 }

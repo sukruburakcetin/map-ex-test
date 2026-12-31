@@ -86,7 +86,7 @@ web
 
 `## Platform` is the bare value `web`, `ios`, `android`, or `adaptive`. Preserve useful legacy headings. Write new files at `PROJECT_ROOT/PRODUCT.md` (or update the resolved path) before any visual-world work. Copy `<!-- impeccable:product-schema 1 -->` verbatim on writes and updates (only bump it when this template changes it); if boot flags retired sections as deprecated, delete them once the user agrees.
 
-When the recorded platform is `ios`, `android`, or `adaptive`, load `ios.md`, `android.md`, or both before any design work (`impeccable context` could not know the platform before PRODUCT.md existed).
+When the recorded platform is `ios`, `android`, or `adaptive`, load [ios.md](ios.md), [android.md](android.md), or both before any design work (`impeccable context` could not know the platform before PRODUCT.md existed).
 
 ### Completion gate
 
@@ -98,7 +98,7 @@ When image generation is available (a harness-native image tool or `IMAGE_GEN_AV
 
 Merge only the user's explicit answer (`"buildPath": "comp"` or `"buildPath": "code"`) into `.impeccable/config.json`. Never write `buildPath` into PRODUCT.md or `## Stack`, and never store an unanswered recommendation. If unanswered, record nothing and state in one line which path this session is using (`comp-first` on landing/showcase when image gen exists, `code-first` on app/document) and that it is not saved; unset is a valid state (the decision page toggle overrides a single session, and new-work's one-time offer saves on first flip). Honor any existing `buildPath` in `.impeccable/config.json` or `.impeccable/config.local.json` silently. Without image generation, code-first is the only path.
 
-Configure live mode when useful: skip native or non-runnable projects, leave existing config untouched, otherwise follow `live.md` (CSP edits still require consent).
+Configure live mode when useful: skip native or non-runnable projects, leave existing config untouched, otherwise follow [live.md](live.md) (CSP edits still require consent).
 
 ## Step 6: Wrap up or resume
 

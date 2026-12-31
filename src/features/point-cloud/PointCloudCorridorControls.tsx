@@ -1,10 +1,10 @@
 /** @jsx jsx */
-import { CloudInfoIcon } from './PointCloudStatusSection';
+import { CloudHelp } from './PointCloudStatusSection';
 import { useWidgetLocale } from '../../i18n/WidgetLocale';
 import { React, jsx } from 'jimu-core';
 import type { InfoBoxProps } from '../../components/types';
 import { cloudCorridorButtonStyle, cloudCorridorDividerStyle, cloudCorridorPanelStyle,
-  cloudCorridorHeaderStyle, cloudCorridorHelpButtonStyle, cloudCorridorHelpPanelStyle,
+  cloudCorridorHeaderStyle, 
   cloudCorridorTitleStyle, cloudCorridorHintStyle, cloudCorridorSliderStyle,
   cloudCorridorScaleStyle } from '../../styles/pointCloudControls';
 
@@ -107,23 +107,16 @@ export const PointCloudCorridorControls: React.FC<PointCloudCorridorControlsProp
   return (<div
                   style={cloudCorridorPanelStyle} role="group" aria-labelledby={titleId}
                 >
-                  <div style={cloudCorridorHeaderStyle}>
+                  <div style={cloudCorridorHeaderStyle} className="mx-help-row">
                     <div style={{ minWidth: 0 }}>
-                      <div id={titleId} style={cloudCorridorTitleStyle}>{owned('Visible area')}</div>
+                      <div id={titleId} style={cloudCorridorTitleStyle}>{owned('Spatial extent')}</div>
                       {props.pointCloudCorridorPointCount !== undefined && (
                         <div style={cloudCorridorHintStyle}>
                           {owned('{count} points', { count: presentation.number(props.pointCloudCorridorPointCount) })}
                         </div>
                       )}
                     </div>
-                    <details>
-                      <summary className="mly-cloud-guide" aria-label={owned('About the visible area')} style={cloudCorridorHelpButtonStyle}>
-                        <CloudInfoIcon />
-                      </summary>
-                      <div style={{ ...cloudCorridorHelpPanelStyle, ...cloudCorridorHintStyle }}>
-                        {area.mode === 'street' ? owned('Map guides follow these limits. Each value applies on both sides of the image. Full removes that axis limit.') : t('cloudLoadedOnly')}
-                      </div>
-                    </details>
+                    <CloudHelp note={area.mode==='street' ? owned('Map guides follow these limits. Each value applies on both sides of the image. Full removes that axis limit.') : t('cloudLoadedOnly')}/>
                   </div>
     {change && <div style={{display:'flex',flexWrap:'wrap',gap:3,marginBlock:4}}>
       {modes.map(mode => <button key={mode} type="button" className="mly-text-action"
@@ -132,7 +125,6 @@ export const PointCloudCorridorControls: React.FC<PointCloudCorridorControlsProp
           padding:'4px',background:mode === area.mode ? 'var(--mly-action-active, #21664c)' : 'transparent'}}
         onClick={() => change({...area,mode})}>{labels[mode]}</button>)}
     </div>}
-    {area.mode === 'all' && <div style={cloudCorridorHintStyle}>{t('cloudLoadedOnly')}</div>}
     {area.mode === 'radius' && <CorridorAxis bounded key="radius" label={labels.radius} min={10} max={200}
       value={area.radius} draft={props.sliderDragValue} preview={props.onLengthDragChange}
       apply={radius => change?.({...area,radius})}
@@ -150,7 +142,7 @@ export const PointCloudCorridorControls: React.FC<PointCloudCorridorControlsProp
     </React.Fragment>}
     </React.Fragment>}
     {change && area.mode !== 'all' && <label style={{display:'flex',alignItems:'center',gap:4,fontSize:11,minHeight:28}}>
-      <input type="checkbox" checked={area.guides} onChange={event => change({...area,guides:event.currentTarget.checked})}/>
+      <input className="mx-guides" type="checkbox" checked={area.guides} onChange={event => change({...area,guides:event.currentTarget.checked})}/>
       {t('cloudGuides')}
     </label>}
   </div>);

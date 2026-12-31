@@ -83,4 +83,4 @@ When invoked from live mode, every variant declares a `color-amount` parameter. 
 {"id":"color-amount","kind":"range","min":0,"max":1,"step":0.05,"default":0.5,"label":"Color amount"}
 ```
 
-Add at most two variant-specific parameters, such as palette, temperature, or tint behavior. Follow `live.md`'s parameter contract.
+Add at most two variant-specific parameters, such as palette, temperature, or tint behavior. Follow [live.md](live.md)'s parameter contract.

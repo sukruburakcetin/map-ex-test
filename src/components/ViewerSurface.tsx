@@ -12,6 +12,8 @@ export interface ViewerSurfaceProps {
   onGuideAction?: (action: NonNullable<import('../features/coverage/CoverageGuide').CoverageGuideStatus['action']>) => void;
   children: React.ReactNode;
   viewerRef: React.Ref<HTMLDivElement>;
+  observerRef?: React.Ref<HTMLDivElement>;
+  observerLabel?:string;
   measurementRef: React.Ref<HTMLDivElement>;
   t: LocaleValue["t"];
   imageId: string | null;
@@ -45,7 +47,7 @@ export function showsOpening(state: Pick<ViewerSurfaceProps, "imageId" | "isLoad
 export function ViewerSurface({
   children,
   folderUrl, preparing, guidance, onGuideAction, viewerRef,
-  measurementRef,
+  measurementRef,observerRef,observerLabel,
   t,
   imageId,
   isLoading,
@@ -102,6 +104,14 @@ export function ViewerSurface({
           )}
         </svg>
       )}
+      {observerRef && <div ref={observerRef} hidden style={{position:'absolute',zIndex:12,pointerEvents:'none',
+        transform:'translate(-50%,-100%)',textAlign:'center'}}>
+        <span style={{display:'block',background:'#10323a',color:'white',fontSize:12,fontWeight:600,
+          padding:'3px 8px',borderRadius:8,border:'1px solid #42e9ff'}}>{observerLabel}</span>
+        <span style={{display:'block',width:2,height:12,background:'white',margin:'auto'}}/>
+        <span style={{display:'block',margin:'-5px auto',width:10,height:10,borderRadius:'50%',background:'#00bfd7',
+          border:'2px solid white',boxShadow:'0 0 0 4px #00d7f055,0 1px 5px #000'}}/>
+      </div>}
       <div ref={measurementRef} style={styles.measurement}></div>
       {featuresLoading && !loading.loading && !noImageMessageVisible && (
         <div role="status" style={{...styles.featuresLoadingBadge,background:'var(--mly-theme-panel)',width:'max-content',maxWidth:'94%',whiteSpace:'normal',overflowWrap:'anywhere',boxSizing:'border-box'}}>

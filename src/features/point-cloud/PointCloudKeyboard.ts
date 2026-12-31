@@ -5,7 +5,7 @@ interface PointCloudKeyboardHost {
     keyUp(key: string): void;
   };
   toggleGround(): void;
-  toggleColor(): void;
+  toggleColor(reverse: boolean): void;
   showOffset(): void;
 }
 
@@ -32,7 +32,7 @@ export class PointCloudKeyboard {
         event.preventDefault();
         return;
       case "c":
-        this.host.toggleColor();
+        this.host.toggleColor(event.shiftKey);
         event.preventDefault();
         return;
     }

@@ -3,12 +3,13 @@ import type {PointCloudPoint} from '../../utils/pointCloudUtils';
 
 type Rows=readonly PointCloudPoint[];
 type Path=readonly {lon:number;lat:number}[];
-type Job={stop:()=>void;listeners:Set<(result:Classification)=>void>;result?:Classification};
+type Job={failed?:boolean;stop:()=>void;listeners:Set<(result:Classification)=>void>;result?:Classification};
 export class SemanticController {
   generation=0;
   private jobs=new Map<Rows,Job>();
-  constructor(private path:()=>Path,private floor:()=>number,private ready?:()=>void){}
+  constructor(private path:()=>Path,private floor:()=>number,private ready?:()=>void,private unavailable?:()=>void){}
   cached(rows:Rows){return this.jobs.get(rows)?.result;}
+  failed(rows:Rows){return !!this.jobs.get(rows)?.failed;}
   dispose(){
     this.generation++;
     this.jobs.forEach(job=>{job.stop();job.listeners.clear();});
@@ -47,10 +48,11 @@ export class SemanticController {
     };
   }
   private start(rows:Rows,job:Job){
-    if(!rows.length || typeof Worker==='undefined')return;
+    if(!rows.length)return;
+    if(typeof Worker==='undefined'){job.failed=true;this.unavailable?.();return;}
     let worker:Worker|undefined,timer:ReturnType<typeof setTimeout>|undefined;
     job.stop=()=>{clearTimeout(timer);worker?.terminate();worker=undefined;};
-    const fail=(e:unknown)=>{job.stop();console.warn('Classification unavailable. Keeping RGB.',e);};
+    const fail=(e:unknown)=>{if(this.jobs.get(rows)!==job)return;job.stop();job.failed=true;this.unavailable?.();console.warn('Classification unavailable. Keeping RGB.',e);};
     // Defer construction and pack in short slices after the first RGB draw.
     timer=setTimeout(()=>{
       try {
@@ -59,7 +61,7 @@ export class SemanticController {
         worker.onerror=fail;worker.onmessageerror=fail;
         worker.onmessage=({data}:MessageEvent<Classification>)=>{
           if(!worker)return;
-          job.stop();job.result=data;
+          job.stop();data.floor=floor;job.result=data;
           job.listeners.forEach(listener=>listener(data));
           this.ready?.();
         };

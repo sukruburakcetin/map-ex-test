@@ -1,11 +1,13 @@
 export const semanticGLSL=`
 layout(location=5) in float a_classId;
 layout(location=6) in float a_hag;
-uniform bool classified, hideSky, dimGround;
+uniform bool u_nearGround, classified, hideSky, dimGround;
 uniform int hiddenClasses;
 uniform float u_minHag,u_maxHag;
 flat out float pointAlpha;
 bool filtered(int id){
+  // Wait for local HAG instead of substituting the cloud-wide floor.
+  if(u_nearGround && (!classified || !(a_hag < 1.5)))return true;
   if(!classified)return false;
   if(a_hag<u_minHag || a_hag>u_maxHag)return true;
   if(id==255)return hideSky;

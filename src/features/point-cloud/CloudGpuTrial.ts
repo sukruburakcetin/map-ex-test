@@ -734,6 +734,7 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
     rows:readonly import('../../utils/pointCloudUtils').PointCloudPoint[];
     display:()=>import('./pointCloudMapPolicy').CloudDisplay | undefined;
   }) {
+  let nearHeights:Float32Array|undefined;
   let release = () => {};
   let draw: ((camera: __esri.RenderCamera) => void) | undefined;
   // Own the staging references so releasing them leaves the caller's buffers intact.
@@ -842,6 +843,7 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
     let usingPreview=false, localReady=false;
     let enhanced:import('./edlPostProcess').EnhancedPass|undefined;
     release = () => {
+      nearHeights=undefined;
       enhanced?.dispose();
       enhanced=undefined;
       if (previewBuffer) gl.deleteBuffer(previewBuffer);
@@ -868,6 +870,8 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
       uniform float sourceNumber, minHeight, maxHeight, groundLimit;
       layout(location=3) in vec3 cutoff;
       layout(location=4) in float localZ;
+      layout(location=5) in float pickHag;
+      uniform int nearFilter;
       uniform vec3 limits;
       uniform mat4 projection, modelView;
       uniform int style;
@@ -899,7 +903,7 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
       uniform float mode;
       flat out vec3 rgb;
       void main(){
-        if ((sourceNumber > 0.0 && floor(metrics.z/4.0) != sourceNumber) ||
+        if (nearFilter==2 || (nearFilter==1 && !(pickHag<1.5)) || (sourceNumber > 0.0 && floor(metrics.z/4.0) != sourceNumber) ||
             metrics.w >= groundLimit || metrics.w < minHeight || metrics.w > maxHeight || any(greaterThan(cutoff,limits))) {
           gl_Position=vec4(2.0,2.0,2.0,1.0);
           gl_PointSize=1.0;
@@ -978,6 +982,9 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
       };
     }
     const setProjection=matrix('projection'), setView=matrix('modelView');
+    let nearEnabled=false;
+    const setNearFilter=scalar('nearFilter',true);
+    let boundHeight:WebGLBuffer|null=null;
     const setSourceNumber=scalar('sourceNumber'), setGround=scalar('groundLimit');
     const setLower=scalar('minHeight'), setUpper=scalar('maxHeight');
     const setStyle=scalar('style',true), setOpacity=scalar('opacity');
@@ -1137,6 +1144,24 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
         limits:[radius,lengthLimit,widthLimit],filters:[sourceNumber,groundLimit,minHeight,maxHeight],
         projection:projectionValues,view:viewValues,diameter:size*8/3*camera.pixelRatio*(motion?1.25:1),opacity
       });
+      // Share the enhanced buffer with the ID and selection passes. No new upload.
+      nearHeights=handled && display?.nearGround ? enhanced?.localHag : undefined;
+      const height=nearHeights ? enhanced?.heightBuffer ?? null : null;
+      if(height!==boundHeight){
+        if(height){
+          gl.bindBuffer(gl.ARRAY_BUFFER,height);
+          gl.vertexAttribPointer(5,1,gl.FLOAT,false,0,0);
+          gl.enableVertexAttribArray(5);
+        }else gl.disableVertexAttribArray(5);
+        boundHeight=height;
+      }
+      if(handled && display?.nearGround){
+        setNearFilter(height ? 1 : 2);
+        nearEnabled=true;
+      }else if(nearEnabled){
+        setNearFilter(0);
+        nearEnabled=false;
+      }
       if (handled) {
         // The composite wrote scene depth for the original ID and marker passes.
       } else if (opacity === 1) {
@@ -1402,7 +1427,7 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
     // A token identifies this node without retaining its buffers in lasso history.
     contourCamera() {
       if (!sceneFrame || disposed || failed || lost || rebuilding || previewing || alignment) return;
-      return [contourOwner,indexRevision,minHeight,maxHeight,groundLimit,sourceNumber,data.offset,
+      return [contourOwner,indexRevision,minHeight,maxHeight,groundLimit,Number(!!nearHeights),sourceNumber,data.offset,
         ...Array.from(sceneFrame.model),...Array.from(sceneFrame.projection)];
     },
     /** Project a batch of crop rows using the latest rendered camera. */
@@ -1421,7 +1446,7 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
       for (const index of selected) {
         if (index<0 || index>=visibleCount) return;
         const slot=mapping.gpuSlot(index),m=slot*4,h=data.metrics[m+3];
-        if ((restore ? !hiddenPreview || !focusMask || !!focusMask[slot] : focusMask && !focusMask[slot]) || h<min || h>max || h>=ground ||
+        if ((restore ? !hiddenPreview || !focusMask || !!focusMask[slot] : focusMask && !focusMask[slot]) || h<min || h>max || h>=ground || (nearHeights && !(nearHeights[slot]<1.5)) ||
             (sourceNumber && Math.floor(data.metrics[m+2]/4)!==sourceNumber)) continue;
         rows.push(index);
         const point=cloud.result.points[data.indices[slot]];
@@ -1474,7 +1499,7 @@ export function startTrial(RenderNode: any, view: __esri.SceneView, data: Return
         const slot=ids ? data.slots[ids[i]-1] : mapping.gpuSlot(i);
         if (ids && (slot===undefined || mapping.photoIndex(slot)<0)) continue;
         const m=slot*4, h=data.metrics[m+3];
-        if ((focusMask && !focusMask[slot]) || h<min || h>max || h>=ground ||
+        if ((focusMask && !focusMask[slot]) || h<min || h>max || h>=ground || (nearHeights && !(nearHeights[slot]<1.5)) ||
             (sourceNumber && Math.floor(data.metrics[m+2]/4)!==sourceNumber)) continue;
         const point=points[data.indices[slot]];
         // Keep nearby points together across the antimeridian.

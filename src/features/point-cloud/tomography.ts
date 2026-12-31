@@ -76,6 +76,7 @@ export class Tomography {
         const s=this.source(),data=s?.summary?.();
         if(!s || !data || !this.active || this.running)return;
         const {rows,display,classes,index}=data;
+        if(display.nearGround && !classes)return;
         const angle=s.bearing()*Math.PI/180;
         const shift=s.east*Math.sin(angle)+s.north*Math.cos(angle);
         const dx=111320*Math.cos(s.lat*Math.PI/180)*Math.sin(angle),dy=111320*Math.cos(angle);
@@ -92,6 +93,7 @@ export class Tomography {
                 const j=index?index(i):i,id=classes.classIds[j],h=classes.hag[j];
                 if(id===255 && display.hideSky!==false)continue;
                 if(id>=1 && id<=4 && ((display.hiddenClasses??0)&(1<<id)))continue;
+                if(display.nearGround && !(h<1.5))continue;
                 if(display.hagRange && (h<display.hagRange[0] || h>display.hagRange[1]))continue;
                 if(id===3)trees++;
                 if(id===2)buildings++;

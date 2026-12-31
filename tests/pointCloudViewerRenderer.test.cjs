@@ -87,7 +87,7 @@ test('runtime retains typed renderer access, lasso projection math and depth cap
  const moved=projection.slice(projection.indexOf('    const selectedIndices: number[] ='),projection.indexOf('    return selectedIndices;'));
  const capture='if (onDepth) onDepth(idx, Math.hypot(vView[0], vView[1], vView[2]), screenX, screenY);';
  assert.equal(moved.split(capture).length,2);
- assert.deepEqual(tokens(moved.replace('if (projMat[15] === 0 && Math.abs(vClip[2]) > vClip[3]) return;', '').replace('crossings ? crossings(screenX,screenY) : ','').replace(capture,'').replace('if (projection.heightMask?.(p.alt)) return;', '').replace('if (projection.focus && !projection.focus.has(p as PointCloudPoint)) return;', '').replace('if (projection.excluded?.has(p.sourceCluster ?? -1)) return;', '').replace('if (projection.offset) {\n        enuCoords[0] += projection.offset.east ?? 0;\n        enuCoords[1] += projection.offset.north ?? 0;\n        enuCoords[2] += projection.offset.shift;\n      }', '').replace('if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;', '')),tokens(core(old)));
+ assert.deepEqual(tokens(moved.replace('if (projMat[15] === 0 && Math.abs(vClip[2]) > vClip[3]) return;', '').replace('crossings ? crossings(screenX,screenY) : ','').replace(capture,'').replace('if (projection.nearMask?.(originalRow ? originalRow(idx) : idx) || projection.heightMask?.(p.alt)) return;', '').replace('if (projection.focus && !projection.focus.has(p as PointCloudPoint)) return;', '').replace('if (projection.excluded?.has(p.sourceCluster ?? -1)) return;', '').replace('if (projection.offset) {\n        enuCoords[0] += projection.offset.east ?? 0;\n        enuCoords[1] += projection.offset.north ?? 0;\n        enuCoords[2] += projection.offset.shift;\n      }', '').replace('if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;', '')),tokens(core(old)));
  const api={};
  new Function('exports',compile(projection))(api);
  const W=new Function('selectLassoIndices','geodeticToEnu','suggestLassoDepthRange','lassoHeightDistribution','lassoSpatialStats',
@@ -98,6 +98,11 @@ test('runtime retains typed renderer access, lasso projection math and depth cap
  const projected={viewMatrix:view,projectionMatrix:matrix,reference:{lng:0,lat:0,alt:0},offset:{source:0,shift:-12}};
  const select=excluded=>api.selectLassoIndices(mixed,[[30,30],[70,30],[70,70],[30,70]],{...projected,excluded},100,100,(x,y,z)=>[x,y,z]);
  assert.deepEqual(select(),[0,1,2]);
+ projected.nearMask=i=>i===1;
+ assert.deepEqual(select(),[0,2]);
+ assert.deepEqual(api.selectLassoIndices(mixed,[[30,30],[70,30],[70,70],[30,70]],projected,
+   100,100,(x,y,z)=>[x,y,z],undefined,undefined,i=>[1,2,0][i]),[1,2]);
+ delete projected.nearMask;
  projected.heightMask=alt=>alt===12;
  assert.deepEqual(select(),[]);
  delete projected.heightMask;
@@ -1429,6 +1434,35 @@ test('resident GPU Sight passes calibrated endpoints to the SDK and rejects pick
  assert.equal(w.gpuSupported(),false);
 });
 
+test('Viewshed can rebuild Max coverage and re-pin without accepting old cloud picks',async()=>{
+ const W=new Function(compile('return class W{'+runtimeMethods('working',['gpuPick','gpuSupported'])+'}'))();
+ const view={type:'3d',map:{ground:{layers:[]}},analyses:{}};
+ const state={jimuMapView:{view},pointCloudVisible:true,isViewshedMode:true,cloudDisplay:{target:'both'},
+   cloudArea:{mode:'all',radius:80},pointCloudLength:0,pointCloudWidth:0};
+ const pins=[],owner={place:(_,point)=>pins.push(point)};
+ const old={points:[{lon:1,lat:2,alt:3}]},next={points:[{lon:2,lat:3,alt:4},{lon:3,lat:4,alt:5}]};
+ const w=Object.assign(new W(),{state,ensureViewshedOwner:()=>owner,_pointCloudAcquisition:{result:old},
+   _filteredPointCloudPoints:old.points,gpuSession:{view,resident:{result:old},node:{pick:async()=>0,originalIndex:i=>i}}});
+ const click=()=>w.gpuPick(1,2,6,()=>true,true);
+ const pending=click();
+ w._pointCloudAcquisition.result=next;
+ assert.equal(w.gpuSupported(true),true);
+ assert.equal(w.gpuSupported(),false);
+ assert.equal(await pending,false);
+ w.gpuSession=undefined;
+ assert.equal(w.gpuSupported(),true);
+ w.gpuSession={view,resident:{result:next,lat:0,east:0,north:0,base:0,up:0}};
+ assert.equal(w.gpuSupported(),true);
+ assert.equal(await click(),false);
+ w._filteredPointCloudPoints=next.points;
+ w.gpuSession.node={pick:async()=>pins.length,originalIndex:i=>i};
+ assert.equal(await click(),true);
+ assert.equal(await click(),true);
+ assert.deepEqual(pins,next.points);
+ view.map.ground.layers.push({});
+ assert.equal(w.gpuSupported(true),false);
+});
+
 test('GPU Viewshed uses calibrated crop coordinates, offsets once and cancels stale picks',async()=>{
  const api={};
  new Function('exports',compile(fs.readFileSync(root+'/src/features/point-cloud/PointCloudViewshed.ts','utf8')))(api);
@@ -1732,3 +1766,23 @@ test('local height upload respects GPU slot order, missing data, mode changes an
  trial.setAppearance('local',100);render.call(ctx);assert.equal(uploads,4);
  trial.destroy();assert.equal(deleted,4);
 });
+
+test('image observer uses selected marker, terrain and eye height without cloud lift',()=>{
+ const W=new Function('selectedImageZoomTarget',compile('return class W{'+runtimeMethods('working',['useImageObserver','analysisPoint'])+'}'))(h=>h.target)
+ const host={target:[-95,29]},pins=[],warnings=[]
+ const w=Object.assign(new W(),{state:{isViewshedMode:true},_zoomToImagesTargetHost:host,
+   obstacleOffset:()=>.5,obstacleGround:()=>12,ensureViewshedOwner:()=>({place:p=>pins.push(p)}),
+   _owned:s=>s,showToast:s=>warnings.push(s)})
+ w.useImageObserver()
+ assert.deepEqual(pins[0],{longitude:-95,latitude:29,z:-.5})
+ assert.equal(w.analysisPoint({...pins[0],z:pins[0].z+1.5,clone:()=>({})}).z,13.5)
+ host.target={longitude:0,latitude:0}
+ w.useImageObserver()
+ assert.equal(pins[1].longitude,0)
+ w.obstacleGround=()=>undefined
+ w.useImageObserver()
+ host.target=null
+ w.useImageObserver()
+ assert.equal(warnings.length,2)
+ assert.equal(pins.length,2)
+})

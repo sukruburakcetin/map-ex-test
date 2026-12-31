@@ -24,6 +24,7 @@ export interface PointCloudSightDependencies<M, V, P> {
  */
 export class PointCloudSight<M extends SightModel, V extends SightView, P> {
   private model: M | null = null;
+  get sdkModel(){return this.model;}
   private view: V | null = null;
   private map: unknown = null;
   private revision = 0;

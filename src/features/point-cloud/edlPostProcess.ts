@@ -77,7 +77,7 @@ function save(g:GL){
 export function createEnhancedPass(controller?:import('./semanticController').SemanticController,scan?:import('./scanReveal').ScanReveal,
   readFocus?:()=>import('./livePhotoFocus').LivePose|undefined,
   readSwap?:()=>{image:string|null|undefined;time:number}|undefined,
-  tomo?:import('./tomography').Tomography){
+  tomo?:import('./tomography').Tomography, nearUnavailable?:()=>void){
   let history:{color:WebGLTexture;depth:WebGLTexture}|undefined;
   let lastSwap=-Infinity,fadeStart=-Infinity,lastPhoto:string|null|undefined,lastRef:unknown;
   const matrices=new Float64Array(48);
@@ -94,8 +94,9 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
   let width=0,height=0,rows:Frame['rows']|undefined,indices:Frame['indices'];
   let mode=0,previous=0,start=0,generation=controller?.generation;
   const locations=new Map<string,WebGLUniformLocation|null>();
+  let localHag:Float32Array|undefined;
   function dispose(){
-    unsubscribe?.();unsubscribe=undefined;pending=undefined;ready=false;
+    unsubscribe?.();unsubscribe=undefined;pending=undefined;localHag=undefined;ready=false;
     if(gl){
       if(history){gl.deleteTexture(history.color);gl.deleteTexture(history.depth);history=undefined;}
       lastRef=undefined;
@@ -112,14 +113,18 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
     gl=undefined;rows=undefined;indices=undefined;locations.clear();width=height=mode=previous=0;
   }
   function render(context:WebGLRenderingContext|GL,f:Frame){
-    if(!f.display.enhancedMode || failed || !('createVertexArray' in context) || context.isContextLost()) return false;
+    if(!f.display.enhancedMode || failed || !('createVertexArray' in context) || context.isContextLost()){
+      if(f.display.nearGround)nearUnavailable?.();
+      return false;
+    }
     const g=context;
     if(gl && gl!==g) dispose();
     gl=g;
     const state=save(g);
     try {
       const [x,y,w,h]=state.viewport;
-      if(!w || !h || w*h>10000000) return false;
+      if(!w || !h)return false;
+      if(w*h>10000000){if(f.display.nearGround)nearUnavailable?.();return false;}
       if(!points){
         points=program(g,splatVertex,splatFragment);quad=program(g,quadVertex,edlFragment);
         vao=g.createVertexArray();target=g.createFramebuffer();color=g.createTexture();depth=g.createTexture();extra=g.createBuffer();
@@ -137,7 +142,7 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
       // match. Moving cameras fade in fresh points, never a stale silhouette.
       const stamp=tomo?.active ? undefined : readSwap?.(),nowMs=performance.now();
       const reference=f.space && 'reference' in f.space ? f.space.reference : undefined;
-      const same=!!reference && lastPhoto===stamp?.image && lastRef===reference &&
+      const same=!f.display.nearGround && !!reference && lastPhoto===stamp?.image && lastRef===reference &&
         matrices.every((n,i)=>n===(i<16?f.view[i]:i<32?f.projection[i-16]:(f.model ?? identity)[i-32]));
       const begin=stamp && stamp.time!==lastSwap && nowMs-stamp.time<240 &&
         !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -189,7 +194,7 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
         g.bufferData(g.ARRAY_BUFFER,data,g.STATIC_DRAW);
         if(g.getBufferParameter(g.ARRAY_BUFFER,g.BUFFER_SIZE)!==data.byteLength) throw Error('Incomplete point attributes');
         rows=f.rows;indices=f.indices;
-        unsubscribe?.();pending=undefined;ready=false;mode=0;
+        unsubscribe?.();pending=undefined;localHag=undefined;ready=false;mode=0;
         const redraw=f.redraw;
         unsubscribe=controller?.subscribe(rows,indices,data=>{pending=data;redraw();});
       }
@@ -200,7 +205,7 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
           g.bindBuffer(g.ARRAY_BUFFER,buffer);g.bufferData(g.ARRAY_BUFFER,values,g.STATIC_DRAW);
           if(g.getBufferParameter(g.ARRAY_BUFFER,g.BUFFER_SIZE)!==values.byteLength)throw Error('Incomplete semantic upload');
         }
-        pending=undefined;ready=true;
+        localHag=pending.hag;pending=undefined;ready=true;
       }
       attr(5,ready?labels:null,1,g.UNSIGNED_BYTE);attr(6,ready?heights:null,1,g.FLOAT);
       attr(7,ready?confidence:null,1,g.UNSIGNED_BYTE,true);
@@ -239,7 +244,7 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
         g.uniform1f(uniform('u_tomoHalfWidth'),tomo.thickness*.5);
         g.uniform1f(uniform('u_tomoGhostOutside'),tomo.ghost ? .08 : 0);
       }
-      const wave=scan && f.space ? scan.sample(f.space) : undefined;
+      const wave=scan && f.space ? scan.sample(f.space,ready) : undefined;
       g.uniform1f(uniform('u_scanActive'),wave?1:0);
       if(wave){
         if(wave.start!==sweep){sweep=wave.start;readyRadius=ready?0:-1;}
@@ -253,6 +258,7 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
         g.uniform3fv(uniform('u_scanNorth'),wave.basis.north);
         g.uniform3fv(uniform('u_scanUp'),wave.basis.up);
       }
+      g.uniform1i(uniform('u_nearGround'),Number(!!f.display.nearGround));
       g.uniform1i(uniform('classified'),Number(ready));
       g.uniform1i(uniform('hiddenClasses'),f.display.hiddenClasses ?? 0);
       g.uniform1i(uniform('hideSky'),Number(f.display.hideSky!==false));
@@ -339,9 +345,13 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
       if(progress<1 || blend<1)f.redraw();
       return true;
     } catch(error){
+      if(f.display.nearGround)nearUnavailable?.();
       failed=true;console.warn('Enhanced cloud unavailable. Using original renderer.',error);dispose();return false;
     } finally {state.restore();}
   }
-  return {render,dispose};
+  return {render,dispose,
+    get localHag(){return localHag;},
+    get heightBuffer(){return ready ? heights : null;}
+  };
 }
 export type EnhancedPass=ReturnType<typeof createEnhancedPass>;

@@ -162,6 +162,7 @@ export interface InfoBoxProps {
   onRunSmallerCoverageAnalysis?: () => void;
   onDismissCoverageResult: () => void;
   isSightMode?: boolean;
+  obstacles?: {useImageObserver?:()=>void;progress?:import('../features/point-cloud/obstacleAnalysis').ViewshedWork;radius?:number;setRadius?:(radius:number)=>void;percent?:number;groundCoverage?:number;enabled:boolean;objects:boolean;message?:string;toggle:(objects:boolean)=>void};
   sightObserver?: any | null;
   sightTargets?: any[];
   isViewshedMode?: boolean;

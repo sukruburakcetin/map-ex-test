@@ -901,7 +901,7 @@ export const infoTaskNavigationCss = `
   text-align: start;
 }
 .mly-info-panel .mly-cloud-tool-list .mly-tool-heading { flex: 1; min-width: 0; gap: 3px !important; }
-.mly-info-panel .mly-cloud-tool-list [data-cloud-tool-toggle] .mly-tool-text {text-transform:uppercase;font-weight:600;letter-spacing:.025em;line-height:1.3;white-space:normal}
+.mly-info-panel .mly-cloud-tool-list [data-cloud-tool-toggle] .mly-tool-text {text-transform:none;font-weight:600;letter-spacing:normal;line-height:1.3;white-space:normal}
 .mly-info-panel .mly-cloud-tool-list .mly-tool-text { min-width: 0; text-align: start; text-wrap: pretty; }
 @container cloud-tools (max-width: 114px) {
   .mly-info-panel .mly-cloud-tool-list .mly-tool-heading > svg { display: none; }
@@ -1316,4 +1316,68 @@ export const inspectorWorkspaceCss = `
   }
   .mx-inspector .mly-lasso-header:has(.mly-lasso-actions) > select {grid-column:3}
 }
+/* Shared point-cloud navigation and controls */
+.mx-inspector .mly-info-scroll nav.mly-cloud-navigation {grid-template-columns:minmax(0,1fr);gap:0}
+.mx-inspector .mly-cloud-navigation .mly-task-caption {flex:1;min-width:0;justify-content:space-between;align-items:center}
+.mx-inspector .mx-nav-value {margin-inline-start:auto;color:var(--mly-theme-muted);font-size:.86em;font-weight:400;overflow-wrap:anywhere}
+.mx-engineering {margin:12px 4px 3px;color:var(--mly-theme-muted);font-size:.84em;font-weight:600;letter-spacing:.025em}
+.mx-photo-date,.mx-inspector .mx-tool-active {background:var(--mly-theme-selected);color:var(--mx-action);padding:2px 6px;border-radius:12px;font-size:.84em;font-weight:600}
+.mx-photo-date {float:inline-end;margin-inline-start:4px;font-size:11px}
+.mx-presets {display:flex;flex-wrap:wrap;gap:3px;margin-block:6px 2px}
+.mx-shell .mx-inspector .mly-info-scroll .mly-info-point-cloud .mx-presets button {
+  flex:1 1 auto;width:auto!important;min-width:0;max-width:100%;font-size:12px!important;
+  padding:3px!important;border-radius:6px;line-height:1.25;overflow-wrap:anywhere;
+  border:1px solid var(--mx-line);color:var(--mly-theme-text);background:var(--mly-theme-control)
+}
+.mx-shell .mx-inspector .mly-info-scroll .mx-presets button:enabled:hover {background:var(--mly-theme-hover)}
+.mx-shell .mx-inspector .mly-info-scroll .mly-info-point-cloud :is(.mx-presets button[aria-pressed=true],button.mx-tier[aria-pressed=true],button[data-live-primary]) {
+  color:var(--mx-action)!important;background:var(--mly-theme-selected)!important;border:1px solid var(--mx-action)!important;opacity:1!important
+}
+.mx-inspector .mx-case {display:inline-block;text-transform:none}
+.mx-inspector .mx-case::first-letter {text-transform:uppercase}
+.mx-inspector .mly-cloud-tool-list button[data-cloud-tool-toggle] .mly-tool-text {text-transform:none;letter-spacing:normal;white-space:normal;line-height:1.4}
+.mx-inspector .mly-cloud-tool-list button[data-cloud-tool-toggle] {min-height:48px!important}
+.mx-inspector .mly-cloud-tool-list .mly-tool-heading {flex:1;min-width:0}
+.mx-inspector .mly-cloud-tool-list .mly-tool-text small,.mx-inspector [data-live-primary] small,.mx-inspector .mx-tier small {display:block;color:var(--mly-theme-muted);font-size:.84em;font-weight:400;line-height:1.4}
+.mx-shell .mx-inspector .mly-info-scroll .mly-info-point-cloud button.mx-tier {display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;text-align:start;padding-inline:7px!important}
+.mx-shell .mx-inspector .mly-info-scroll .mly-info-point-cloud button[data-live-primary] {display:block;text-align:start;padding:8px!important;white-space:normal}
+.mx-inspector .mly-info-point-cloud button[data-live-primary][aria-pressed=true] {box-shadow:inset 3px 0 var(--mx-action)!important}
+.mx-shell .mx-inspector .mly-info-scroll .mly-info-point-cloud button.mx-snapshot {background:transparent!important;border:1px solid var(--mx-line)!important}
+.mx-adaptive,.mx-inspector .mly-focus-row {position:relative}
+.mx-adaptive {display:grid;grid-template-columns:minmax(0,1fr) 24px;align-items:center;gap:4px}
+.mx-adaptive-control,.mx-coverage-actions {display:contents}
+.mx-adaptive-control > small {grid-column:1/-1;grid-row:2;margin:0!important}
+.mx-adaptive > .mx-cloud-help,.mx-adaptive > .mx-cloud-help > button {grid-column:2;grid-row:1}
+.mx-inspector .mx-coverage-tiers {display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:8px!important}
+.mx-inspector .mx-coverage-tiers .mx-help-row {gap:6px}
+.mx-inspector .mx-coverage-tiers .mx-tier > span {display:grid;grid-template-columns:1em 1fr;gap:3px;align-items:center}
+.mx-inspector .mx-coverage-tiers .mx-tier > span::before {content:''}
+.mx-inspector .mx-coverage-tiers .mx-tier[aria-pressed=true] > span::before {content:'✓'}
+.mx-inspector :is(.mx-adaptive,.mx-help-row,.mly-cloud-brief-actions) .mx-cloud-help:not(:has(.mx-inline-note)) {display:grid;place-items:center}
+.mx-shell .mx-inspector .mly-info-scroll .mly-info-point-cloud :is(.mx-adaptive,.mx-help-row,.mly-cloud-brief-actions) .mx-cloud-help button {
+  display:grid;place-items:center;margin:0!important;padding:0!important;min-height:24px!important;height:24px!important;line-height:0!important
+}
+.mx-inspector .mx-coverage-tiers .mx-inline-note {margin:0!important;padding:8px!important;line-height:1.45}
+.mx-inspector .mx-coverage-tiers .mx-help-row > .mx-cloud-help > button {grid-column:2;grid-row:1}
+.mx-inspector .mly-info-point-cloud details > summary:not(.mly-cloud-guide) {list-style:none;cursor:pointer}
+.mx-inspector .mly-info-point-cloud details > summary:not(.mly-cloud-guide)::-webkit-details-marker {display:none}
+.mx-inspector .mly-info-point-cloud details > summary:not(.mly-cloud-guide)::before {content:'▸';display:inline-block;width:1em;color:var(--mx-action)}
+.mx-inspector .mly-info-point-cloud details[open] > summary:not(.mly-cloud-guide)::before {content:'▾'}
+.mx-inspector .mly-info-point-cloud input.mx-guides {accent-color:var(--mx-action,var(--mly-theme-accent));width:16px;height:16px;cursor:pointer}
+
+.mx-inspector :is(.mx-help-row,.mly-cloud-brief-actions) {
+  display:grid!important;grid-template-columns:minmax(0,1fr) 24px;align-items:center;gap:4px;position:relative
+}
+.mx-inspector .mx-cloud-help:has(.mx-inline-note) {display:contents}
+.mx-inspector .mx-cloud-help [role=tooltip].mx-inline-note {
+  position:static;grid-column:1/-1;flex-basis:100%;width:100%;color:var(--mly-theme-muted);
+  box-shadow:none;background:var(--mly-theme-control);font-weight:400;white-space:normal
+}
+.mx-inspector :is(.mx-cloud-caption,.mx-cloud-field):has(.mx-inline-note) {flex-wrap:wrap}
+.mx-inspector .mly-cloud-tool-list .mly-tool-text small {margin-inline-start:12px;margin-block-start:2px}
+.mx-inspector .mly-cloud-tool-list .mly-cloud-tool-card:has(>button[aria-pressed=true],>button[aria-expanded=true]) {
+  border-inline-start:2px solid var(--mx-action)!important;background:transparent!important;padding-inline-start:6px!important
+}
+.mx-inspector .mly-cloud-tool-list .mly-cloud-tool-card > :not(button:first-child) {margin-inline-start:12px;max-width:calc(100% - 12px)!important}
+.mx-inspector .mx-analysis .mx-help-row {color:var(--mly-theme-muted);font-size:.85em;margin-block:4px}
 `;

@@ -72,3 +72,55 @@ test('current English calibration feedback retains SI spacing, signed values and
  assert.equal(toast[2],1000);
  assert.equal(toast[1].children.filter(child=>typeof child==='string').join(''),'X: 1.3 m, Y: -2.8 m, Z: 0.8 m');
 });
+
+test('C and Shift+C wrap enhanced modes without changing other display settings',()=>{
+ const {w,event}=setup('working');
+ const labels=[], modes=[];
+ w.state.cloudDisplay={enhancedMode:1,liveFocus:true,scanMode:'auto',size:2,opacity:75,hagRange:[2,5]};
+ w._owned=label=>label;
+ w.showToast=label=>labels.push(label);
+ w.changeCloudDisplay=(patch,color,done)=>{
+   assert.deepEqual(Object.keys(patch),['enhancedMode']);
+   assert.equal(color,undefined);
+   modes.push(patch.enhancedMode);
+   Object.assign(w.state.cloudDisplay,patch);
+   done();
+ };
+ for(const extra of [{ctrlKey:true},{metaKey:true},{altKey:true},{repeat:true},{isComposing:true},{target:new Input()}])
+   w.handleNudgeKeyDown(event('c',extra));
+ for(let i=0;i<5;i++)w.handleNudgeKeyDown(event('c'));
+ for(let i=0;i<5;i++)w.handleNudgeKeyDown(event('C',{shiftKey:true}));
+ assert.deepEqual(modes,[2,3,4,5,1,5,4,3,2,1]);
+ assert.deepEqual(labels.slice(0,5),['Semantic · EDL','Elevation · Viridis','Elevation · Turbo','Quality · Confidence','True RGB · EDL']);
+ w.state.cloudDisplay.enhancedMode=0;
+ w.applyCloudAppearance=(...flags)=>assert.deepEqual(flags,[true,true,true]);
+ w.handleNudgeKeyDown(event('c'));
+ assert.equal(w.state.pointCloudColorMode,'elevation');
+ w.handleNudgeKeyDown(event('C',{shiftKey:true}));
+ assert.equal(w.state.pointCloudColorMode,'rgb');
+ assert.equal(modes.length,10);
+});
+
+test('X is an independent enhanced filter and keeps slices and camera unchanged',()=>{
+ const {w,event,trace}=setup('working');
+ const initial={target:'both',enhancedMode:2,hagRange:[1,4],heightRange:[-2,7],liveFocus:true};
+ w.state.cloudDisplay={...initial};
+ w._owned=text=>text;
+ w.semanticController={cached:()=>({})};
+ const changes=[];
+ w.changeCloudDisplay=(patch,color,done)=>{
+   changes.push(patch);
+   Object.assign(w.state.cloudDisplay,patch);
+   done();
+ };
+ const press=()=>w.handleNudgeKeyDown(event('x'));
+ press();
+ assert.equal(changes.length,0);
+ w.state.cloudGpu=true;
+ press();press();
+ assert.deepEqual(changes,[{nearGround:true},{nearGround:false}]);
+ assert.deepEqual(w.state.cloudDisplay,{...initial,nearGround:false});
+ assert(!trace.some(([name])=>['colors','center','display'].includes(name)));
+ w.state.cloudGpu=false;w.state.cloudDisplay.target='photo';
+ press();assert.equal(w.state.cloudDisplay.nearGround,true);
+});

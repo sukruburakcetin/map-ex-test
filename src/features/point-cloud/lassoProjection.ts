@@ -50,7 +50,7 @@ export function lassoCrossings(vertices:LassoVertex[]) {
  * The existing matrix/ray-casting math, behind-camera test and 1.2 NDC padding are
  * preserved. Map IDs must be resolved separately through confirmed map-owner mappings.
  */
-export function selectLassoIndices(points: readonly LassoProjectedPoint[], lassoPolygon: LassoVertex[], projection: PointCloudProjection, width: number, height: number, toEnu: LassoToEnu, onDepth?: (index: number, metres: number, x: number, y: number) => void, crossings?: (x:number,y:number)=>boolean): number[] {
+export function selectLassoIndices(points: readonly LassoProjectedPoint[], lassoPolygon: LassoVertex[], projection: PointCloudProjection, width: number, height: number, toEnu: LassoToEnu, onDepth?: (index: number, metres: number, x: number, y: number) => void, crossings?: (x:number,y:number)=>boolean, originalRow?:(index:number)=>number): number[] {
     const viewMat = projection.viewMatrix;
     const projMat = projection.projectionMatrix;
     const ref = projection.reference;
@@ -84,7 +84,7 @@ export function selectLassoIndices(points: readonly LassoProjectedPoint[], lasso
 
     // Mathematically project all 3D map points back onto the 2D Screen
     points.forEach((p, idx) => {
-      if (projection.heightMask?.(p.alt)) return;
+      if (projection.nearMask?.(originalRow ? originalRow(idx) : idx) || projection.heightMask?.(p.alt)) return;
       if (projection.excluded?.has(p.sourceCluster ?? -1)) return;
       if (projection.focus && !projection.focus.has(p as PointCloudPoint)) return;
       if (projection.photoSource !== undefined && p.sourceCluster !== projection.photoSource) return;
@@ -679,7 +679,7 @@ export class LassoSelections {
         const row=limited ? selected![i] : spatialRows ? spatialRows[i] : i;
         if (skip?.[row]) continue;
         const point=points[row];
-        if (photo && (photo.heightMask?.(point.alt) || photo.excluded?.has(point.sourceCluster ?? -1) ||
+        if (photo && (photo.nearMask?.(row) || photo.heightMask?.(point.alt) || photo.excluded?.has(point.sourceCluster ?? -1) ||
             (photo.focus && !photo.focus.has(point)) ||
             (photo.photoSource!==undefined && photo.photoSource!==point.sourceCluster))) continue;
         batch.push(row);
@@ -735,7 +735,7 @@ export class LassoSelections {
       width:number,height:number,toEnu:LassoToEnu,current:()=>boolean) {
     const {reference,offset,heightMask,excluded,focus,photoSource}=projection;
     const signature=[toEnu,reference.lng,reference.lat,reference.alt,offset?.shift,offset?.east,offset?.north,photoSource,
-      this.filterId(heightMask),this.filterId(excluded),this.filterId(focus),...Array.from(projection.viewMatrix),...Array.from(projection.projectionMatrix)];
+      this.filterId(projection.nearMask),this.filterId(heightMask),this.filterId(excluded),this.filterId(focus),...Array.from(projection.viewMatrix),...Array.from(projection.projectionMatrix)];
     return this.projectContours(points,width,height,true,current,(rows,add)=>{
       selectLassoIndices(rows.map(i=>points[i]),[[0,0],[width,0],[width,height],[0,height]],
         projection,width,height,toEnu,(_row,_depth,x,y)=>add(x,y));
@@ -901,7 +901,7 @@ export class LassoSelections {
     for (let i = 0; i < points.length; i++) {
       if (!(mask[i >> 3] & (1 << (i & 7)))) continue;
       const p = points[i];
-      if (projection?.heightMask?.(p.alt) || projection?.excluded?.has(p.sourceCluster ?? -1) ||
+      if (projection?.nearMask?.(i) || projection?.heightMask?.(p.alt) || projection?.excluded?.has(p.sourceCluster ?? -1) ||
           (projection?.focus && !projection.focus.has(p)) ||
           (projection?.photoSource !== undefined && projection.photoSource !== p.sourceCluster)) continue;
       indices.push(i);
@@ -1284,7 +1284,7 @@ export async function workerPhotoLasso(points:PointCloudPoint[],polygon:LassoVer
         started=performance.now();
       }
       const p=points[i];
-      if (heightMask?.(p.alt) || excluded?.has(p.sourceCluster??-1) || (focus && !focus.has(p)) ||
+      if (projection.nearMask?.(i) || heightMask?.(p.alt) || excluded?.has(p.sourceCluster??-1) || (focus && !focus.has(p)) ||
           (photoSource!==undefined && photoSource!==p.sourceCluster)) continue;
       const j=4*length++;
       packed[j]=i; packed[j+1]=p.rawLon; packed[j+2]=p.rawLat; packed[j+3]=p.alt;

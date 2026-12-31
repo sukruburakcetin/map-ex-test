@@ -61,10 +61,11 @@ test('normal and retina catalogs preserve codes and 32 pixel logical sizes',()=>
   }
 });
 
-test('only the twelve release assets ship',()=>{
+test('twelve atlas files and the two sign variant directories ship',()=>{
   for(const name of ['package_objects','package_signs']){
     const dir=path.join(snapshotRoot,name);
     const names=snapshot.files.filter(f=>f.path.startsWith(name+'/')).map(f=>path.basename(f.path));
+    if(name==='package_signs')names.push('flat','3d');
     assert.deepEqual(fs.readdirSync(dir).sort(),names.sort());
   }
 });

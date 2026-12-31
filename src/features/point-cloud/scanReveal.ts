@@ -12,7 +12,7 @@ export function saveScanMode(mode:ScanMode){
   try{globalThis.localStorage?.setItem(preferenceKey,mode);}catch{/* Keep the in-session selection. */}
 }
 type XY={lon:number;lat:number};
-type Source={mode?:ScanMode;blocked?:boolean;loadedInLegacy?:boolean;key:object;rows:readonly PointCloudPoint[];marker?:XY;east:number;north:number};
+type Source={target?:'photo'|'scene'|'both';mode?:ScanMode;blocked?:boolean;loadedInLegacy?:boolean;key:object;rows:readonly PointCloudPoint[];marker?:XY;east:number;north:number};
 type Scene={origin:Float64Array;offset:number;convert:(src:Float64Array,out:Float64Array)=>unknown};
 type Photo={reference:{lng:number;lat:number;alt:number};toEnu:(...values:number[])=>number[]};
 export type Space=Scene|Photo;
@@ -69,10 +69,24 @@ export class ScanReveal {
   private bases=new WeakMap<object,Basis>();
   private frame?:number;
   private start=0;
+  private waiting=0;
+  private timeout?:ReturnType<typeof setTimeout>;
+  private settling=false;
+  private lastTick=0;
+  private elapsed=0;
+  private paced=false;
+  private launch=()=>{
+    clearTimeout(this.timeout);this.timeout=undefined;
+    this.waiting=0;
+    this.settling=true;
+    this.frame=requestAnimationFrame(this.tick);
+  };
   private motion?:MediaQueryList;
   private cancelMotion=()=>{if(this.motion?.matches){this.stop();this.redraw();}};
   constructor(private source:()=>Source|undefined,private redraw:()=>void){}
   stop(){
+    clearTimeout(this.timeout);this.timeout=undefined;
+    this.waiting=0;this.settling=false;this.paced=false;
     if(this.frame!==undefined)cancelAnimationFrame(this.frame);
     this.frame=undefined;
     this.motion?.removeEventListener?.('change',this.cancelMotion);
@@ -88,11 +102,22 @@ export class ScanReveal {
   private tick=()=>{
     this.frame=undefined;
     const s=this.source();
-    if(!s || s.blocked || s.key!==this.key || performance.now()-this.start>=duration || this.motion?.matches)this.stop();
+    const now=performance.now();
+    if(this.settling){
+      // Start after the upload frame. Neither shader compilation nor data packing
+      // consumes any of the visible sweep.
+      this.settling=false;
+      this.elapsed=0;
+    }else if(this.paced){
+      const delta=now-this.lastTick;
+      this.elapsed+=delta<500?Math.min(delta,50):delta;
+    }
+    this.lastTick=now;
+    if(!s || s.blocked || s.key!==this.key || (this.paced?this.elapsed:now-this.start)>=duration || this.motion?.matches)this.stop();
     else this.frame=requestAnimationFrame(this.tick);
     this.redraw();
   };
-  sample(space:Space){
+  sample(space:Space,ready?:boolean){
     const s=this.source();
     if(!s || !s.rows.length){this.stop();return;}
     if(s.blocked){
@@ -117,10 +142,20 @@ export class ScanReveal {
       this.bases=new WeakMap();
       this.start=performance.now();
       this.motion?.addEventListener?.('change',this.cancelMotion);
-      this.frame=requestAnimationFrame(this.tick);
+      if(ready!==undefined && !requested){
+        this.paced=true;
+        this.waiting=s.target==='both'?3:s.target==='scene'?2:s.target==='photo'?1:('reference' in space?1:2);
+        // A missing renderer or an unavailable worker must not hide the cloud indefinitely.
+        this.timeout=setTimeout(this.launch,900);
+      }else this.frame=requestAnimationFrame(this.tick);
     }
-    if(this.frame===undefined || !this.bounds)return;
-    const progress=(performance.now()-this.start)/duration;
+    if(this.waiting && ready){
+      this.waiting &= ~('reference' in space ? 1 : 2);
+      if(!this.waiting)this.launch();
+    }
+    if((this.frame===undefined && !this.waiting) || !this.bounds)return;
+    const progress=this.waiting || this.settling ? 0 :
+      (this.paced?this.elapsed:performance.now()-this.start)/duration;
     if(progress>=1)return;
     const id='reference' in space?space.reference:space.origin;
     let basis=this.bases.get(id);
