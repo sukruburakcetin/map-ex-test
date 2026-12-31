@@ -35,17 +35,19 @@ Choose the mode from the requested surface, not the product, and store it in the
 
 ## Commands
 
-| Command | Playbook (on `ios`, `android`, or `adaptive`, use the native link) |
+This web project includes a subset of the playbooks. Native platform guides and the live browser reference are available only in the full distribution.
+
+| Command | Playbook |
 |---|---|
-| `craft` | [Deprecated alias for new-work](reference/craft.md) |
+| `craft` | [Deprecated alias for new-work](reference/new-work.md) |
 | `shape` | [Plan UX and UI before code, then enter new-work](reference/shape.md) |
 | `init` | [Capture PRODUCT.md (alias: teach)](reference/init.md) |
 | `document` | [Generate DESIGN.md from code](reference/document.md) |
 | `extract` | [Extract reusable tokens and components](reference/extract.md) |
 | `critique` | [UX design review with heuristic score](reference/critique.md) |
-| `audit` | [Accessibility, performance, and responsive checks](reference/audit.md) ([native](reference/audit.native.md)) |
+| `audit` | [Accessibility, performance, and responsive checks](reference/audit.md) (native guide not bundled) |
 | `polish` | [Final quality pass before shipping](reference/polish.md) |
-| `bolder` | [Amplify safe or bland designs](reference/bolder.md) |
+| `bolder` | Amplify safe or bland designs (not bundled) |
 | `quieter` | [Tone down aggressive or loud designs](reference/quieter.md) |
 | `distill` | [Strip to essence and remove complexity](reference/distill.md) |
 | `harden` | [Production errors, i18n, and edge cases](reference/harden.md) |
@@ -54,13 +56,13 @@ Choose the mode from the requested surface, not the product, and store it in the
 | `colorize` | [Add strategic color](reference/colorize.md) |
 | `typeset` | [Improve typography and fonts](reference/typeset.md) |
 | `layout` | [Fix spacing, rhythm, and hierarchy](reference/layout.md) |
-| `delight` | [Add personality and memorable touches](reference/delight.md) |
-| `overdrive` | [Push past conventional limits](reference/overdrive.md) |
+| `delight` | Add personality and memorable touches (not bundled) |
+| `overdrive` | Push past conventional limits (not bundled) |
 | `clarify` | [Improve UX copy, labels, and error messages](reference/clarify.md) |
-| `adapt` | [Adapt for devices and screen sizes](reference/adapt.md) ([native](reference/adapt.native.md)) |
+| `adapt` | [Adapt for devices and screen sizes](reference/adapt.md) (native guide not bundled) |
 | `optimize` | [Diagnose and fix UI performance](reference/optimize.md) |
-| `live` | [Visual mode: pick elements in the browser](reference/live.md) |
-| `generate` | [Variants or versions of a named element to choose from in the live browser; no manual picking](reference/generate.md) |
+| `live` | Visual mode: pick elements in the browser (not bundled) |
+| `generate` | Variants or versions of a named element to choose from in the live browser; no manual picking (not bundled) |
 
 Routing: With no argument, read `reference/routing.md` and present its menu (never auto-run). For workflow or command-selection questions, read `reference/routing.md#workflow-questions`. Otherwise treat the request as general design work: missing PRODUCT.md routes new surfaces or replacement worlds through `init` then `new-work`, while narrow refinements proceed on incumbent code and offer `init` afterward. Resume after `init` without rerunning `context`.
 
