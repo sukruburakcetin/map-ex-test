@@ -54,7 +54,7 @@ test('point cloud navigation shares rendering, focus and slicing state and relea
     function change(patch){
       display={...display,...patch};
       root.render(h(InfoBox,{
-        obstacles:{progress:display.work,radius:display.radius??80,setRadius:radius=>change({radius}),percent:display.work?undefined:54,enabled:true,objects:false,toggle:flag=>transitions.push(flag)},
+        obstacles:{progress:display.work,radius:display.radius??80,setRadius:radius=>change({radius}),groundCoverage:display.work?undefined:display.empty?0:80,percent:display.work||display.empty?undefined:54,buildingPercent:6,inspect:display.inspect,toggleInspect:()=>change({inspect:!display.inspect}),retry:()=>{},message:display.empty?"Insufficient obstacle data.":"",enabled:true,objects:false,toggle:flag=>transitions.push(flag)},
         ref,tomography,isLassoMode:display.lasso,outlineMode:display.outline,
         onOutlineMode:outline=>change({outline}),onToggleLassoMode:()=>change({lasso:false}),
         lassoSelectionCount:display.count,isViewshedMode:display.viewshed,
@@ -102,7 +102,19 @@ test('point cloud navigation shares rendering, focus and slicing state and relea
     assert.equal(q('[aria-label="Radius"] [aria-pressed=true]').textContent,'80 m')
     click('[aria-label="Radius"] button')
     assert.equal(display.radius,50)
-    assert(document.body.textContent.includes('Visible 54%') && document.body.textContent.includes('Blind spot 46%'))
+    assert(document.body.textContent.includes('Visible 54%') && document.body.textContent.includes('Blocked 20%'))
+    assert(document.body.textContent.includes("Unknown 20%"))
+    assert(document.body.textContent.includes('Building area 6%'))
+    const inspect=()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Inspect building geometry')
+    sync(()=>inspect().click())
+    assert.equal(inspect().getAttribute('aria-pressed'),'true')
+    assert(document.body.textContent.includes('Orange shows approximate bounds'))
+    sync(()=>inspect().click())
+    sync(()=>change({empty:true}))
+    assert(!document.body.textContent.includes('Visibility estimate for the full circle'))
+    assert(document.body.textContent.includes('Insufficient obstacle data.'))
+    assert(document.body.textContent.includes('Refresh terrain and buildings'))
+    sync(()=>change({empty:false}))
     const now=performance.now();
     sync(()=>change({work:{started:now-2200,first:now-1000,latest:now,done:2,total:8}}));
     assert.equal(q('progress').value,25);

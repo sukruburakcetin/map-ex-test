@@ -480,7 +480,7 @@ function NoiseReview({scan,selection,review,pick,sceneOnly}:{pick:InfoBoxProps['
 type ViewshedWork=NonNullable<NonNullable<InfoBoxProps['obstacles']>['progress']>;
 function ViewshedProgress({work}:{work:ViewshedWork}){
   const {owned}=React.useContext(WidgetLocaleContext);
-  // Only this small readout repaints while the SDK is processing a batch.
+  // Only this small readout repaints during local ray tracing.
   const [,tick]=React.useReducer((n:number)=>n+1,0);
   React.useEffect(()=>{
     const timer=setInterval(tick,300);
@@ -491,7 +491,7 @@ function ViewshedProgress({work}:{work:ViewshedWork}){
   const elapsed=Math.floor((now-started)/1000);
   const finishing=total>0 && done===total;
   const percent=done && total?Math.floor(100*done/total):undefined;
-  // Exclude SDK setup from throughput. Stop predicting if the current batch stalls.
+  // Exclude setup from throughput. Stop predicting if the current batch stalls.
   const average=done>=2?(latest-first)/(done-1):0;
   const remaining=average*(total-done)-(now-latest);
   const estimate=average>0 && remaining>0 && now-latest<Math.max(2000,average*3);
@@ -1494,24 +1494,25 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           {[50,80,120].map(radius=><button className="mly-text-action" type="button" key={radius} style={{flex:1}}
             aria-pressed={options.radius===radius} onClick={()=>options.setRadius?.(radius)}>{radius} m</button>)}
         </div>
-        {options.percent!=null && <div role="status" title={owned('Estimated share of sampled ground area')}
-          style={{fontSize:12,fontVariantNumeric:'tabular-nums',display:'flex',gap:6,justifyContent:'space-between',flexWrap:'wrap'}}>
-          <span><b style={{color:'#14bd91'}}>●</b> {owned('Visible')} {options.percent}%</span>
-          <span><b style={{color:'#ed5669'}}>●</b> {owned('Blind spot')} {100-options.percent}%</span>
+        <small>{owned('Dashed blue line · Viewshed radius')} {options.radius} m</small>
+        {options.groundCoverage!=null && options.groundCoverage>0 && <div role="status" style={{display:'grid',gap:5,fontSize:12,fontVariantNumeric:'tabular-nums'}}>
+          <strong>{owned('Visibility estimate for the full circle')}</strong>
+          {options.percent!=null && <React.Fragment>
+            <span><b style={{color:'#14bd91'}}>●</b> {owned('Visible')} {coverageLabel(options.percent)}%</span>
+            <span><b style={{color:'#ed5669'}}>●</b> {owned('Blocked')} {coverageLabel(Math.max(0,options.groundCoverage-options.percent-(options.buildingPercent??0)))}%</span>
+          </React.Fragment>}
+          <span>▧ {owned('Building area')} {coverageLabel(options.buildingPercent??0)}%</span>
+          <span>○ {owned('Unknown')} {coverageLabel(100-options.groundCoverage)}%</span>
+          {options.groundCoverage<100 && <span>{owned('Uncolored areas have insufficient elevation data.')}</span>}
         </div>}
-        {options.groundCoverage!=null && <div style={{display:'grid',gap:4,fontSize:12,fontVariantNumeric:'tabular-nums'}}>
-          <div style={{display:'flex',justifyContent:'space-between'}}>
-            <span>{owned('Ground coverage')}</span>
-            <strong>{coverageLabel(options.groundCoverage)}%</strong>
-          </div>
-          <div aria-hidden="true" style={{background:'var(--mly-theme-control)',height:4,borderRadius:4,overflow:'hidden'}}>
-            <div style={{height:'100%',width:options.groundCoverage+'%',background:'currentColor',opacity:.65}}/>
-          </div>
-          {options.groundCoverage<100 && <span>{coverageLabel(100-options.groundCoverage)}% {owned('unknown · left uncolored')}</span>}
-        </div>}
+        {options.toggleInspect && options.groundCoverage!=null && <button type="button" className="mly-text-action"
+          aria-pressed={!!options.inspect} onClick={options.toggleInspect}>{owned('Inspect building geometry')}</button>}
+        {options.inspect && <small>{owned('Purple shows projected meshes and footprints. Orange shows approximate bounds.')}</small>}
       </React.Fragment>}
       {options.progress ? <ViewshedProgress work={options.progress}/> : options.message && <small role="status" style={{background:'var(--mly-theme-control)',borderRadius:8,padding:'5px 8px',
         fontVariantNumeric:'tabular-nums',lineHeight:1.35}}>{options.message}</small>}
+      {isViewshedMode && options.groundCoverage!=null && !options.progress && options.retry &&
+        <button className="mly-text-action" type="button" onClick={options.retry}>{owned('Refresh terrain and buildings')}</button>}
     </div>;
 
     const togglePanel = () => this.setState(previous => ({detailsOpen:!previous.detailsOpen}),

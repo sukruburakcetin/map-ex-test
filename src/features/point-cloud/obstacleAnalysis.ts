@@ -82,12 +82,14 @@ type Input={
   classifier?:SemanticController; floor:number; east:number; north:number; offset:number;
   ground:(lon:number,lat:number)=>number|undefined;
 };
-type Modules=[typeof __esri.GraphicsLayer,typeof __esri.Graphic,typeof __esri.Point,typeof __esri.reactiveUtils,(typeof __esri.LineOfSightAnalysis)?];
+type Modules=[typeof __esri.GraphicsLayer,typeof __esri.Graphic,typeof __esri.Point,typeof __esri.reactiveUtils];
 export type ViewshedWork={started:number;first:number;latest:number;done:number;total:number};
 export class ObstacleAnalysis {
   progress?:ViewshedWork;
   visiblePercent?:number;
   groundCoverage?:number;
+  buildingPercent=0;
+  inspect=false;
   enabled=true;
   objects=false;
   message='';
@@ -99,6 +101,13 @@ export class ObstacleAnalysis {
   private floor=0;
   private frame:unknown[]=[];
   private partial=false;
+  // Compare obstacle settings against one completed scene and terrain sample.
+  private baseline?:{key:unknown[];buildings:Buildings;heights:Float64Array;range:number};
+  retry(){
+    this.baseline=undefined;
+    this.previous=[];
+    this.notify();
+  }
   private previous:unknown[]=[];
   private release?:()=>void;
   private cancelIndex?:()=>void;
@@ -108,21 +117,29 @@ export class ObstacleAnalysis {
     if(text!==this.message){this.message=text;this.notify();}
   }
   dispose(){
+    this.baseline=undefined;
     this.release?.();this.release=undefined;
     this.cancelIndex?.();this.cancelIndex=undefined;
     this.unsubscribe?.();this.unsubscribe=undefined;
     this.packed=undefined;this.grid=undefined;this.rows=undefined;this.worker=undefined;this.previous=[];this.frame=[];this.partial=false;
-    this.progress=undefined;this.visiblePercent=undefined;this.groundCoverage=undefined;this.message='';
+    this.progress=undefined;this.visiblePercent=undefined;this.buildingPercent=0;this.groundCoverage=undefined;this.message='';
   }
   sync(input?:Input){
     if(!input){this.dispose();return;}
     const {view,model,shed,rows,classifier}=input;
-    const worker=this.enabled?classifier:undefined;
+    const observer=shed?.viewsheds.getItemAt(0)?.observer;
+    const layers=shed?view.map?.allLayers?.toArray().filter(l=>l.visible &&
+      ['scene','building-scene','feature','integrated-mesh','integrated-mesh-3dtiles'].includes(l.type))??[]:[];
+    const sceneKey=[shed,view,view.map,rows,view.map?.ground,observer?.longitude,observer?.latitude,observer?.z,
+      input.floor,input.east,input.north,input.offset,view.map?.ground?.layers?.length,...layers];
+    const saved=shed && this.baseline?.key.length===sceneKey.length && this.baseline.key.every((v,i)=>v===sceneKey[i])?this.baseline:undefined;
+    this.baseline=saved;
+    const worker=this.enabled || (shed && this.worker===classifier)?classifier:undefined;
     const frame=[view,view.map,input.east,input.north,worker?.generation];
     const origin=rows[0],scale=111320*Math.cos(origin.lat*Math.PI/180);
     const lon=origin.lon+input.east,lat=origin.lat+input.north;
     if(this.rows!==rows || this.worker!==worker || frame.some((v,i)=>v!==this.frame[i])){
-      this.dispose();this.rows=rows;this.worker=worker;this.frame=frame;
+      this.dispose();this.baseline=saved;this.rows=rows;this.worker=worker;this.frame=frame;
       if(worker)this.unsubscribe=worker.subscribe(rows,undefined,data=>{
         const packed=data.voxels;
         if(!packed)return;
@@ -150,23 +167,23 @@ export class ObstacleAnalysis {
     }
     const target=model?.targets.length;
     const failed=worker?.failed?.(rows);
-    const key=[input.radius,failed,view,view.map,model,model?.observer,target,shed,this.grid,this.enabled,this.objects,input.floor,input.east,input.north,input.offset];
-    if(key.every((v,i)=>v===this.previous[i]))return;
+    const key=[input.radius,failed,view,view.map,model,model?.observer,target,shed,this.grid,this.enabled,this.objects,input.floor,input.east,input.north,input.offset,this.inspect,...sceneKey.slice(4,8),view.map?.ground?.layers?.length,...layers];
+    if(key.length===this.previous.length && key.every((v,i)=>v===this.previous[i]))return;
     const preparing=this.previous[6]===shed && this.previous[0]===input.radius && !this.previous[7] && this.grid;
     const started=preparing && this.progress?this.progress.started:performance.now();
-    this.progress=undefined;this.visiblePercent=undefined;this.groundCoverage=undefined;this.previous=key;this.release?.();this.release=undefined;
+    this.progress=undefined;this.visiblePercent=undefined;this.buildingPercent=0;this.groundCoverage=undefined;this.previous=key;this.release?.();this.release=undefined;
     if(shed){
       this.progress={started,first:0,latest:0,done:0,total:0};
       this.message='Sampling ground visibility…';
       this.notify();
     }else this.report(failed?'Esri only · SfM unavailable':worker&&!this.grid?'Esri only · Preparing SfM':this.enabled&&!worker?'Esri only · SfM unavailable':'');
-    if(worker && !failed && !this.grid)return;
+    if(this.enabled && worker && !failed && !this.grid)return;
     if(!(model?.observer && target) && !shed)return;
     let disposed=false;
     const cleanup:Array<()=>void>=[];
     this.release=()=>{disposed=true;for(const stop of cleanup.reverse())try{stop();}catch{/* SDK view destroyed */}};
-    const grid=this.grid,objects=this.objects;
-    this.load().then(async ([Layer,Graphic,Point,reactive,SceneLOS])=>{
+    const grid=this.enabled?this.grid:undefined,objects=this.objects;
+    this.load().then(async ([Layer,Graphic,Point,reactive])=>{
       if(disposed)return;
       const map=view.map;
       if(!map)return;
@@ -182,7 +199,7 @@ export class ObstacleAnalysis {
       const a=local(obs);
       if(!a.every(Number.isFinite)){this.report('Esri only · Missing coordinates');return;}
       const ground=input.ground(obs.longitude!,obs.latitude!);
-      if(ground==null && grid){this.report('Esri only · Terrain unavailable');return;}
+      if(model && ground==null && grid){this.report('Esri only · Terrain unavailable');return;}
       const lift=input.offset;
       // Worker z = altitude - packing floor. Picks use the current shifted map z.
       const voxel=(p:XYZ):XYZ=>[p[0],p[1],p[2]-lift+input.floor-this.floor];
@@ -267,7 +284,7 @@ export class ObstacleAnalysis {
             outline:{color:'#ffffff',width:size===11?2:1}}}));
         }
         const start=voxel(a),angle=Math.PI/180;
-        const flatZ=input.floor-this.floor-input.offset;
+        const flatZ=input.floor-this.floor-input.offset+.12;
         const mask=grid && map.ground?.layers?.length===0 && Math.abs(start[2]-flatZ)<12 ? new Uint8Array(radius+3):undefined;
         const packed=this.packed;
         const columns=packed && mask?flatColumns(start,flatZ,radius):undefined;
@@ -277,6 +294,10 @@ export class ObstacleAnalysis {
         const abort=new AbortController();
         cleanup.push(()=>abort.abort());
         const position=(theta:number,r:number)=>[lon+(a[0]+r*Math.cos(theta))/scale,lat+(a[1]+r*Math.sin(theta))/111320];
+        // Independent of the point-cloud acquisition guides.
+        const perimeter=Array.from({length:181},(_,i)=>position(i*2*angle,radius));
+        layer.add(new Graphic({geometry:{type:'polyline',paths:[perimeter],spatialReference:sr},
+          symbol:{type:'simple-line',style:'dash',width:2,color:'#007fba'}}));
         const work=this.progress!;
         const batch=(done:number,total:number)=>{
           if(disposed || this.progress!==work)return;
@@ -284,17 +305,41 @@ export class ObstacleAnalysis {
           if(done===1)work.first=work.latest;
           work.done=done;work.total=total;
         };
-        const scene=SceneLOS && view.analyses
-          ? sceneSamples(view,SceneLOS,Point,reactive,obs,radius,position,input.ground,abort.signal,batch)
-          : Promise.resolve(undefined);
+        // One metre radial samples. Keep the inner terrain unchanged when expanding.
+        const heights=saved?.heights.slice()??new Float64Array(360*121).fill(NaN);
+        const buildings=saved?.buildings??await buildingGrid(view,obs,scale,abort.signal);
+        if(disposed)return;
+        // Draw the actual one-metre mask, including any holes, over the roofs.
+        if(this.inspect){
+          for(const kind of [1,2]){
+            const rings:number[][][]=[];
+            for(let y=-radius;y<=radius;y++){
+              const edge=Math.floor(Math.sqrt(radius*radius-y*y));
+              for(let x=-edge;x<=edge;){
+                const i=x+120+241*(y+120);
+                if(buildings.kind[i]!==kind){x++;continue;}
+                const start=x;
+                let top=-Infinity;
+                while(x<=edge && buildings.kind[x+120+241*(y+120)]===kind){
+                  const ground=input.ground(obs.longitude!+x/scale,obs.latitude!+y/111320);
+                  if(ground!=null)top=Math.max(top,ground+buildings.grid[x+120+241*(y+120)]);
+                  x++;
+                }
+                if(!Number.isFinite(top))continue;
+                const point=(east:number,north:number)=>[obs.longitude!+east/scale,obs.latitude!+north/111320,top+.5];
+                const l=start-.5,h=x-.5;
+                rings.push([point(l,y-.5),point(l,y+.5),point(h,y+.5),point(h,y-.5),point(l,y-.5)]);
+              }
+            }
+            if(rings.length)beacon.add(new Graphic({geometry:{type:'polygon',hasZ:true,rings,spatialReference:sr},
+              symbol:{type:'simple-fill',color:kind===1?[251,154,26,.7]:[126,80,235,.7],outline:null}}));
+          }
+        }
+        work.total=360;
         const finish=async()=>{
-          const esri=await scene;
-          if(disposed)return;
           const buckets=new Map<number,number[][][]>();
-          // Positive voxel hits can support a shadow even without SceneView.
-          // Empty voxels alone never establish visibility.
-          const fallback=!!grid?.size && !esri?.some(v=>v!=null);
-          let blind=0,known=0;
+          this.baseline={key:sceneKey,buildings,heights,range:Math.max(radius,saved?.range??0)};
+          let blind=0,known=0,interior=0;
           for(let k=0;k<360;k++){
             const theta=k*angle;
             let last=-1,from=0;
@@ -302,10 +347,9 @@ export class ObstacleAnalysis {
               let code=-1;
               if(r<=radius){
                 const state=cells[(k*radius+r-1)/2];
-                const sample=esri?.[Math.floor(k/4)*Math.ceil(radius/10)+Math.floor(r/10)];
-                // Use one area mask for both the overlay and its legend.
-                if((sample!=null && state!==0) || (fallback && state===2)){
-                  const blocked=state===2 || (sample!=null && r>=sample);
+                if(state===3)interior+=r;
+                else if(state!==0){
+                  const blocked=state===2;
                   // Annular area is proportional to the cell's midpoint radius.
                   known+=r;if(blocked)blind+=r;
                   code=(blocked?10:0)+Math.min(7,Math.floor(Math.max(0,r/radius-.8)*40));
@@ -321,6 +365,16 @@ export class ObstacleAnalysis {
               from=r-1;last=code;
             }
           }
+          const flat=map.ground?.layers?.length===0;
+          // No evidence for a clear view from an assumed plane alone.
+          if(!blind && !interior && (flat || (buildings.partial && !grid?.size))){
+            this.visiblePercent=undefined;
+            this.groundCoverage=0;
+            this.report((flat?'Flat ground assumed. ':'')+'Insufficient obstacle data. '+
+              (buildings.partial?'Some 3D geometry was unavailable. ':'')+
+              (this.enabled?'Refresh after buildings load.':'Enable SfM or refresh after buildings load.'));
+            return;
+          }
           for(const [code,rings] of buckets){
             const fade=1-(code%10)/8;
             const color=code>=10?[224,62,79,.32*fade]:[16,184,137,.12*fade];
@@ -328,13 +382,16 @@ export class ObstacleAnalysis {
               symbol:{type:'simple-fill',color,outline:null}}));
           }
           const full=360*(radius/2)**2;
-          this.groundCoverage=100*known/full;
-          this.visiblePercent=!fallback && known>=full/2 && esri ? Math.round(100*(known-blind)/known):undefined;
-          this.report(fallback && known?'SfM only · Estimated shadows · Visibility unknown':
-            !esri?'Scene sampling unavailable · No visibility estimate':
-            !known?'No resolved ground sightlines':
-            known<full/2?'Below 50% coverage · Visibility estimates hidden':this.partial?'Partial SfM coverage':
-            this.enabled&&!grid?'Esri ground samples only':'');
+          this.buildingPercent=100*interior/full;
+          this.groundCoverage=100*(known+interior)/full;
+          this.visiblePercent=known?100*(known-blind)/full:undefined;
+          const terrain=flat?'Flat ground assumed':'Terrain';
+          const cloud=grid?.size?(this.partial?'partial point cloud':'point cloud'):'';
+          const sources=[terrain,cloud,buildings.meshes?'projected 3D surfaces':'',buildings.boxes?'approximate 3D bounds':'',buildings.count?'building footprints':''].filter(Boolean).join(' + ');
+          this.report(!known?'No usable terrain paths. Check elevation and observer height.':
+            sources+'. '+(this.enabled && !grid?.size?'No point-cloud obstacles included. ':'')+(buildings.partial?'Some building data unavailable. ':
+              buildings.count || buildings.meshes || buildings.boxes?'':'No building geometry included. ')+
+            'Unmodeled obstacles may block the view.');
         };
         const sample=()=>{
           if(disposed)return;
@@ -350,14 +407,26 @@ export class ObstacleAnalysis {
           do{
             const theta=j*angle,dx=Math.cos(theta),dy=Math.sin(theta);
             if(mask && grid)groundRay(grid,start,dx,dy,flatZ,radius,objects,mask,columns);
-            for(let r=1;r<=radius;r+=2){
+            let horizon=-Infinity;
+            for(let r=0;r<=radius;r++){
               const x=a[0]+r*dx,y=a[1]+r*dy;
-              const z=input.ground(lon+x/scale,lat+y/111320);
-              if(z==null)continue;
-              const blocked=mask?mask[r]:grid && firstObstacle(grid,start,voxel([x,y,z]),objects);
-              cells[(j*radius+r-1)/2]=blocked?2:1;
+              const slot=j*121+r;
+              if(!saved || r>saved.range)heights[slot]=input.ground(lon+x/scale,lat+y/111320)??NaN;
+              const z=heights[slot];
+              // Never infer clear views behind missing terrain.
+              if(!Number.isFinite(z) || (!r && a[2]<=z))break;
+              if(!r)continue;
+              const roof=buildings.grid[Math.round(r*dx)+120+241*(Math.round(r*dy)+120)];
+              // Compare the target with earlier terrain only, then extend the horizon.
+              if(r%2){
+                const target=z+.12;
+                const blocked=(target-a[2])/r<=horizon ||
+                  (mask?mask[r]:grid && firstObstacle(grid,start,voxel([x,y,target]),objects));
+                cells[(j*radius+r-1)/2]=roof>0?3:blocked?2:1;
+              }
+              horizon=Math.max(horizon,(z+roof-a[2])/r);
             }
-            j++;
+            batch(++j,360);
           }while(j<360 && performance.now()<deadline);
           if(j<360){frame=requestAnimationFrame(sample);return;}
           void finish().catch(error=>{if(!disposed){this.report('Ground overlay unavailable');console.warn(error);}});
@@ -371,92 +440,184 @@ export class ObstacleAnalysis {
   }
 }
 
-// ViewshedAnalysisView3D exposes no result raster. Sample public Esri sightlines
-// to ground in 4° sectors and 10 m bands, with a bounded number of active targets.
-async function sceneSamples(view:__esri.SceneView,LOS:typeof __esri.LineOfSightAnalysis,
-  Point:typeof __esri.Point,reactive:typeof __esri.reactiveUtils,observer:__esri.Point,radius:number,
-  position:(theta:number,r:number)=>number[],ground:Input['ground'],signal:AbortSignal,batch:(done:number,total:number)=>void){
-  const analyses=view.analyses;
-  const analysis=new LOS({observer:{position:observer,elevationInfo:{mode:"absolute-height"}}});
-  const bands=Math.ceil(radius/10);
-  const hits:Array<number|undefined>=new Array(90*bands);
-  let timer:ReturnType<typeof setTimeout>|undefined;
-  const stop=new AbortController();
-  const cancel=()=>stop.abort();
+
+// Optional extruded footprints. Query the full supported range once per observer.
+// Only explicit metric heights above ground are safe to interpret here.
+type Buildings={grid:Float32Array;kind:Uint8Array;meshes:number;boxes:number;count:number;partial:boolean};
+async function buildingGrid(view:__esri.SceneView,obs:__esri.Point,scale:number,signal:AbortSignal){
+  const result:Buildings={grid:new Float32Array(241*241),kind:new Uint8Array(241*241),meshes:0,boxes:0,count:0,partial:false};
+  const lon=obs.longitude!,lat=obs.latitude!;
+  const layers=view.map?.allLayers?.toArray()??[];
+  const controller=new AbortController();
+  const cancel=()=>controller.abort();
   signal.addEventListener('abort',cancel);
-  try{
-    analyses.add(analysis);
-    timer=setTimeout(cancel,20000);
-    const av=await Promise.race([view.whenAnalysisView(analysis),new Promise<never>((_,reject)=>{
-      stop.signal.addEventListener('abort',()=>reject(new Error('Viewshed sampling cancelled')),{once:true});
-    })]);
-    if(stop.signal.aborted)return;
-    av.visible=false;
-    // Visit every azimuth before moving to the next ring. The coprime
-    // stride distributes even the first 60 targets around the observer.
-    const order=Array.from({length:hits.length},(_,i)=>
-      ((i*37)%90)*bands+Math.floor(i/90));
-    const initial=Math.ceil(order.length/60);
-    let pending=order;
-    for(let pass=0;pass<2 && pending.length;pass++){
-      const total=(pass?initial:0)+Math.ceil(pending.length/60);
-      for(let first=0;first<pending.length;first+=60){
-        if(stop.signal.aborted)return signal.aborted?undefined:hits;
-        const indices:number[]=[],targets:__esri.LineOfSightAnalysisTargetProperties[]=[];
-        for(const k of pending.slice(first,first+60)){
-          const [longitude,latitude]=position((4*Math.floor(k/bands)+1.5)*Math.PI/180,Math.min(radius,10*(k%bands)+10));
-          const z=ground(longitude,latitude);
-          if(z==null)continue;
-          indices.push(k);
-          targets.push({elevationInfo:{mode:'absolute-height'},position:new Point({longitude,latitude,z:z+.12,spatialReference:{wkid:4326}})});
-        }
-        if(targets.length){
-          analysis.targets=targets;
-          const current=analysis.targets.toArray();
-          const read=()=>{
-            const results=av.results;
-            for(let i=0;i<results.length;i++){
-              const result=results.getItemAt(i);
-              if(!result)continue;
-              const slot=current.findIndex(target=>target===result.target);
-              if(slot<0 || slot>=indices.length)continue;
-              const key=indices[slot];
-              if(result.visible===true){hits[key]=Infinity;continue;}
-              const p=result.intersectedLocation;
-              if(result.visible!==false || !p)continue;
-              const d=Math.hypot((p.longitude!-observer.longitude!)*111320*Math.cos(observer.latitude!*Math.PI/180),
-                (p.latitude!-observer.latitude!)*111320);
-              if(Number.isFinite(d) && Math.hypot(d,(p.z??observer.z!)-observer.z!)>=observerClearance)
-                hits[key]=d;
-            }
-            return indices.every(k=>hits[k]!=null);
-          };
-          // A stalled sector must not consume the entire 20 s scene budget.
-          const wait=new AbortController();
-          const interrupt=()=>wait.abort();
-          stop.signal.addEventListener('abort',interrupt);
-          const timeout=setTimeout(interrupt,pass?350:600);
-          try{
-            await reactive.whenOnce(read,{signal:wait.signal});
-          }catch(error){
-            if(!wait.signal.aborted)throw error;
-          }finally{
-            clearTimeout(timeout);
-            stop.signal.removeEventListener('abort',interrupt);
-          }
-          if(signal.aborted)return;
-          read();
-        }
-        batch((pass?initial:0)+1+first/60,total);
-      }
-      pending=pending.filter(k=>hits[k]==null);
+  const timer=setTimeout(cancel,5000);
+  const area={type:'extent',xmin:lon-121/scale,xmax:lon+121/scale,
+    ymin:lat-121/111320,ymax:lat+121/111320,spatialReference:{wkid:4326}} as __esri.Extent;
+  const boxes:{left:number;right:number;bottom:number;top:number;height:number}[]=[];
+  // Loaded I3S objects expose indexed or unindexed georeferenced triangles.
+  // Project their upper envelope instead of extruding the object's entire extent.
+  const projectMesh=async(mesh:__esri.Mesh)=>{
+    if(mesh?.type!=='mesh')return false;
+    await mesh.load({signal:controller.signal});
+    const sr=mesh.spatialReference,p=mesh.vertexAttributes.position;
+    if(!p || !p.length || mesh.vertexSpace.type!=='georeferenced' || mesh.transform ||
+      !(sr.isWGS84 || sr.isWebMercator) || controller.signal.aborted)return false;
+    let base=Infinity;
+    const local=new Float64Array(p.length);
+    for(let i=0;i<p.length;i+=3){
+      local[i]=((sr.isWebMercator?p[i]/6378137*180/Math.PI:p[i])-lon)*scale;
+      local[i+1]=((sr.isWebMercator?Math.atan(Math.sinh(p[i+1]/6378137))*180/Math.PI:p[i+1])-lat)*111320;
+      local[i+2]=p[i+2];
+      base=Math.min(base,p[i+2]);
     }
-    return hits;
-  }catch(error){
-    if(!signal.aborted)console.warn('Scene visibility sampling incomplete',error);
-    return hits.some(v=>v!=null)?hits:undefined;
-  }finally{
-    clearTimeout(timer);signal.removeEventListener('abort',cancel);
-    analyses.remove(analysis);analysis.destroy();
+    const components=mesh.components;
+    const parts=components?.length?components.map(c=>c.faces):[null];
+    let used=false;
+    for(const faces of parts){
+      const length=faces?.length??p.length/3;
+      for(let i=0;i+2<length;i+=3){
+        const a=3*(faces?.[i]??i),b=3*(faces?.[i+1]??i+1),c=3*(faces?.[i+2]??i+2);
+        const ax=local[a],ay=local[a+1],bx=local[b],by=local[b+1],cx=local[c],cy=local[c+1];
+        const det=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax);
+        if(Math.abs(det)<1e-8)continue;
+        const right=Math.min(120,Math.max(ax,bx,cx)),top=Math.min(120,Math.max(ay,by,cy));
+        for(let y=Math.max(-120,Math.ceil(Math.min(ay,by,cy)));y<=top;y++){
+          for(let x=Math.max(-120,Math.ceil(Math.min(ax,bx,cx)));x<=right;x++){
+            const u=((x-ax)*(cy-ay)-(y-ay)*(cx-ax))/det;
+            const v=((bx-ax)*(y-ay)-(by-ay)*(x-ax))/det;
+            if(u< -1e-7 || v< -1e-7 || u+v>1.0000001)continue;
+            const z=(1-u-v)*local[a+2]+u*local[b+2]+v*local[c+2]-base;
+            if(!(z>.1 && z<1500))continue;
+            const index=x+120+241*(y+120);
+            result.grid[index]=Math.max(result.grid[index],z);
+            result.kind[index]=2;
+            used=true;
+          }
+        }
+      }
+    }
+    return used;
+  };
+  // LayerView queries use loaded objects. A union extent would fill streets
+  // between separate buildings, so request each object's bounds independently.
+  const readScene=async(item:__esri.Layer)=>{
+    const lv=view.allLayerViews?.find(v=>v.layer===item);
+    if(!lv || lv.suspended || !lv.visible){result.partial=true;return;}
+    const sources=item.type==='building-scene'?
+      (lv as __esri.BuildingSceneLayerView).sublayerViews.toArray().filter(v=>!v.suspended && v.sublayer.visible):
+      [lv as __esri.SceneLayerView];
+    if(!sources.length)result.partial=true;
+    let remaining=256;
+    for(const source of sources){
+      if(controller.signal.aborted || remaining===0){result.partial=true;break;}
+      if(source.updating)result.partial=true;
+      const query=source.createQuery();
+      query.geometry=area;
+      const options={signal:controller.signal};
+      const ids=await source.queryObjectIds(query,options);
+      if(!ids.length || ids.length>remaining)result.partial=true;
+      for(const id of ids.slice(0,remaining)){
+        if(controller.signal.aborted){result.partial=true;return;}
+        remaining--;
+        try{
+          const one=source.createQuery();
+          one.objectIds=[id];
+          if(source.queryFeatures){
+            try{
+              one.returnGeometry=true;
+              const data=await source.queryFeatures(one,options);
+              if(data.features.length===1 && await projectMesh(data.features[0].geometry as __esri.Mesh)){
+                result.meshes++;
+                continue;
+              }
+            }catch{/* Fall back to this object's bounds only. */}
+            one.returnGeometry=false;
+          }
+          const response=await source.queryExtent(one,options);
+          const e=response?.extent as __esri.Extent|undefined;
+          if(!e || response.count!==1 || e.zmin==null || e.zmax==null ||
+            !(e.spatialReference?.isWGS84 || e.spatialReference?.isWebMercator)){
+            result.partial=true;continue;
+          }
+          const height=e.zmax-e.zmin;
+          const merc=e.spatialReference.isWebMercator;
+          const x=(v:number)=>((merc?v/6378137*180/Math.PI:v)-lon)*scale;
+          const y=(v:number)=>((merc?Math.atan(Math.sinh(v/6378137))*180/Math.PI:v)-lat)*111320;
+          const left=Math.max(-120,Math.ceil(x(e.xmin))),right=Math.min(120,Math.floor(x(e.xmax)));
+          const bottom=Math.max(-120,Math.ceil(y(e.ymin))),top=Math.min(120,Math.floor(y(e.ymax)));
+          if(!(height>0 && height<1500 && left<=right && bottom<=top) ||
+            (left<=0 && right>=0 && bottom<=0 && top>=0)){
+            result.partial=true;continue;
+          }
+          boxes.push({left,right,bottom,top,height});
+        }catch{result.partial=true;}
+      }
+    }
+  };
+  try{
+    await Promise.all(layers.map(async item=>{
+      if(!item.visible)return;
+      if(item.type==='building-scene' || (item.type==='scene' && (item as __esri.SceneLayer).geometryType==='mesh')){
+        try{await readScene(item);}catch{result.partial=true;}
+        return;
+      }
+      if(item.type==='integrated-mesh' || item.type==='integrated-mesh-3dtiles')result.partial=true;
+      const layer=item as __esri.FeatureLayer;
+      if(layer.type!=='feature' || !layer.visible || layer.geometryType!=='polygon' ||
+        !/building|bina|footprint/i.test(layer.title??''))return;
+      const field=layer.fields?.find(f=>/^(height_m|height_meters|height_metres|building_height_m|hgt_m)$/i.test(f.name));
+      if(!field){result.partial=true;return;}
+      try{
+        const query=layer.createQuery();
+        query.geometry=area;
+        query.outSpatialReference={wkid:4326} as __esri.SpatialReference;
+        query.outFields=[field.name];query.returnGeometry=true;
+        const data=await layer.queryFeatures(query,{signal:controller.signal});
+        if(controller.signal.aborted){result.partial=true;return;}
+        if(data.exceededTransferLimit)result.partial=true;
+        for(const feature of data.features){
+          const height=Number(feature.attributes[field.name]);
+          const polygon=feature.geometry as __esri.Polygon;
+          if(!polygon?.rings || (polygon.spatialReference && !polygon.spatialReference.isWGS84) || !(height>0 && height<1500)){result.partial=true;continue;}
+          // Even-odd scan conversion preserves courtyards and multipart footprints.
+          const edges:number[][][]=polygon.rings.map(ring=>ring.map(([x,y])=>[(x-lon)*scale,(y-lat)*111320]));
+          for(let y=-120;y<=120;y++){
+            const crossings:number[]=[];
+            for(const ring of edges){
+              for(let i=0,k=ring.length-1;i<ring.length;k=i++){
+                const [x1,y1]=ring[k],[x2,y2]=ring[i];
+                if((y1>y)!==(y2>y))crossings.push(x1+(y-y1)*(x2-x1)/(y2-y1));
+              }
+            }
+            crossings.sort((a,b)=>a-b);
+            for(let i=1;i<crossings.length;i+=2){
+              for(let x=Math.max(-120,Math.ceil(crossings[i-1]));x<=120 && x<crossings[i];x++){
+                const index=x+120+241*(y+120);
+                result.grid[index]=Math.max(result.grid[index],height);
+                result.kind[index]=2;
+              }
+            }
+          }
+          result.count++;
+        }
+      }catch{result.partial=true;}
+    }));
+  }finally{clearTimeout(timer);signal.removeEventListener('abort',cancel);}
+  // Defer bounds until all layers finish so a duplicate rectangle cannot
+  // fill a mapped courtyard. Overlap is a heuristic across independent layers.
+  for(const {left,right,bottom,top,height} of boxes){
+    let overlap=0;
+    for(let y=bottom;y<=top;y++)for(let x=left;x<=right;x++)
+      if(result.kind[x+120+241*(y+120)]===2)overlap++;
+    if(overlap>=.25*(right-left+1)*(top-bottom+1))continue;
+    for(let y=bottom;y<=top;y++)for(let x=left;x<=right;x++){
+      const index=x+120+241*(y+120);
+      if(result.kind[index]===2)continue;
+      result.grid[index]=Math.max(result.grid[index],height);
+      result.kind[index]=1;
+    }
+    result.boxes++;
   }
+  return result;
 }

@@ -419,7 +419,7 @@ test('combined sight restores native visibility and removes graphics and watches
   owner.dispose()
   assert.equal(watchers,0);assert.equal(layers.size,0)
 })
-test('viewshed combines hidden scene rays and SfM, fades the edge and cancels on clear',async()=>{
+test('local viewshed handles terrain, buildings, missing ground, SfM and cancellation',async()=>{
   const saved=[global.requestAnimationFrame,global.cancelAnimationFrame]
   const frames=new Map(),layers=new Set(),analyses=new Set()
   let id=0
@@ -427,28 +427,9 @@ test('viewshed combines hidden scene rays and SfM, fades the edge and cancels on
   global.cancelAnimationFrame=i=>frames.delete(i)
   class Layer{items=[];add(g){this.items.push(g)}destroy(){}}
   class Graphic{constructor(opts){Object.assign(this,opts)}}
-  class LOS{
-    set targets(list){batches.push(list);this.list=list;this.list.toArray=()=>list}
-    get targets(){return this.list}
-    destroy(){}
-  }
-  const view={map:{add:l=>layers.add(l),remove:l=>layers.delete(l)},analyses,
-    whenAnalysisView:async analysis=>({visible:true,get results(){
-      assert.equal(this.visible,false)
-      const items=analysis.targets.map(target=>missing(target.position)?{target,visible:false}:({target,visible:target.position.longitude>0,
-        intersectedLocation:{longitude:0,latitude:.9/111320}}))
-      items.getItemAt=i=>items[i];return items
-    }})}
-  analyses.remove=l=>analyses.delete(l)
-  const batches=[]
-  let stall=false
-  let missing=()=>false
-  const owner=new ObstacleAnalysis(async()=>[Layer,Graphic,Graphic,{whenOnce:async (fn,{signal})=>{
-    if(!fn() && stall){
-      stall=false
-      await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('timeout')),{once:true}))
-    }
-  }},LOS],()=>{})
+  const footprints=[]
+  const view={map:{add:l=>layers.add(l),remove:l=>layers.delete(l),allLayers:{toArray:()=>footprints}}}
+  const owner=new ObstacleAnalysis(async()=>[Layer,Graphic,Graphic,{}],()=>{})
   const settle=async()=>{
     await new Promise(r=>setImmediate(r))
     while(frames.size){const [key,run]=frames.entries().next().value;frames.delete(key);run()}
@@ -464,80 +445,127 @@ test('viewshed combines hidden scene rays and SfM, fades the edge and cancels on
     const work=owner.progress
     assert.equal(work.done,0)
     await settle()
-    assert.equal(work.done,12)
-    assert.equal(work.total,12)
+    assert.equal(work.done,360)
+    assert.equal(work.total,360)
     assert.equal(owner.progress,undefined)
-    assert(owner.visiblePercent<50 && owner.visiblePercent>35)
-    const [surface,beacon]=layers
-    assert.equal(beacon.items.length,3)
-    const opacity=surface.items.map(item=>item.symbol.color[3])
+    assert(owner.visiblePercent<100 && owner.visiblePercent>85)
+    const polygons=()=>[...layers][0].items.filter(g=>g.geometry.type==='polygon')
+    const boundary=()=>[...layers][0].items.find(g=>g.geometry.type==='polyline').geometry.paths[0]
+    const first=JSON.stringify(polygons())
+    assert(boundary().every(p=>Math.abs(111320*Math.hypot(...p)-80)<1e-6))
+    assert.equal([...layers][1].items.length,3)
+    const opacity=polygons().map(g=>g.symbol.color[3])
     assert(opacity.includes(.12)&&opacity.includes(.32)&&Math.min(...opacity)<.05)
-    const radius=()=>Math.round(Math.max(...[...layers][0].items.flatMap(g=>g.geometry.rings.flat().map(p=>111320*Math.hypot(...p)))))
-    assert.equal(radius(),80)
+    let calls=0
+    input.ground=()=>{calls++;return 0}
     owner.enabled=false;owner.sync(input);await settle()
-    assert.equal(owner.visiblePercent,50)
+    assert.equal(owner.visiblePercent,100)
     assert.equal(owner.groundCoverage,100)
-    missing=p=>p.longitude>0
-    for(const enabled of [true,false]){
-      owner.enabled=enabled
-      owner.sync(input)
-      await new Promise(r=>setTimeout(r,10))
-      owner.sync(input)
-      await settle()
-      assert.equal(owner.groundCoverage,50)
-      assert.equal(owner.visiblePercent,0)
-      const rings=[...layers][0].items.flatMap(g=>g.geometry.rings)
-      assert(rings.length>0)
-      // East-facing cells, including the SfM obstacle, have no scene result.
-      assert(rings.every(([, ,a,b])=>{
-        const angle=Math.round(Math.atan2(a[1]+b[1],a[0]+b[0])*180/Math.PI)
-        return missing({longitude:Math.cos((4*Math.floor(angle/4)+1.5)*Math.PI/180)})===false
-      }))
+    assert.equal(calls,1)
+    owner.enabled=true;owner.sync(input);await settle()
+    assert.equal(JSON.stringify(polygons()),first)
+    owner.retry();owner.sync(input);await settle()
+    assert.equal(JSON.stringify(polygons()),first)
+    owner.enabled=false
+    for(const radius of [50,80,120,80]){
+      owner.sync({...input,radius});await settle()
+      assert.equal(owner.visiblePercent,100)
+      assert(boundary().every(p=>Math.abs(111320*Math.hypot(...p)-radius)<1e-6))
     }
-    missing=()=>true
-    owner.sync({...input,radius:120});await settle()
+    const run=async ground=>{
+      input.ground=ground;owner.retry();owner.sync(input);await settle()
+    }
+    // A circular ridge 10 m out hides every target beyond the first 10 m.
+    await run((x,y)=>Math.abs(Math.hypot(x,y)*111320-10)<.1?4:0)
+    assert.equal(owner.groundCoverage,100)
+    assert.equal(owner.visiblePercent,100/64)
+    await run((x,y)=>Math.abs(Math.hypot(x,y)*111320-10)<.1?undefined:0)
+    assert.equal(owner.groundCoverage,100/64)
+    assert.equal(owner.visiblePercent,100/64)
+    await run(()=>undefined)
     assert.equal(owner.groundCoverage,0)
     assert.equal(owner.visiblePercent,undefined)
-    assert.equal([...layers][0].items.length,0)
-    // With no scene observations only positively blocked SfM rays qualify.
-    owner.enabled=true
-    owner.sync(input)
-    await new Promise(r=>setTimeout(r,10))
-    owner.sync(input);await settle()
-    assert(owner.groundCoverage>0 && owner.groundCoverage<100)
+    assert.equal(polygons().length,0)
+    await run(()=>2)
+    assert.equal(owner.groundCoverage,0)
+    footprints.push({type:'feature',title:'Buildings',visible:true,geometryType:'polygon',
+      fields:[{name:'height_m'}],createQuery:()=>({}),queryFeatures:async()=>({features:[
+        {attributes:{height_m:6},geometry:{rings:[[[5,-5],[10,-5],[10,5],[5,5],[5,-5]].map(p=>p.map(x=>x/111320))]}}
+      ]})})
+    await run(()=>0)
+    assert(owner.visiblePercent>65 && owner.visiblePercent<80)
+    assert.match(owner.message,/building footprints/)
+    footprints[0].queryFeatures=async()=>{throw Error('offline')}
+    await run(()=>0)
     assert.equal(owner.visiblePercent,undefined)
-    assert.match(owner.message,/SfM only/)
-    assert([...layers][0].items.every(g=>g.symbol.color[0]===224))
-    batches.length=0
-    missing=p=>Math.abs(Math.atan2(p.latitude,p.longitude))>20*Math.PI/180
-    owner.sync({...input,radius:120});await settle()
-    assert.equal(owner.groundCoverage.toFixed(1),'11.1')
+    assert.match(owner.message,/unavailable/)
+    view.map.ground={layers:[]}
+    footprints.length=0
+    await run(()=>0)
+    assert.equal(polygons().length,0)
     assert.equal(owner.visiblePercent,undefined)
-    assert.match(owner.message,/Below 50%/)
-    assert.equal(batches.length,34)
-    const angles=list=>new Set(list.map(t=>Math.round(180*Math.atan2(t.position.latitude,t.position.longitude)/Math.PI/4)))
-    assert.equal(angles(batches.slice(0,2).flat()).size,90)
-    batches.length=0
-    missing=()=>batches.length<=12
+    assert.match(owner.message,/Insufficient obstacle data/)
+    const layer={type:'scene',geometryType:'mesh',visible:true}
+    footprints.push(layer)
+    let queries=0
+    const source={layer,visible:true,createQuery:()=>({}),queryObjectIds:async()=>[12],
+      queryExtent:async q=>{
+        queries++
+        assert.deepEqual(q.objectIds,[12])
+        return {count:1,extent:{spatialReference:{isWGS84:true},xmin:5/111320,xmax:10/111320,
+          ymin:-5/111320,ymax:5/111320,zmin:10,zmax:16}}
+      }}
+    view.allLayerViews=[source]
+    await run(()=>0)
+    assert(owner.visiblePercent>65 && owner.visiblePercent<80)
+    assert.match(owner.message,/approximate 3D bounds/)
+    const boxVisible=owner.visiblePercent,boxArea=owner.buildingPercent
+    assert(boxArea>0 && 100-boxVisible-boxArea>0)
+    const withBuildings=JSON.stringify(polygons())
+    owner.enabled=true;owner.sync(input);await settle()
+    owner.enabled=false;owner.sync(input);await settle()
+    assert.equal(JSON.stringify(polygons()),withBuildings)
+    assert.equal(queries,1)
+    layer.visible=false
     owner.sync(input);await settle()
-    assert.equal(batches.length,24)
-    assert.equal(owner.groundCoverage,100)
-    batches.length=0
-    stall=true
-    missing=()=>batches.length===1
-    owner.sync({...input,radius:50});await settle()
-    assert.equal(batches.length,1)
-    await new Promise(r=>setTimeout(r,650))
-    await settle()
-    assert.equal(batches.length,9)
-    assert.equal(owner.groundCoverage,100)
-    missing=()=>false
-    assert.equal(analyses.size,0)
-    owner.sync({...input,radius:50});await settle()
-    assert.equal(radius(),50)
+    assert.equal(owner.visiblePercent,undefined)
+    assert.equal(polygons().length,0)
+    layer.visible=true;layer.type='building-scene'
+    view.allLayerViews=[{layer,visible:true,sublayerViews:{toArray:()=>[{...source,sublayer:{visible:true}}]}}]
+    await run(()=>0)
+    assert.equal(JSON.stringify(polygons()),withBuildings)
+    // Inspection uses the same cached mask. Two separate wings leave an open path.
+    owner.inspect=true;owner.sync(input);await settle()
+    const overlay=()=>[...layers][1].items.find(g=>g.geometry.type==='polygon')
+    assert.equal(overlay().symbol.color[0],251)
+    assert.equal(owner.visiblePercent,boxVisible)
+    layer.type='scene'
+    view.allLayerViews=[source]
+    const vertices=[]
+    for(const y of [-5,3]){
+      for(const [x,n,h] of [[5,y,6],[10,y,6],[10,y+2,6],[5,y,6],[10,y+2,6],[5,y+2,6],
+        [5,y,0],[5,y,6],[5,y+2,6]])vertices.push(x/111320,n/111320,h)
+    }
+    source.queryFeatures=async()=>({features:[{geometry:{type:'mesh',load:async()=>{},
+      spatialReference:{isWGS84:true},vertexSpace:{type:'georeferenced'},vertexAttributes:{position:vertices}}}]})
+    await run(()=>0)
+    assert.match(owner.message,/projected 3D surfaces/)
+    assert(owner.visiblePercent>boxVisible && owner.buildingPercent>0 && owner.buildingPercent<boxArea)
+    const wingVisible=owner.visiblePercent
+    assert.equal(overlay().symbol.color[0],126)
+    assert(overlay().geometry.rings.every(ring=>ring.every(p=>Math.abs(p[1]*111320)>1)))
+    owner.inspect=false;owner.sync(input);await settle()
+    assert.equal(overlay(),undefined)
+    assert.equal(owner.visiblePercent,wingVisible)
+    // A second layer containing the same object's bounds must not fill the gap.
+    const duplicate={...layer}
+    footprints.push(duplicate)
+    view.allLayerViews.push({...source,layer:duplicate,queryFeatures:undefined})
+    await run(()=>0)
+    assert.equal(owner.visiblePercent,wingVisible)
+    assert.doesNotMatch(owner.message,/approximate 3D bounds/)
     owner.sync({...input,radius:120});await new Promise(r=>setImmediate(r))
     assert.equal(frames.size,1)
-    assert.equal(owner.progress.total,18)
     owner.dispose()
     assert.equal(owner.progress,undefined)
     assert.equal(frames.size,0);assert.equal(layers.size,0)

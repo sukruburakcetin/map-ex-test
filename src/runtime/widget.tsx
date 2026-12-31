@@ -10526,7 +10526,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.obstacleAnalysis?.dispose();return;
     }
     const owner=this.obstacleAnalysis??=new ObstacleAnalysis(async()=>await loadArcGISJSAPIModules([
-      'esri/layers/GraphicsLayer','esri/Graphic','esri/geometry/Point','esri/core/reactiveUtils','esri/analysis/LineOfSightAnalysis'
+      'esri/layers/GraphicsLayer','esri/Graphic','esri/geometry/Point','esri/core/reactiveUtils'
     ]) as any,this.refreshObstacles);
     if(s.cloudDisplay.enhancedMode && owner.enabled)this.semanticController??=new SemanticController(
       ()=>this.state.sequenceImages??[],()=>this._baseAlt-this._nudgeZ,()=>this.tomography?.classificationReady(),this.nearUnavailable);
@@ -16082,6 +16082,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
               progress:this._viewshed?.sdkAnalysis && this.state.isViewshedMode ? this.obstacleAnalysis?.progress : undefined,
               useImageObserver:this.state.imageId && !this.state.pointCloudLoading && !this.state.pointCloudPrevious &&
                 this.state.jimuMapView?.view?.type==='3d' ? this.useImageObserver : undefined,
+              buildingPercent:this.obstacleAnalysis?.buildingPercent,
+              inspect:this.obstacleAnalysis?.inspect,
+              toggleInspect:()=>{
+                const owner=this.obstacleAnalysis;
+                if(owner){owner.inspect=!owner.inspect;this.forceUpdate();}
+              },
+              retry:()=>this.obstacleAnalysis?.retry(),
               radius:this.viewshedRadius,
               setRadius:radius=>{this.viewshedRadius=radius;this.forceUpdate();},
               percent:this._viewshed?.sdkAnalysis && this.state.isViewshedMode ? this.obstacleAnalysis?.visiblePercent : undefined,
