@@ -11,7 +11,7 @@ export interface RingGeometryInput {
   actualLength: number | null | undefined;
   actualWidth: number | null | undefined;
 }
-export interface RingLayer<G> { destroyed?: boolean; add(graphic: G): unknown; removeAll(): void; destroy(): void; }
+export interface RingLayer<G> { opacity?:number; destroyed?: boolean; add(graphic: G): unknown; removeAll(): void; destroy(): void; }
 export interface RingMap<L> { layers: { includes(layer: L): boolean }; add(layer: L): unknown; remove(layer: L): unknown; }
 export interface RingView<L> { destroyed?: boolean; map?: RingMap<L> | null; }
 export interface PointCloudRingsDependencies<G, L, V extends RingView<L>, R> {
@@ -32,6 +32,9 @@ export interface PointCloudRingsDependencies<G, L, V extends RingView<L>, R> {
  */
 export class PointCloudRings<G, L extends RingLayer<G>, V extends RingView<L>, R> {
   private layer: L | null = null;
+  setSubdued(active:boolean){
+    if(this.layer && !this.layer.destroyed)this.layer.opacity=active ? .45:1;
+  }
   private view: V | null = null;
   private map: NonNullable<V['map']> | null = null;
   private revision = 0;

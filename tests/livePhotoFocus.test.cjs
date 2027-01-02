@@ -61,3 +61,8 @@ test('portrait projection uses horizontal lens angle for the beam and focus',()=
  const p=new Float32Array(16);p[0]=2;p[5]=1
  assert.ok(Math.abs(api.cameraFrame(v,p,ref).cos-2/Math.sqrt(5))<1e-6)
 })
+
+test('photo heading follows the confirmed marker compass across north and west',()=>{
+ assert.deepEqual([0,90,180,270,359].map(b=>api.sectorHeading(17,b)),[90,0,-90,-180,91])
+ assert.equal(api.sectorHeading(17,undefined),17)
+})

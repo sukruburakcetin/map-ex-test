@@ -40,6 +40,7 @@ export interface PointCloudViewshedDependencies<A, V> {
  * this feature adds no timers, point-cloud requests or alternative height policy.
  */
 export class PointCloudViewshed<A extends ViewshedResource, V extends ViewshedView<A>> {
+  markerImageId?:string;
   source?:PointCloudPoint;
   private analysis: A | null = null;
   get sdkAnalysis(){return this.analysis;}
@@ -55,7 +56,7 @@ export class PointCloudViewshed<A extends ViewshedResource, V extends ViewshedVi
    * Check enabled SceneView/map/collection/revision before and after SDK construction.
    * Failed current requests are contained/retryable; stale requests remain silent.
    */
-  async place(point: ViewshedPick,source?:PointCloudPoint): Promise<void> {
+  async place(point: ViewshedPick,source?:PointCloudPoint,markerImageId?:string): Promise<void> {
     this.clear();
     const { enabled, view } = this.dependencies.read();
     if (!enabled || !view?.map || view.destroyed || view.type !== '3d' || !view.analyses) return;
@@ -73,7 +74,7 @@ export class PointCloudViewshed<A extends ViewshedResource, V extends ViewshedVi
       created = factory(pointCloudViewshedSpecification(point));
       if (!current()) { this.destroy(created); return; }
       this.analysis = created;
-      this.source=source;
+      this.source=source;this.markerImageId=markerImageId;
       // The native visualization paints every scene fragment including cloud points.
       if(this.dependencies.groundOverlay)this.dependencies.groundOverlay();
       else context.collection.add(created);
@@ -94,7 +95,7 @@ export class PointCloudViewshed<A extends ViewshedResource, V extends ViewshedVi
    * Clear is reusable/idempotent even after host view replacement or SDK cleanup errors.
    */
   clear(): void {
-    this.source=undefined;
+    this.source=undefined;this.markerImageId=undefined;
     ++this.revision;
     const analysis = this.analysis, context = this.context;
     this.analysis = null; this.context = null;

@@ -5,6 +5,17 @@ import { ImageryLoading } from "./ImageryLoading";
 import { nextSplashScene } from "../styles/splashScreen";
 import { useWidgetLocale } from "../i18n/WidgetLocale";
 import type { LocaleValue } from "../i18n/WidgetLocale";
+
+const observerStyles = {
+  pin: {position:'absolute',zIndex:12,pointerEvents:'none',
+        transform:'translate(-50%,-100%)',textAlign:'center'},
+  label: {display:'block',background:'#10323ae6',color:'white',fontSize:11,lineHeight:'15px',fontWeight:600,
+          padding:'1px 6px',borderRadius:6,border:'1px solid #42e9ff99'},
+  stem: {display:'block',width:2,height:8,background:'white',margin:'auto'},
+  dot: {display:'block',margin:'-5px auto',width:10,height:10,borderRadius:'50%',background:'#00bfd7',
+          border:'2px solid white',boxShadow:'0 0 0 4px #00d7f055,0 1px 5px #000'}
+} as const;
+
 export interface ViewerSurfaceProps {
   folderUrl?: string;
   preparing?: boolean;
@@ -104,13 +115,10 @@ export function ViewerSurface({
           )}
         </svg>
       )}
-      {observerRef && <div ref={observerRef} hidden style={{position:'absolute',zIndex:12,pointerEvents:'none',
-        transform:'translate(-50%,-100%)',textAlign:'center'}}>
-        <span style={{display:'block',background:'#10323a',color:'white',fontSize:12,fontWeight:600,
-          padding:'3px 8px',borderRadius:8,border:'1px solid #42e9ff'}}>{observerLabel}</span>
-        <span style={{display:'block',width:2,height:12,background:'white',margin:'auto'}}/>
-        <span style={{display:'block',margin:'-5px auto',width:10,height:10,borderRadius:'50%',background:'#00bfd7',
-          border:'2px solid white',boxShadow:'0 0 0 4px #00d7f055,0 1px 5px #000'}}/>
+      {observerRef && <div ref={observerRef} hidden style={observerStyles.pin}>
+        {observerLabel && <React.Fragment><span style={observerStyles.label}>{observerLabel}</span>
+        <span style={observerStyles.stem}/></React.Fragment>}
+        <span style={observerStyles.dot}/>
       </div>}
       <div ref={measurementRef} style={styles.measurement}></div>
       {featuresLoading && !loading.loading && !noImageMessageVisible && (

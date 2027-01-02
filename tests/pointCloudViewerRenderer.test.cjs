@@ -589,6 +589,19 @@ test('max coverage and restore reuse area data and roll back failed expansion',a
  await w.toggleMaxCoverage();
  assert.deepEqual(w.state.cloudArea,original);
  assert.equal(w.state.coverageRestore,undefined);
+ w._pointCloudAcquisition.result=cloud('area')
+ w.state.pointCloudCatalog={entries:[{status:'failed'}]}
+ const retries=[]
+ w.loadPointCloudLayer=async(_,force,scope)=>{retries.push([force,scope])}
+ await w.toggleMaxCoverage()
+ assert.deepEqual(w.state.cloudArea,original)
+ assert.equal(w.state.coverageRestore,undefined)
+ w.loadPointCloudLayer=async(_,force,scope)=>{retries.push([force,scope]);w._pointCloudAcquisition.result=cloud(scope)}
+ await w.toggleMaxCoverage()
+ assert.equal(w.state.cloudArea.mode,'all')
+ await w.toggleMaxCoverage()
+ assert.deepEqual(w.state.cloudArea,original)
+ assert.deepEqual(retries,[[true,'area'],[true,'area']])
 });
 
 test('motion probe reads browser intervals and settles without changing camera, layer or source',()=>{
@@ -816,7 +829,20 @@ test('inspection card persists, replaces picks, copies scene coordinates and cle
  w.describeCloudPoint(point);let card=w.renderCloudPointCard();
  assert.equal(card.height,'2.5');assert.equal(card.source,'#2 · Nearby');card.copy();card.locate();
  assert.deepEqual(calls[0],[20.002,30.001]);assert.deepEqual(calls[1].target,[30.001,20.002]);
- w.describeCloudPoint({...point,alt:15});card=w.renderCloudPointCard();assert.equal(card.height,'5.5');
+ w.state.cloudDisplay={enhancedMode:1}
+ Object.assign(point,{r:30,g:60,b:30})
+ w._pointCloudAcquisition.result.points=[point]
+ w._filteredPointCloudPoints=[]
+ w.semanticController={cached:rows=>rows.length?{classIds:[2],hag:[6.5],objectIds:[1],
+   objectCatalog:[0,0,2,3,3,7,3,0,38,180,0,0],treeScores:[72]}:undefined}
+ const details=Object.fromEntries(w.renderCloudPointCard().details)
+ assert.equal(details['Point class'],'Buildings')
+ assert.equal(details.Object,'Probable Tree')
+ assert.equal(details['Crown score'],'72/100')
+ assert.equal(details['Original RGB'],'30, 60, 30')
+ assert.equal(details['Local height'],'6.5')
+ w.describeCloudPoint({...point,alt:15});card=w.renderCloudPointCard()
+ assert.equal(Object.fromEntries(card.details).Object,undefined);assert.equal(card.height,'5.5');
  card.isolate();assert.deepEqual(calls.slice(2),[[-1,true],null,null,'two']);assert.equal(w.renderCloudPointCard(),null);
  w.state.pointCloudLoading=true;w.describeCloudPoint(point);assert.equal(w.state.cloudInspection,undefined);
 });
@@ -1768,12 +1794,22 @@ test('local height upload respects GPU slot order, missing data, mode changes an
 });
 
 test('image observer uses selected marker, terrain and eye height without cloud lift',()=>{
- const W=new Function('selectedImageZoomTarget',compile('return class W{'+runtimeMethods('working',['useImageObserver','analysisPoint'])+'}'))(h=>h.target)
+ const W=new Function('selectedImageZoomTarget',compile('return class W{'+runtimeMethods('working',['useImageObserver','analysisPoint','syncInitialObserver','clearViewshed'])+'}'))(h=>h.target)
  const host={target:[-95,29]},pins=[],warnings=[]
  const w=Object.assign(new W(),{state:{isViewshedMode:true},_zoomToImagesTargetHost:host,
-   obstacleOffset:()=>.5,obstacleGround:()=>12,ensureViewshedOwner:()=>({place:p=>pins.push(p)}),
+   obstacleOffset:()=>.5,obstacleGround:()=>12,ensureViewshedOwner:()=>({place:async p=>{pins.push(p)}}),
    _owned:s=>s,showToast:s=>warnings.push(s)})
- w.useImageObserver()
+ Object.assign(w.state,{imageId:'a',jimuMapView:{view:{type:'3d'}},pointCloudLoading:true})
+ w.syncInitialObserver(false)
+ assert.equal(pins.length,0)
+ w.clearViewshed()
+ w.state.pointCloudLoading=false
+ w.syncInitialObserver(true)
+ assert.equal(pins.length,0)
+ w.syncInitialObserver(false)
+ w.state.imageId='b'
+ w.syncInitialObserver(true)
+ assert.equal(pins.length,1)
  assert.deepEqual(pins[0],{longitude:-95,latitude:29,z:-.5})
  assert.equal(w.analysisPoint({...pins[0],z:pins[0].z+1.5,clone:()=>({})}).z,13.5)
  host.target={longitude:0,latitude:0}
@@ -1785,4 +1821,36 @@ test('image observer uses selected marker, terrain and eye height without cloud 
  w.useImageObserver()
  assert.equal(warnings.length,2)
  assert.equal(pins.length,2)
+})
+
+test('viewshed tracks a late native marker only for the matched image and view',async()=>{
+ const W=new Function('selectedImageZoomTarget',compile('return class W{'+runtimeMethods('working',['useImageObserver','refreshMarkerObserver'])+'}'))(h=>h.target)
+ const view={},pins=[],owner={place:async(p,source,id)=>{
+   pins.push(p)
+   await Promise.resolve()
+   owner.markerImageId=id
+   owner.sdkAnalysis={viewsheds:{getItemAt:()=>({observer:p})}}
+ }}
+ const marker={attributes:{image_id:'a'},geometry:{type:'point',longitude:-95,latitude:29}}
+ const w=Object.assign(new W(),{state:{isViewshedMode:true,imageId:'a',jimuMapView:{view}},
+   _selectionPulse:{view},currentGreenGraphic:marker,_viewshed:owner,
+   _zoomToImagesTargetHost:{target:[-90,20]},obstacleGround:()=>0,obstacleOffset:()=>0,
+   ensureViewshedOwner:()=>owner})
+ w.useImageObserver()
+ marker.geometry.longitude=-95.01
+ w.refreshMarkerObserver('a')
+ await new Promise(r=>setImmediate(r))
+ assert.deepEqual(pins.map(p=>p.longitude),[-95,-95.01])
+ w.refreshMarkerObserver('a')
+ owner.markerImageId=undefined
+ marker.geometry.longitude=-95.02
+ w.refreshMarkerObserver('a')
+ assert.equal(pins.length,2)
+ w._selectionPulse.view={}
+ w.useImageObserver()
+ assert.equal(pins[2].longitude,-90)
+ await new Promise(r=>setImmediate(r))
+ w.state.imageId='b'
+ w.refreshMarkerObserver('a')
+ assert.equal(pins.length,3)
 })

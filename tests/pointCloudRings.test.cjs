@@ -101,3 +101,13 @@ test('distance guides follow the area and never close an unlimited street axis',
   assert.equal(h.layers[0].graphics.length,0);
   assert.deepEqual(h.warnings,[]);
 });
+
+test('viewshed subdues distance guides and restores them on exit',async()=>{
+ const h=setup('working',{state:{isViewshedMode:true}})
+ await h.draw(50)
+ assert.equal(h.layers[0].opacity,.45)
+ h.owner().setSubdued(false)
+ assert.equal(h.layers[0].opacity,1)
+ h.owner().setSubdued(true)
+ assert.equal(h.layers[0].opacity,.45)
+})

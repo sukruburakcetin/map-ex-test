@@ -294,13 +294,19 @@ export const infoDetailsCss = `
 /** Scoped definition-list reset protects the compact card from Experience Builder typography. */
 export const imageInformationCss = `
 .mly-info-panel .mly-info-body { overflow: hidden; flex: 1 1 auto; }
-.mly-info-panel .mly-info-scroll { flex: 1 1 auto; scrollbar-width: thin; scrollbar-color: #a8cbb480 transparent; }
+.mly-info-panel .mly-info-scroll { flex: 1 1 auto; scrollbar-width: thin; scrollbar-color: var(--mly-theme-muted, GrayText) transparent; }
 /* Chromium uses native thickness when standard scrollbar settings are non-auto. */
 @supports selector(::-webkit-scrollbar) {
   @media (forced-colors: none) {
     .mly-info-panel .mly-info-scroll { scrollbar-width: auto; scrollbar-color: auto; }
-    .mly-info-panel .mly-info-scroll::-webkit-scrollbar { width: 3px; }
-    .mly-info-panel .mly-info-scroll::-webkit-scrollbar-thumb { background: #a8cbb480; border-radius: 3px; }
+    .mly-info-panel .mly-info-scroll::-webkit-scrollbar { width: 4px; }
+    .mly-info-panel .mly-info-scroll::-webkit-scrollbar-track { background: transparent; }
+    .mly-info-panel .mly-info-scroll::-webkit-scrollbar-thumb {
+      background: var(--mly-theme-muted, GrayText);
+      background: color-mix(in srgb, var(--mly-theme-muted, GrayText) 70%, transparent);
+      border-radius: 4px;
+    }
+    .mly-info-panel .mly-info-scroll::-webkit-scrollbar-thumb:hover { background: var(--mly-theme-text, CanvasText); }
     .mly-info-panel .mly-info-scroll::-webkit-scrollbar-button { display: none; }
   }
 }
@@ -1018,8 +1024,7 @@ export const inspectorWorkspaceCss = `
 .mx-inspector .mly-info-header button:enabled:hover {background:var(--mly-theme-hover)}
 .mx-inspector :is(button,select,input,summary):focus-visible {outline:2px solid var(--mx-action);outline-offset:-2px}
 .mx-shell > .mx-inspector .mly-info-scroll {
-  padding:6px 10px 10px!important;overscroll-behavior:contain;scrollbar-width:thin;
-  scrollbar-color:var(--mly-theme-muted) transparent; font-variant-numeric:tabular-nums;
+  padding:6px 10px 10px!important;overscroll-behavior:contain; font-variant-numeric:tabular-nums;
 }
 .mx-shell > .mx-inspector .mly-info-scroll > * {flex-shrink:0;min-width:0}
 .mx-inspector .mly-info-scroll .mly-task-content.mly-info-point-cloud,
@@ -1368,6 +1373,13 @@ export const inspectorWorkspaceCss = `
 .mx-inspector :is(.mx-help-row,.mly-cloud-brief-actions) {
   display:grid!important;grid-template-columns:minmax(0,1fr) 24px;align-items:center;gap:4px;position:relative
 }
+.mx-inspector .mx-sfm-legend {
+  display:grid;grid-template-columns:9px minmax(0,max-content) 24px 1fr;
+  align-items:center;gap:5px;position:relative;min-width:0;
+}
+.mx-inspector .mx-sfm-legend > small {overflow-wrap:anywhere}
+.mx-inspector .mx-sfm-legend > .mx-cloud-help {display:contents}
+.mx-inspector .mx-sfm-legend .mx-inline-note {min-width:0;overflow-wrap:anywhere;box-sizing:border-box}
 .mx-inspector .mx-cloud-help:has(.mx-inline-note) {display:contents}
 .mx-inspector .mx-cloud-help [role=tooltip].mx-inline-note {
   position:static;grid-column:1/-1;flex-basis:100%;width:100%;color:var(--mly-theme-muted);

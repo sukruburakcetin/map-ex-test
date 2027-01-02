@@ -8,6 +8,8 @@ layout(location=2) in vec4 metrics;
 layout(location=3) in vec3 cutoff;
 layout(location=4) in vec4 sampleData;
 layout(location=7) in float a_confidence;
+layout(location=8) in float a_objectId;
+uniform float u_hoveredObjectId,u_selectedObjectId;
 uniform mat4 projection, view, model;
 uniform vec3 limits;
 uniform vec4 filters;
@@ -112,6 +114,14 @@ void main(){
   tint=mix(palette(u_prevColorMode,rgb,h),palette(u_colorMode,rgb,h),u_transitionProgress);
   if(ghost){tint=vec3(.54,.58,.60);v_scanGlow=0.;}
   else if(face>0.)tint=mix(tint,vec3(.52,1.,1.),.78*face);
+  if(a_objectId>0. && (a_objectId==u_hoveredObjectId || a_objectId==u_selectedObjectId)){
+    tint=a_objectId==u_selectedObjectId?vec3(1.,.73,.06):vec3(.02,.94,1.);
+    if(!scene && a_objectId==u_selectedObjectId){
+      tint=vec3(1.,.79,.055);v_scanGlow=0.;
+      widthPx=max(widthPx,photoRim?4.:2.8);
+    }
+    widthPx*=1.25;gl_PointSize=widthPx;
+  }
 }`;
 
 export const splatFragment = `#version 300 es

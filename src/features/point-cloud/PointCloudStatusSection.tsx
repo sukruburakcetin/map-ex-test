@@ -377,14 +377,13 @@ export const PointCloudStatus: React.FC<PointCloudStatusProps> = props => {
   const card = {...getCloudStatusCardStyle(pointCloudIncomplete),width:'100%',overflowWrap:'anywhere' as const};
   const current = choices.find(c=>c.id===currentScope);
   if (props.coverage && currentScope) return <div style={card} className="mx-coverage-tiers">
-    <strong>{t('cloudExpand')}</strong>
+    {catalog && <strong>{loaded} {owned('loaded')} · {entries.length} {owned('discovered')}</strong>}
     {choices.map(c=><div className="mx-help-row" key={c.id}><button className="mly-text-action mx-tier" type="button" style={{...control,width:'100%',marginBlock:0}}
-      aria-pressed={c===current} disabled={pointCloudLoading || !c.run || (c===current && !(c.id==='area' && (failed || remaining || catalog?.partial)))}
+      aria-pressed={c===current} disabled={pointCloudLoading || !c.run || (c===current && !(c.id==='area' && (failed || remaining || catalog?.partial || pointCloudIncomplete || entries.some(e=>e.status==='deferred'))))}
       onClick={c.run}><span>{c.label}</span>
       <small>{owned(c.id==='capture'?'1 source · Fast':c.id==='street'?'Along road':'Neighborhood')}</small></button><CloudHelp note={c.help}/></div>)}
     {props.maximum}
             {catalog && <div style={{overflowWrap:'anywhere',marginTop:4}}>
-              <OwnedMessage source="{value0}/{value1} sources loaded" values={{value0:loaded,value1:entries.length}}/>
               {entries.some(e=>e.status==='deferred') && <div><OwnedMessage source="Loading limit reached"/></div>}
               {entries.some(e=>e.status==='empty') && <div><OwnedMessage source="Some sources have no points"/></div>}
               {active >= 0 && <div>
@@ -408,7 +407,7 @@ export const PointCloudStatus: React.FC<PointCloudStatusProps> = props => {
           <div role="status">{pointCloudLoading ? owned('Loading point cloud…') :
             t('cloudVisibleCount',{count:(props.pointCloudCorridorPointCount ?? 0).toLocaleString(formatLocale)})}</div>
           <div className="mly-cloud-brief-actions">
-            <button className="mly-text-action" type="button" onClick={props.openCoverage}>{t('cloudExpand')} <span aria-hidden="true">›</span></button>
+            <button className="mly-text-action" type="button" data-task-page="cloud-coverage" onClick={props.openCoverage}>{owned('Data Coverage')} <span aria-hidden="true">›</span></button>
             <CloudHelp note={current?.help ?? t('cloudInitialHelp')}/>
           </div>
           {props.quick}

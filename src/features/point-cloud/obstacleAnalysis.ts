@@ -4,11 +4,52 @@ import type {SemanticController} from './semanticController';
 type XYZ=[number,number,number];
 type Grid=Map<number,number>;
 type Hit={distance:number;source:string};
+// Only bridge a single empty metre between two measured tree cells.
+export function obstacleAt(grid:Grid,x:number,y:number,z:number,bridge:boolean){
+  const measured=grid.get(obstacleKey(x,y,z));
+  if(measured!==undefined || !bridge)return measured;
+  if((grid.get(obstacleKey(x-1,y,z))===3 && grid.get(obstacleKey(x+1,y,z))===3) ||
+     (grid.get(obstacleKey(x,y-1,z))===3 && grid.get(obstacleKey(x,y+1,z))===3))return 3;
+}
+// Area weights follow the legend order, including unsampled terrain.
+export function sectorShares(weights:Float64Array,heading:number,half:number,gaps?:Float64Array){
+  const areas=[0,0,0,0];
+  let missing=0;
+  for(let k=0;k<360;k++){
+    const delta=Math.abs(((k-heading+540)%360)-180);
+    const fraction=Math.max(0,Math.min(delta+.5,half)-Math.max(delta-.5,-half));
+    if(!fraction)continue;
+    if(gaps)missing+=fraction*gaps[k];
+    for(let i=0;i<4;i++)areas[i]+=weights[4*k+i]*fraction;
+  }
+  const total=areas.reduce((a,b)=>a+b,0);
+  if(!total)return;
+  const shares=areas.map(v=>100*v/total);
+  // Fifth value is conditional on visible area, never part of the stacked bar.
+  if(gaps && areas[0])shares.push(100*missing/areas[0]);
+  return shares;
+}
+
+let highlightSequence=0;
+// ArcGIS 4.32+ supports named styles. Leave existing selection styles alone.
+function inspectionStyle(view:__esri.SceneView,cleanup:Array<()=>void>){
+  const styles=(view as any).highlights;
+  if(!styles?.add || !styles.remove || !styles.find || styles.length>=6)return;
+  const name='viewshed-buildings-'+(++highlightSequence);
+  try{
+    styles.add({name,color:'#a48adb',fillOpacity:.18,haloOpacity:.58});
+    const style=styles.find((item:{name:string})=>item.name===name);
+    if(style){
+      cleanup.push(()=>styles.remove(style));
+      return {name};
+    }
+  }catch{/* Older SDKs retain their native highlight. */}
+}
 const observerClearance=.8;
 const sources=['SfM Dense Structure','','SfM Structure','SfM Tree','SfM Street Object'];
 
 // Amanatides–Woo traversal. Step all tied axes at corners to avoid phantom side hits.
-export function firstObstacle(grid:Grid,a:XYZ,b:XYZ,objects=false):Hit|undefined {
+export function firstObstacle(grid:Grid,a:XYZ,b:XYZ,objects=false,bridge=false):Hit|undefined {
   const length=Math.hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
   if(!Number.isFinite(length)||length<=observerClearance||!grid.size)return;
   const cell=[0,0,0],step=[0,0,0],delta=[0,0,0],next=[0,0,0];
@@ -21,7 +62,7 @@ export function firstObstacle(grid:Grid,a:XYZ,b:XYZ,objects=false):Hit|undefined
     next[i]=v?t+(cell[i]+(v>0?1:0)-p)/v:Infinity;
   }
   while(t<length){
-    const c=grid.get(obstacleKey(cell[0],cell[1],cell[2]));
+    const c=obstacleAt(grid,cell[0],cell[1],cell[2],bridge);
     if(c!==undefined && (objects||c!==4))return {distance:t,source:sources[c]};
     t=Math.min(next[0],next[1],next[2]);
     for(let i=0;i<3;i++)if(next[i]<=t+1e-9){cell[i]+=step[i];next[i]+=delta[i];}
@@ -43,7 +84,7 @@ export function addColumns(columns:ReturnType<typeof flatColumns>,packed:Int32Ar
 }
 // All flat-ground targets on an azimuth share the same horizontal path.
 // Intersect each occupied cell's height interval with the target rays in that column.
-export function groundRay(grid:Grid,a:XYZ,dx:number,dy:number,endZ:number,range:number,objects:boolean,mask:Uint8Array,columns?:ReturnType<typeof flatColumns>){
+export function groundRay(grid:Grid,a:XYZ,dx:number,dy:number,endZ:number,range:number,objects:boolean,mask:Uint8Array,columns?:ReturnType<typeof flatColumns>,bridge=false){
   mask.fill(0);
   const dz=endZ-a[2],bottom=Math.floor(Math.min(a[2],endZ)),top=Math.floor(Math.max(a[2],endZ));
   let x=Math.floor(a[0]),y=Math.floor(a[1]),entry=0;
@@ -56,7 +97,7 @@ export function groundRay(grid:Grid,a:XYZ,dx:number,dy:number,endZ:number,range:
       if(columns){
         if(!(bits & (1<<(z-bottom))))continue;
       }else{
-        const c=grid.get(obstacleKey(x,y,z));
+        const c=obstacleAt(grid,x,y,z,bridge);
         if(c===undefined || (c===4&&!objects))continue;
       }
       const lo=dz?Math.max(0,(z+(dz<0?1:0)-a[2])/dz):0;
@@ -76,17 +117,38 @@ export function closest(scene?:Hit,cloud?:Hit){
   return !scene || (cloud && cloud.distance<scene.distance)?cloud:scene;
 }
 type Input={
-  radius?:number;
+  radius?:number; targetHeight?:number; bridgeTrees?:boolean;
   view:__esri.SceneView; model?:__esri.LineOfSightViewModel|null;
   shed?:__esri.ViewshedAnalysis|null; rows:Parameters<SemanticController['subscribe']>[0];
   classifier?:SemanticController; floor:number; east:number; north:number; offset:number;
   ground:(lon:number,lat:number)=>number|undefined;
 };
-type Modules=[typeof __esri.GraphicsLayer,typeof __esri.Graphic,typeof __esri.Point,typeof __esri.reactiveUtils];
+type Modules=[typeof __esri.GraphicsLayer,typeof __esri.Graphic,typeof __esri.Point,typeof __esri.reactiveUtils,typeof __esri.Mesh];
 export type ViewshedWork={started:number;first:number;latest:number;done:number;total:number};
 export class ObstacleAnalysis {
+  private repaintGround?:(coverage:boolean)=>void;
+  coverageMode=false;
+  get hasCoverage(){return !!this.repaintGround;}
+  setCoverageMode(coverage:boolean){
+    if(!this.repaintGround || coverage===this.coverageMode)return;
+    this.coverageMode=coverage;
+    this.repaintGround(coverage);
+    this.notify();
+  }
+  private paintSector?:(heading?:number,half?:number)=>void;
+  private heading?:number;
+  private half?:number;
+  sector?:number[];
+  onSector?:(values?:number[])=>void;
+  camera(heading?:number,half?:number){
+    if(this.heading===heading && this.half===half)return;
+    this.heading=heading;this.half=half;
+    this.paintSector?.(heading,half);
+  }
   progress?:ViewshedWork;
   visiblePercent?:number;
+  visibleGapPercent?:number;
+  private sampleClasses?:Uint8Array;
   groundCoverage?:number;
   buildingPercent=0;
   inspect=false;
@@ -103,7 +165,9 @@ export class ObstacleAnalysis {
   private partial=false;
   // Compare obstacle settings against one completed scene and terrain sample.
   private baseline?:{key:unknown[];buildings:Buildings;heights:Float64Array;range:number};
+  private refreshGrid=false;
   retry(){
+    this.refreshGrid=true;
     this.baseline=undefined;
     this.previous=[];
     this.notify();
@@ -117,12 +181,15 @@ export class ObstacleAnalysis {
     if(text!==this.message){this.message=text;this.notify();}
   }
   dispose(){
+    this.refreshGrid=false;
+    this.coverageMode=false;
+    this.camera();
     this.baseline=undefined;
     this.release?.();this.release=undefined;
     this.cancelIndex?.();this.cancelIndex=undefined;
     this.unsubscribe?.();this.unsubscribe=undefined;
-    this.packed=undefined;this.grid=undefined;this.rows=undefined;this.worker=undefined;this.previous=[];this.frame=[];this.partial=false;
-    this.progress=undefined;this.visiblePercent=undefined;this.buildingPercent=0;this.groundCoverage=undefined;this.message='';
+    this.sampleClasses=undefined;this.packed=undefined;this.grid=undefined;this.rows=undefined;this.worker=undefined;this.previous=[];this.frame=[];this.partial=false;
+    this.progress=undefined;this.visibleGapPercent=undefined;this.visiblePercent=undefined;this.buildingPercent=0;this.groundCoverage=undefined;this.message='';
   }
   sync(input?:Input){
     if(!input){this.dispose();return;}
@@ -135,14 +202,18 @@ export class ObstacleAnalysis {
     const saved=shed && this.baseline?.key.length===sceneKey.length && this.baseline.key.every((v,i)=>v===sceneKey[i])?this.baseline:undefined;
     this.baseline=saved;
     const worker=this.enabled || (shed && this.worker===classifier)?classifier:undefined;
-    const frame=[view,view.map,input.east,input.north,worker?.generation];
+    const frame=[view,view.map,input.east,input.north,worker?.generation,view.map?.ground,view.map?.ground?.layers?.length];
     const origin=rows[0],scale=111320*Math.cos(origin.lat*Math.PI/180);
     const lon=origin.lon+input.east,lat=origin.lat+input.north;
-    if(this.rows!==rows || this.worker!==worker || frame.some((v,i)=>v!==this.frame[i])){
-      this.dispose();this.baseline=saved;this.rows=rows;this.worker=worker;this.frame=frame;
-      if(worker)this.unsubscribe=worker.subscribe(rows,undefined,data=>{
-        const packed=data.voxels;
-        if(!packed)return;
+    const changed=this.rows!==rows || this.worker!==worker || frame.some((v,i)=>v!==this.frame[i]);
+    if(changed || this.refreshGrid){
+      this.refreshGrid=false;
+      // Reuse classified voxels on explicit terrain refresh, including cells
+      // previously skipped because the elevation sampler had no data.
+      const indexGrid=(packed:Int32Array,classes:Uint8Array|undefined,floor:number)=>{
+        this.cancelIndex?.();
+        this.grid=undefined;
+        this.partial=false;
         const grid:Grid=new Map();
         let i=0,id:ReturnType<typeof setTimeout>;
         const batch=()=>{
@@ -159,19 +230,28 @@ export class ObstacleAnalysis {
             }
           }while(i<packed.length && performance.now()<deadline);
           if(i<packed.length)id=setTimeout(batch,0);
-          else {this.packed=packed;this.grid=grid;this.floor=data.floor??input.floor;this.notify();}
+          else {this.sampleClasses=classes;this.packed=packed;this.grid=grid;this.floor=floor;this.notify();}
         };
         this.cancelIndex=()=>clearTimeout(id);
-        id=setTimeout(batch,0);
-      });
+        if(packed.length<=1024 && !changed)batch();
+        else id=setTimeout(batch,0);
+      };
+      if(changed){
+        this.dispose();this.baseline=saved;this.rows=rows;this.worker=worker;this.frame=frame;
+        if(worker)this.unsubscribe=worker.subscribe(rows,undefined,data=>{
+          if(data.voxels)indexGrid(data.voxels,data.classIds,data.floor??input.floor);
+        });
+      }else if(this.packed && (this.partial || view.map?.ground?.layers?.length!==0)){
+        indexGrid(this.packed,this.sampleClasses,this.floor);
+      }
     }
     const target=model?.targets.length;
     const failed=worker?.failed?.(rows);
-    const key=[input.radius,failed,view,view.map,model,model?.observer,target,shed,this.grid,this.enabled,this.objects,input.floor,input.east,input.north,input.offset,this.inspect,...sceneKey.slice(4,8),view.map?.ground?.layers?.length,...layers];
+    const key=[input.radius,failed,view,view.map,model,model?.observer,target,shed,this.grid,this.enabled,this.objects,input.floor,input.east,input.north,input.offset,this.inspect,input.targetHeight,input.bridgeTrees,...sceneKey.slice(4,8),view.map?.ground?.layers?.length,...layers];
     if(key.length===this.previous.length && key.every((v,i)=>v===this.previous[i]))return;
     const preparing=this.previous[6]===shed && this.previous[0]===input.radius && !this.previous[7] && this.grid;
     const started=preparing && this.progress?this.progress.started:performance.now();
-    this.progress=undefined;this.visiblePercent=undefined;this.buildingPercent=0;this.groundCoverage=undefined;this.previous=key;this.release?.();this.release=undefined;
+    this.progress=undefined;this.visibleGapPercent=undefined;this.visiblePercent=undefined;this.buildingPercent=0;this.groundCoverage=undefined;this.previous=key;this.release?.();this.release=undefined;
     if(shed){
       this.progress={started,first:0,latest:0,done:0,total:0};
       this.message='Sampling ground visibility…';
@@ -183,7 +263,7 @@ export class ObstacleAnalysis {
     const cleanup:Array<()=>void>=[];
     this.release=()=>{disposed=true;for(const stop of cleanup.reverse())try{stop();}catch{/* SDK view destroyed */}};
     const grid=this.enabled?this.grid:undefined,objects=this.objects;
-    this.load().then(async ([Layer,Graphic,Point,reactive])=>{
+    this.load().then(async ([Layer,Graphic,Point,reactive,Mesh])=>{
       if(disposed)return;
       const map=view.map;
       if(!map)return;
@@ -284,10 +364,11 @@ export class ObstacleAnalysis {
             outline:{color:'#ffffff',width:size===11?2:1}}}));
         }
         const start=voxel(a),angle=Math.PI/180;
-        const flatZ=input.floor-this.floor-input.offset+.12;
+        const height=input.targetHeight??.12,bridge=!!input.bridgeTrees;
+        const flatZ=input.floor-this.floor-input.offset+height;
         const mask=grid && map.ground?.layers?.length===0 && Math.abs(start[2]-flatZ)<12 ? new Uint8Array(radius+3):undefined;
         const packed=this.packed;
-        const columns=packed && mask?flatColumns(start,flatZ,radius):undefined;
+        const columns=packed && mask && !bridge?flatColumns(start,flatZ,radius):undefined;
         const cells=new Uint8Array(360*radius/2); // 0 unknown, 1 visible, 2 blind
         let j=0,frame=0,cursor=0;
         cleanup.push(()=>cancelAnimationFrame(frame));
@@ -298,6 +379,42 @@ export class ObstacleAnalysis {
         const perimeter=Array.from({length:181},(_,i)=>position(i*2*angle,radius));
         layer.add(new Graphic({geometry:{type:'polyline',paths:[perimeter],spatialReference:sr},
           symbol:{type:'simple-line',style:'dash',width:2,color:'#007fba'}}));
+        // Keep the guide separate from the heavy terrain calculation.
+        let guide:__esri.Graphic|undefined,ready=false;
+        const weights=new Float64Array(360*4);
+        // Horizontal sample presence only. A sample does not certify a clear ray.
+        const classes=grid?this.sampleClasses:undefined;
+        const samples=classes?.length===rows.length?new Uint8Array(radius*radius):undefined;
+        const gaps=samples?new Float64Array(360):undefined;
+        let row=0;
+        const tile=(x:number,y:number)=>Math.floor((x+radius)/2)+radius*Math.floor((y+radius)/2);
+        this.paintSector=(heading,half)=>{
+          this.sector=undefined;
+          if(heading==null || half==null){
+            if(guide)guide.visible=false;
+          }else{
+            const n=Math.ceil(2*half/3);
+            const path=[position(0,0)];
+            for(let i=0;i<=n;i++)path.push(position((heading-half+2*half*i/n)*angle,radius));
+            path.push(path[0]);
+            const direction=heading*angle;
+            const wing=Math.min(6,half*.65)*angle;
+            const arrow=[position(direction-wing,radius*.385),position(direction,radius*.46),
+              position(direction+wing,radius*.385)];
+            const geometry={type:'polyline' as const,paths:[path,arrow,[position(direction,radius*.04),arrow[1]]],spatialReference:sr};
+            if(!guide){
+              guide=new Graphic({geometry,symbol:{type:'simple-line',width:3,color:[225,128,0,1]}});
+              layer.add(guide);
+            }else{
+              guide.set('geometry',geometry);
+              guide.visible=true;
+            }
+            if(ready)this.sector=sectorShares(weights,heading,half,gaps);
+          }
+          this.onSector?.(this.sector);
+        };
+        cleanup.push(()=>{this.paintSector=undefined;this.sector=undefined;this.onSector?.();});
+        this.paintSector(this.heading,this.half);
         const work=this.progress!;
         const batch=(done:number,total:number)=>{
           if(disposed || this.progress!==work)return;
@@ -309,30 +426,42 @@ export class ObstacleAnalysis {
         const heights=saved?.heights.slice()??new Float64Array(360*121).fill(NaN);
         const buildings=saved?.buildings??await buildingGrid(view,obs,scale,abort.signal);
         if(disposed)return;
-        // Draw the actual one-metre mask, including any holes, over the roofs.
         if(this.inspect){
-          for(const kind of [1,2]){
-            const rings:number[][][]=[];
-            for(let y=-radius;y<=radius;y++){
-              const edge=Math.floor(Math.sqrt(radius*radius-y*y));
-              for(let x=-edge;x<=edge;){
-                const i=x+120+241*(y+120);
-                if(buildings.kind[i]!==kind){x++;continue;}
-                const start=x;
-                let top=-Infinity;
-                while(x<=edge && buildings.kind[x+120+241*(y+120)]===kind){
-                  const ground=input.ground(obs.longitude!+x/scale,obs.latitude!+y/111320);
-                  if(ground!=null)top=Math.max(top,ground+buildings.grid[x+120+241*(y+120)]);
-                  x++;
-                }
-                if(!Number.isFinite(top))continue;
-                const point=(east:number,north:number)=>[obs.longitude!+east/scale,obs.latitude!+north/111320,top+.5];
-                const l=start-.5,h=x-.5;
-                rings.push([point(l,y-.5),point(l,y+.5),point(h,y+.5),point(h,y-.5),point(l,y-.5)]);
+          // Highlight whole source features only when their sampled cells
+          // intersect this radius. Keep the cached analysis grid immutable.
+          const groups=new Map<HighlightSource,Set<number>>();
+          const kinds=buildings.kind.slice();
+          for(let i=0;i<kinds.length;i++){
+            const owner=buildings.owners[i];
+            if(!owner || (i%241-120)**2+(Math.floor(i/241)-120)**2>radius*radius)continue;
+            const {source,id}=buildings.features[owner-1];
+            if(!source.highlight)continue;
+            const ids=groups.get(source)??new Set<number>();
+            ids.add(id);groups.set(source,ids);
+          }
+          const style=groups.size?inspectionStyle(view,cleanup):undefined;
+          for(const [source,ids] of groups){
+            try{
+              let handle;
+              try{handle=source.highlight?.([...ids],style);}
+              catch(error){
+                if(!style)throw error;
+                handle=source.highlight?.([...ids]);
               }
-            }
-            if(rings.length)beacon.add(new Graphic({geometry:{type:'polygon',hasZ:true,rings,spatialReference:sr},
-              symbol:{type:'simple-fill',color:kind===1?[251,154,26,.7]:[126,80,235,.7],outline:null}}));
+              if(!handle?.remove)groups.delete(source);
+              else cleanup.push(()=>handle.remove());
+            }catch{groups.delete(source);}
+          }
+          for(let i=0;i<kinds.length;i++){
+            const feature=buildings.features[buildings.owners[i]-1];
+            if(feature && groups.get(feature.source)?.has(feature.id))kinds[i]=0;
+          }
+          for(const {kind,position,faces} of buildingShells({...buildings,kind:kinds},radius,obs.longitude!,obs.latitude!,scale,input.ground)){
+            const geometry=new Mesh({spatialReference:sr,vertexAttributes:{position:new Float64Array(position)},
+              components:[{faces:new Uint32Array(faces),shading:'flat'}]});
+            beacon.add(new Graphic({geometry,symbol:{type:'mesh-3d',symbolLayers:[
+              {type:'fill',material:{color:kind===1?[251,154,26,.34]:[153,115,232,.32]}}
+            ]}}));
           }
         }
         work.total=360;
@@ -346,13 +475,14 @@ export class ObstacleAnalysis {
             for(let r=1;r<=radius+1;r+=2){
               let code=-1;
               if(r<=radius){
-                const state=cells[(k*radius+r-1)/2];
+                const cell=cells[(k*radius+r-1)/2],state=cell&3;
+                weights[4*k+(state===0?3:state-1)]+=r;
                 if(state===3)interior+=r;
                 else if(state!==0){
                   const blocked=state===2;
                   // Annular area is proportional to the cell's midpoint radius.
                   known+=r;if(blocked)blind+=r;
-                  code=(blocked?10:0)+Math.min(7,Math.floor(Math.max(0,r/radius-.8)*40));
+                  code=((cell&8)?40:(cell&4)?20:0)+(blocked?10:0)+Math.min(7,Math.floor(Math.max(0,r/radius-.8)*40));
                 }
               }
               if(code===last)continue;
@@ -375,13 +505,33 @@ export class ObstacleAnalysis {
               (this.enabled?'Refresh after buildings load.':'Enable SfM or refresh after buildings load.'));
             return;
           }
+          // One graphic per style and fade band. Switching views only swaps symbols.
+          const fills=new Map<number,__esri.Graphic>();
+          const symbol=(code:number,coverage:boolean)=>{
+            const fade=1-(code%10)/8,missing=code>=20,blocked=code%20>=10;
+            const color=blocked && !coverage?[224,62,79,.32*fade]:
+              missing && !coverage && code>=40?[76,143,147,.11*fade]:
+              missing?[94,121,151,(coverage ? .28 : .11)*fade]:
+              coverage?[0,149,136,.36*fade]:[16,184,137,.16*fade];
+            return {type:'simple-fill' as const,color,outline:null};
+          };
+          if(!samples)this.coverageMode=false;
           for(const [code,rings] of buckets){
-            const fade=1-(code%10)/8;
-            const color=code>=10?[224,62,79,.32*fade]:[16,184,137,.12*fade];
-            layer.add(new Graphic({geometry:{type:'polygon',rings,spatialReference:sr},
-              symbol:{type:'simple-fill',color,outline:null}}));
+            const graphic=new Graphic({geometry:{type:'polygon',rings,spatialReference:sr},
+              symbol:symbol(code,this.coverageMode)});
+            layer.add(graphic);
+            fills.set(code,graphic);
+          }
+          if(samples && fills.size){
+            this.repaintGround=coverage=>{
+              for(const [code,graphic] of fills)graphic.set('symbol',symbol(code,coverage));
+            };
+            cleanup.push(()=>{this.repaintGround=undefined;});
           }
           const full=360*(radius/2)**2;
+          if(gaps && known>blind)this.visibleGapPercent=100*gaps.reduce((sum,v)=>sum+v,0)/(known-blind);
+          ready=true;
+          this.paintSector?.(this.heading,this.half);
           this.buildingPercent=100*interior/full;
           this.groundCoverage=100*(known+interior)/full;
           this.visiblePercent=known?100*(known-blind)/full:undefined;
@@ -396,6 +546,17 @@ export class ObstacleAnalysis {
         const sample=()=>{
           if(disposed)return;
           const deadline=performance.now()+3;
+          if(samples && classes){
+            while(row<rows.length){
+              const end=Math.min(row+4096,rows.length);
+              for(;row<end;row++){
+                if(classes[row]===255)continue;
+                const p=rows[row],x=(p.lon-origin.lon)*scale-a[0],y=(p.lat-origin.lat)*111320-a[1];
+                if(Math.abs(x)<radius && Math.abs(y)<radius)samples[tile(x,y)]=1;
+              }
+              if(performance.now()>=deadline){frame=requestAnimationFrame(sample);return;}
+            }
+          }
           if(columns && packed){
             while(cursor<packed.length){
               const end=Math.min(cursor+8192,packed.length);
@@ -406,7 +567,7 @@ export class ObstacleAnalysis {
           }
           do{
             const theta=j*angle,dx=Math.cos(theta),dy=Math.sin(theta);
-            if(mask && grid)groundRay(grid,start,dx,dy,flatZ,radius,objects,mask,columns);
+            if(mask && grid)groundRay(grid,start,dx,dy,flatZ,radius,objects,mask,columns,bridge);
             let horizon=-Infinity;
             for(let r=0;r<=radius;r++){
               const x=a[0]+r*dx,y=a[1]+r*dy;
@@ -419,10 +580,19 @@ export class ObstacleAnalysis {
               const roof=buildings.grid[Math.round(r*dx)+120+241*(Math.round(r*dy)+120)];
               // Compare the target with earlier terrain only, then extend the horizon.
               if(r%2){
-                const target=z+.12;
+                const target=z+height;
                 const blocked=(target-a[2])/r<=horizon ||
-                  (mask?mask[r]:grid && firstObstacle(grid,start,voxel([x,y,target]),objects));
-                cells[(j*radius+r-1)/2]=roof>0?3:blocked?2:1;
+                  (mask?mask[r]:grid && firstObstacle(grid,start,voxel([x,y,target]),objects,bridge));
+                const index=samples?tile(r*dx,r*dy):0;
+                const missing=samples && !samples[index];
+                // Tint only the gap side of the boundary. Never interpolate visibility.
+                const edge=missing && !blocked && samples && (
+                  samples[index-radius] || samples[index+radius] ||
+                  (index%radius>0 && samples[index-1]) ||
+                  (index%radius<radius-1 && samples[index+1]));
+                if(gaps && missing && !blocked && !(roof>0))gaps[j]+=r;
+                // Low two bits hold visibility. Bit 2 marks a gap, bit 3 its display edge.
+                cells[(j*radius+r-1)/2]=roof>0?3:(blocked?2:1)|(missing?4:0)|(edge?8:0);
               }
               horizon=Math.max(horizon,(z+roof-a[2])/r);
             }
@@ -443,9 +613,48 @@ export class ObstacleAnalysis {
 
 // Optional extruded footprints. Query the full supported range once per observer.
 // Only explicit metric heights above ground are safe to interpret here.
-type Buildings={grid:Float32Array;kind:Uint8Array;meshes:number;boxes:number;count:number;partial:boolean};
+// One exterior shell per material. Merge planar runs and expose only
+// the part of each wall above its neighbour, including courtyard walls.
+export function buildingShells(data:Pick<Buildings,'grid'|'kind'|'roof'>,radius:number,lon:number,lat:number,scale:number,ground:Input['ground']){
+  const shells=[1,2].map(kind=>({kind,position:[] as number[],faces:[] as number[]}));
+  const width=243,top=new Float64Array(width*width).fill(NaN),base=top.slice();
+  const kind=new Uint8Array(top.length);
+  for(let y=-radius;y<=radius;y++)for(let x=-radius;x<=radius;x++){
+    const i=x+120+241*(y+120),j=x+121+width*(y+121);
+    if(!data.kind[i] || x*x+y*y>radius*radius)continue;
+    const z=ground(lon+x/scale,lat+y/111320);
+    if(z==null || !Number.isFinite(z))continue;
+    const roof=data.roof[i];
+    const h=Number.isFinite(roof)?roof:z+data.grid[i];
+    if(!(h>z && Number.isFinite(h)))continue;
+    kind[j]=data.kind[i];base[j]=z;top[j]=h+.03;
+  }
+  function quad(k:number,vertices:number[][]){
+    const {position,faces}=shells[k-1],i=position.length/3;
+    for(const [x,y,z] of vertices)position.push(lon+x/scale,lat+y/111320,z);
+    faces.push(i,i+1,i+2,i,i+2,i+3);
+  }
+  for(let y=-radius;y<=radius;y++)for(let x=-radius;x<=radius;x++){
+    const j=x+121+width*(y+121),k=kind[j],h=top[j];
+    if(!k)continue;
+    const l=x-.5,r=x+.5,b=y-.5,t=y+.5;
+    if(kind[j-1]!==k || top[j-1]!==h){
+      let end=j+1;
+      while(kind[end]===k && top[end]===h)end++;
+      const right=l+end-j;
+      quad(k,[[l,b,h],[right,b,h],[right,t,h],[l,t,h]]);
+    }
+    for(const [offset,x1,y1,x2,y2] of [[-width,l,b,r,b],[1,r,b,r,t],[width,r,t,l,t],[-1,l,t,l,b]]){
+      const low=kind[j+offset]?Math.max(base[j],top[j+offset]):base[j];
+      if(h>low)quad(k,[[x1,y1,low],[x2,y2,low],[x2,y2,h],[x1,y1,h]]);
+    }
+  }
+  return shells.filter(s=>s.faces.length);
+}
+type HighlightSource={highlight?:(ids:number[],options?:{name:string})=>{remove:()=>void}};
+type Buildings={owners:Uint16Array;features:{source:HighlightSource;id:number}[];roof:Float64Array;grid:Float32Array;kind:Uint8Array;meshes:number;boxes:number;count:number;partial:boolean};
 async function buildingGrid(view:__esri.SceneView,obs:__esri.Point,scale:number,signal:AbortSignal){
-  const result:Buildings={grid:new Float32Array(241*241),kind:new Uint8Array(241*241),meshes:0,boxes:0,count:0,partial:false};
+  const result:Buildings={owners:new Uint16Array(241*241),features:[],roof:new Float64Array(241*241).fill(NaN),grid:new Float32Array(241*241),kind:new Uint8Array(241*241),meshes:0,boxes:0,count:0,partial:false};
   const lon=obs.longitude!,lat=obs.latitude!;
   const layers=view.map?.allLayers?.toArray()??[];
   const controller=new AbortController();
@@ -457,7 +666,7 @@ async function buildingGrid(view:__esri.SceneView,obs:__esri.Point,scale:number,
   const boxes:{left:number;right:number;bottom:number;top:number;height:number}[]=[];
   // Loaded I3S objects expose indexed or unindexed georeferenced triangles.
   // Project their upper envelope instead of extruding the object's entire extent.
-  const projectMesh=async(mesh:__esri.Mesh)=>{
+  const projectMesh=async(mesh:__esri.Mesh,owner:number,absoluteOffset?:number)=>{
     if(mesh?.type!=='mesh')return false;
     await mesh.load({signal:controller.signal});
     const sr=mesh.spatialReference,p=mesh.vertexAttributes.position;
@@ -490,6 +699,10 @@ async function buildingGrid(view:__esri.SceneView,obs:__esri.Point,scale:number,
             const z=(1-u-v)*local[a+2]+u*local[b+2]+v*local[c+2]-base;
             if(!(z>.1 && z<1500))continue;
             const index=x+120+241*(y+120);
+            if(z>=result.grid[index]){
+              result.owners[index]=owner;
+              result.roof[index]=absoluteOffset==null?NaN:z+base+absoluteOffset;
+            }
             result.grid[index]=Math.max(result.grid[index],z);
             result.kind[index]=2;
             used=true;
@@ -502,6 +715,9 @@ async function buildingGrid(view:__esri.SceneView,obs:__esri.Point,scale:number,
   // LayerView queries use loaded objects. A union extent would fill streets
   // between separate buildings, so request each object's bounds independently.
   const readScene=async(item:__esri.Layer)=>{
+    const elevation=(item as __esri.SceneLayer).elevationInfo;
+    const absoluteOffset=elevation?.mode==='absolute-height' && (!elevation.unit || elevation.unit==='meters' || !elevation.offset)
+      ? elevation.offset??0 : undefined;
     const lv=view.allLayerViews?.find(v=>v.layer===item);
     if(!lv || lv.suspended || !lv.visible){result.partial=true;return;}
     const sources=item.type==='building-scene'?
@@ -527,7 +743,8 @@ async function buildingGrid(view:__esri.SceneView,obs:__esri.Point,scale:number,
             try{
               one.returnGeometry=true;
               const data=await source.queryFeatures(one,options);
-              if(data.features.length===1 && await projectMesh(data.features[0].geometry as __esri.Mesh)){
+              const owner=result.features.push({source:source as unknown as HighlightSource,id});
+              if(data.features.length===1 && await projectMesh(data.features[0].geometry as __esri.Mesh,owner,absoluteOffset)){
                 result.meshes++;
                 continue;
               }
@@ -594,6 +811,7 @@ async function buildingGrid(view:__esri.SceneView,obs:__esri.Point,scale:number,
             for(let i=1;i<crossings.length;i+=2){
               for(let x=Math.max(-120,Math.ceil(crossings[i-1]));x<=120 && x<crossings[i];x++){
                 const index=x+120+241*(y+120);
+                if(height>result.grid[index]){result.roof[index]=NaN;result.owners[index]=0;}
                 result.grid[index]=Math.max(result.grid[index],height);
                 result.kind[index]=2;
               }

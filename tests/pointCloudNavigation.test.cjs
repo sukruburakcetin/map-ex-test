@@ -54,7 +54,9 @@ test('point cloud navigation shares rendering, focus and slicing state and relea
     function change(patch){
       display={...display,...patch};
       root.render(h(InfoBox,{
-        obstacles:{progress:display.work,radius:display.radius??80,setRadius:radius=>change({radius}),groundCoverage:display.work?undefined:display.empty?0:80,percent:display.work||display.empty?undefined:54,buildingPercent:6,inspect:display.inspect,toggleInspect:()=>change({inspect:!display.inspect}),retry:()=>{},message:display.empty?"Insufficient obstacle data.":"",enabled:true,objects:false,toggle:flag=>transitions.push(flag)},
+        obstacles:{observerAtCurrentImage:display.origin==="current",coverageMode:display.coverage,setCoverageMode:coverage=>change({coverage}),visibleGapPercent:29.3,sectorRef:paint=>paint?.([13,67.8,19.2,0,75]),showObserverLabel:!display.hidePinLabel,toggleObserverLabel:()=>change({hidePinLabel:!display.hidePinLabel}),target:display.target??'ground',setTarget:target=>change({target}),customHeight:2,
+          showSector:!display.hideSector,toggleSector:()=>change({hideSector:!display.hideSector}),
+          bridgeTrees:display.bridge,toggleTrees:()=>change({bridge:!display.bridge}),progress:display.work,radius:display.radius??80,setRadius:radius=>change({radius}),groundCoverage:display.work?undefined:display.empty?0:80,percent:display.work||display.empty?undefined:54,buildingPercent:6,inspect:display.inspect,toggleInspect:()=>change({inspect:!display.inspect}),retry:()=>{},message:display.empty?"Insufficient obstacle data.":"Terrain + point cloud",enabled:true,objects:false,toggle:flag=>transitions.push(flag)},
         ref,tomography,isLassoMode:display.lasso,outlineMode:display.outline,
         onOutlineMode:outline=>change({outline}),onToggleLassoMode:()=>change({lasso:false}),
         lassoSelectionCount:display.count,isViewshedMode:display.viewshed,
@@ -63,9 +65,9 @@ test('point cloud navigation shares rendering, focus and slicing state and relea
         onToggleSightMode:()=>transitions.push('sight'),
         cloudGpu:true,cloudDisplay:display,changeCloudDisplay:change,
         enableLiveFocus:()=>change({liveFocus:true}),onFocusPointCloudScene(){},
-        cloudArea:{mode:'radius',radius:50,guides:true},onCloudAreaChange(){},
+        cloudArea:{mode:display.extent??'radius',radius:50,guides:true},onCloudAreaChange(){},
         onToggleCloudGround:()=>change({nearGround:!display.nearGround}),pointCloudGroundMode:false,
-        pointCloudVisible:true,pointCloudSummary:'loaded',pointCloudScope:'capture',
+        pointCloudVisible:true,pointCloudSummary:'loaded',pointCloudScope:display.scope??'capture',
         pointCloudCatalog:{entries:[{key:'a',status:'loaded'}]},onMaxCoverage(){},
         imageId:'1',sequenceImages:[{id:'1',captured_at:Date.UTC(2015,4,1)}]
       }));
@@ -102,16 +104,66 @@ test('point cloud navigation shares rendering, focus and slicing state and relea
     assert.equal(q('[aria-label="Radius"] [aria-pressed=true]').textContent,'80 m')
     click('[aria-label="Radius"] button')
     assert.equal(display.radius,50)
+    click('[aria-label="Visibility target"] button:nth-child(2)')
+    assert.equal(display.target,'eye')
+    assert(document.body.textContent.includes('1.5 m above ground'))
+    click('[aria-label="Visibility target"] button:nth-child(3)')
+    assert.equal(q('input[max="10"]').value,'2')
+    assert.equal(document.querySelectorAll('[data-share]').length,8)
+    assert(document.body.textContent.includes('Buildings 19.2%'))
+    assert.deepEqual([...document.querySelectorAll('[data-sfm-gap]')].map(n=>n.textContent),['70.7%','25%'])
+    assert(document.body.textContent.includes('No SfM samples'))
+    click('.mx-sfm-legend button')
+    assert(q('.mx-sfm-legend .mx-inline-note').textContent.includes('Unrecorded obstacles'))
+    assert.equal(q('.mx-sfm-legend > span').style.width,'9px')
+    click('.mx-sfm-legend button')
+    assert(!document.querySelector('.mx-sfm-legend .mx-inline-note'))
+    assert.deepEqual([...document.querySelectorAll('[aria-label="Limited sample coverage"]')].map(n=>n.hidden),[true,false])
+    click('[aria-label="Ground overlay"] button:last-child')
+    assert(!document.body.textContent.includes('No SfM samples'))
+    assert.equal(q('[aria-label="Ground overlay"] button:last-child').getAttribute('aria-pressed'),'true')
+    assert(document.body.textContent.includes('including blocked areas'))
+    click('[aria-label="Ground overlay"] button:first-child')
+    assert.equal(display.coverage,false)
+    assert(q('[aria-label="360° visibility"]'))
+    for(const origin of ['manual','current','previous','current']){
+      sync(()=>change({origin}))
+      const current=origin==='current'
+      assert.equal(!!document.querySelector('[aria-label="Camera field of view"]'),current)
+      assert.equal(!!document.querySelector('[aria-label="Viewing direction"]'),!current)
+      assert(document.body.textContent.includes(current?'Show camera FOV':'Show viewing direction'))
+      assert.equal(document.querySelectorAll('[data-share]').length,8)
+    }
+    assert(document.body.textContent.includes('Click another point to move the observer.'))
+    for(const value of document.querySelectorAll('[data-value]')) assert.equal(value.style.whiteSpace,'nowrap')
+    for(const label of ['Vegetation · Standard','Show camera FOV · On'])
+      sync(()=>[...document.querySelectorAll('button')].find(b=>b.textContent===label).click())
+    assert(display.bridge && display.hideSector)
     assert(document.body.textContent.includes('Visible 54%') && document.body.textContent.includes('Blocked 20%'))
     assert(document.body.textContent.includes("Unknown 20%"))
-    assert(document.body.textContent.includes('Building area 6%'))
-    const inspect=()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Inspect building geometry')
+    assert(document.body.textContent.includes('Buildings 6%'))
+    const settings=q('.mx-visibility-settings'),results=q('.mx-visibility-results')
+    assert(settings.open && results.open)
+    assert(settings.querySelector('[aria-label="Radius"]'))
+    assert(results.textContent.includes('Show camera FOV'))
+    sync(()=>settings.querySelector('summary').click())
+    assert(!settings.open && results.open)
+    sync(()=>settings.querySelector('summary').click())
+    const diagnostic=q('.mx-viewshed-diagnostics')
+    assert.equal(diagnostic.open,false)
+    sync(()=>diagnostic.querySelector('summary').click())
+    assert(diagnostic.open)
+    sync(()=>[...diagnostic.querySelectorAll('button')].find(b=>b.textContent.includes('Photo observer label')).click())
+    assert(display.hidePinLabel)
+    assert(diagnostic.textContent.includes('Analysis data sources'))
+    assert(diagnostic.textContent.includes('Terrain + point cloud'))
+    const inspect=()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Show analyzed buildings')
     sync(()=>inspect().click())
     assert.equal(inspect().getAttribute('aria-pressed'),'true')
     assert(document.body.textContent.includes('Orange shows approximate bounds'))
     sync(()=>inspect().click())
     sync(()=>change({empty:true}))
-    assert(!document.body.textContent.includes('Visibility estimate for the full circle'))
+    assert(!document.body.textContent.includes('360° visibility'))
     assert(document.body.textContent.includes('Insufficient obstacle data.'))
     assert(document.body.textContent.includes('Refresh terrain and buildings'))
     sync(()=>change({empty:false}))
@@ -128,6 +180,7 @@ test('point cloud navigation shares rendering, focus and slicing state and relea
     assert.deepEqual(transitions.splice(-2),[false,true]);
     sync(()=>change({viewshed:false}));
     page('cloud-area');
+    assert.equal(q('.mx-area-coverage-link').style.paddingBlockStart,'10px');
     assert(q('.mx-guides').checked);
     click('.mly-cloud-shortcut-switch');
     assert(display.nearGround);
@@ -140,6 +193,20 @@ test('point cloud navigation shares rendering, focus and slicing state and relea
     click('[aria-label="cloudLoadedOnly"]');
     assert(!q('.mx-inline-note'));
     assert(document.body.textContent.includes('Spatial extent'));
+    assert(document.body.textContent.includes('Corridor'));
+    assert(!document.body.textContent.includes('cloudLoadArea'));
+    click('[data-task-page="cloud-coverage"]');
+    assert(q('.mx-coverage-tiers'));
+    assert(document.body.textContent.includes('Data Coverage'));
+    assert(document.body.textContent.includes('1 loaded · 1 discovered'));
+    win.HTMLElement.prototype.scrollIntoView=()=>{};
+    click('.mx-back');
+    assert.equal(ref.current.state.page,'cloud-area');
+    assert.equal(document.activeElement.dataset.taskPage,'cloud-coverage');
+    page('cloud');
+    click('[data-task-page="cloud-coverage"]');
+    click('.mx-back');
+    assert.equal(ref.current.state.page,'cloud');
     page('cloud-settings');
     assert(document.body.textContent.includes('Near-ground view'));
     page('cloud-focus');
@@ -147,6 +214,16 @@ test('point cloud navigation shares rendering, focus and slicing state and relea
     page('cloud-coverage');
     assert(q('.mx-tier[aria-pressed=true]').textContent.includes('cloudCurrent'));
     assert.equal(document.querySelectorAll('.mx-coverage-tiers .mx-help-row .mx-tier').length,4);
+    sync(()=>change({scope:'area',extent:'all'}))
+    assert.equal(document.querySelectorAll('.mx-tier[aria-pressed=true]').length,1)
+    assert(q('.mx-tier[aria-pressed=true]').textContent.includes('cloudArea'))
+    assert(!q('[data-max-coverage]').hasAttribute('aria-pressed'))
+    assert(q('[data-max-coverage]').disabled)
+    assert(q('[data-max-coverage]').textContent.includes('Already at max'))
+    sync(()=>change({extent:'radius'}))
+    assert(!q('[data-max-coverage]').disabled)
+    assert(q('[data-max-coverage]').textContent.includes('Remove crop'))
+    sync(()=>change({scope:'capture'}))
     page('cloud-display');
     assert(q('[aria-label="Replay scan"]'));
     sync(()=>change({enhancedMode:0}));

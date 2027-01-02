@@ -67,3 +67,103 @@ test('batched state preserves synchronous retention, map/viewer and old-state re
 test('progress text/duration/owner match for manual and automatic loads',()=>{for(const automatic of [false,true])compare(h=>{h.session.automatic=automatic;h.w.showPointCloudProgress('700 / 10000',h.session);assert.equal(h.trace[0][2],15000);assert.equal(h.trace[0][3],'point-cloud-progress')})});
 test('compact success shows visible and total counts for 3000ms',()=>{for(const count of [1,2])for(const duplicates of [0,4])compare(h=>{h.result.clusterCount=count;h.result.duplicatesRemoved=duplicates;h.apply();assert(h.trace.some(x=>x[0]==='toast'))})});
 test('empty/frozen source retains original floor behavior and never mutates point order',()=>{for(const empty of [false,true])compare(h=>{if(empty)h.result.points=[];const points=h.result.points;const before=structuredClone(points);points.forEach(Object.freeze);Object.freeze(points);h.apply();assert.deepEqual(points,before);if(empty)assert.equal(h.w._baseAlt,undefined)})});
+
+function autoFrame(){
+ const h=setup('working')
+ h.w.state.cloudDisplay={enhancedMode:1}
+ h.w.state.pointCloudFollowImages=true
+ h.session.automatic=true
+ h.result.mapImageLocation={lon:0,lat:0}
+ return h
+}
+const patchAt=(x,z,n)=>Array.from({length:n},(_,i)=>point(x,i%4,z))
+test('Auto rejects a low tail as ground and keeps a nearby same-cluster shot on the road',()=>{
+ const h=autoFrame()
+ h.result.points=patchAt(0,17,60)
+ h.apply()
+ const previous=h.w._pointCloudAcquisition.result
+ const next={...previous,imageId:'B',sfmClusterUrl:'cluster?renewed',
+   points:[...patchAt(10,-23,15),...patchAt(10,17.2,85)]}
+ h.w.acceptPointCloudResult(next,{...h.session,imageId:'B',sequenceImages:[{id:'B',...point(10)}]})
+ assert.equal(h.w._baseAlt,17.2)
+ assert.equal(h.w._pointCloudAcquisition.result,next)
+ const other={...next,imageId:'C',sfmClusterUrl:'different',points:patchAt(10,90,60)}
+ h.w.acceptPointCloudResult(other,{...h.session,imageId:'C',sequenceImages:[{id:'C',...point(10)}]})
+ assert.equal(h.w._baseAlt,90)
+})
+test('Auto uses the exact shot and local road instead of distant low elevations',()=>{
+ const h=autoFrame()
+ h.result.captureCenter={match:'id',alt:19}
+ h.result.points=[...patchAt(0,-40,60),...patchAt(9,17,35),...patchAt(80,-80,500)]
+ h.apply()
+ assert.equal(h.w._baseAlt,17)
+ assert.equal(h.w._pointCloudAcquisition.result,h.result)
+})
+test('Auto skips uncertain elevations before replacing the map, photo, camera or selection',()=>{
+ for(const points of [patchAt(0,12,5),[...patchAt(0,-30,60),...patchAt(9,12,500)],
+    [...patchAt(0,-30,10),...patchAt(0,12,90)]]){
+   const h=autoFrame(),old=h.w._pointCloudAcquisition.result
+   h.w._cameraLon=1
+   h.result.points=points
+   h.apply()
+   assert.equal(h.w._pointCloudAcquisition.result,old)
+   assert.equal(h.w._cameraLon,1)
+   assert.deepEqual(h.trace.map(x=>x[0]),['bearing','issue'])
+ }
+})
+test('Legacy keeps the original floor policy during follow',()=>{
+ const h=autoFrame()
+ h.w.state.cloudDisplay.enhancedMode=0
+ h.result.points=[...patchAt(0,17,40),...patchAt(80,-80,500)]
+ h.apply()
+ assert.equal(h.w._baseAlt,-80)
+})
+
+test('manual Max and street keep the current photo floor when extra sources bias the fifth percentile',()=>{
+ for(const scope of ['area','street']){
+  const h=setup('working')
+  h.w.state.cloudDisplay={enhancedMode:1}
+  h.result.scope='capture'
+  h.result.points=patchAt(0,17,70)
+  h.apply()
+  const rows=Array.from({length:29},(_,i)=>patchAt(0,i<3?-24:17.3,30).map(p=>({...p,sourceCluster:i}))).flat()
+  const expanded={...h.result,scope,points:rows,sfmClusterUrl:'cluster?renewed',clusterCount:29}
+  h.w.acceptPointCloudResult(expanded,h.session)
+  assert.equal(h.w._pointCloudAcquisition.result,expanded)
+  assert.equal(h.w._baseAlt,17)
+  assert.equal(rows[0].alt,-24)
+ }
+})
+
+test('direct area uses the capture catalog index even when the first source is lower',()=>{
+ const h=setup('working')
+ h.w.state.cloudDisplay={enhancedMode:1}
+ Object.assign(h.result,{scope:'area',reconstructions:[{relation:'nearby'},{relation:'capture'}],
+   points:[...patchAt(0,-20,40).map(p=>({...p,sourceCluster:0})),...patchAt(0,19,70).map(p=>({...p,sourceCluster:1}))]})
+ h.apply()
+ assert.equal(h.w._baseAlt,19)
+})
+
+test('Max with a detached neighborhood retains current photo before render',()=>{
+ for(const z of [-30,55]){
+  const h=setup('working')
+  h.w.state.cloudDisplay={enhancedMode:1}
+  h.result.scope='capture'
+  h.result.points=patchAt(0,17,60)
+  h.apply()
+  h.trace.length=0
+  h.w.acceptPointCloudResult({...h.result,scope:'area',points:h.result.points.concat(patchAt(80,z,500))},h.session)
+  assert.equal(h.w._pointCloudAcquisition.result,h.result)
+  assert.deepEqual(h.trace.map(x=>x[0]),['issue'])
+ }
+})
+test('only stationary enhanced GPU follow accepts an exact capture over 100k',()=>{
+ for(const scope of ['capture','area','street'])for(const [playing,source,expected] of [[false,'A',true],[true,'A',false],[false,'B',false]]){
+  const h=setup('working')
+  Object.assign(h.w.state,{pointCloudFollowImages:true,cloudGpu:true,cloudDisplay:{enhancedMode:1},imagePlaybackActive:playing})
+  h.session.automatic=true
+  Object.assign(h.result,{scope,sourceImageId:source,points:Array(100001).fill(point())})
+  h.apply()
+  assert.equal(h.trace.some(x=>x[0]==='retain'),expected)
+ }
+})

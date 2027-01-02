@@ -303,12 +303,12 @@ export const PointCloudSightTools: React.FC<PointCloudSightToolsProps> = ({ isSi
             </div>
 ); };
 
-export type PointCloudViewshedToolsProps = Pick<InfoBoxProps, 'isViewshedMode' | 'onToggleViewshedMode' | 'onClearViewshed'> & {children?:React.ReactNode};
+export type PointCloudViewshedToolsProps = Pick<InfoBoxProps, 'isViewshedMode' | 'onToggleViewshedMode' | 'onClearViewshed'> & {placed?:boolean;children?:React.ReactNode};
 
 /** Show viewshed instructions and forward toggle/clear actions; blind-spot calculations stay runtime-owned.
  * InfoBox retains the point-cloud visibility guard. No tool state or event subscriptions are owned here.
  */
-export const PointCloudViewshedTools: React.FC<PointCloudViewshedToolsProps> = ({ isViewshedMode, onToggleViewshedMode, onClearViewshed,children }) => { const { t, locale, owned } = useWidgetLocale(); return (
+export const PointCloudViewshedTools: React.FC<PointCloudViewshedToolsProps> = ({ isViewshedMode, onToggleViewshedMode, onClearViewshed,placed,children }) => { const { t, locale, owned } = useWidgetLocale(); return (
 <div
               className="mly-cloud-tool-card"
               style={cloudViewshedPanelStyle(isViewshedMode)}
@@ -335,7 +335,7 @@ export const PointCloudViewshedTools: React.FC<PointCloudViewshedToolsProps> = (
 
               {isViewshedMode && (
                 <div className="mx-analysis" style={cloudToolHelpStyle}>
-                   <div role="status">{t('uiClickCloudToCalculateBlindSpots')}</div>
+                   <div role="status">{placed ? owned('Click another point to move the observer.') : t('uiClickCloudToCalculateBlindSpots')}</div>
                    {children}
                    <button className="mly-text-action"
                     onClick={onClearViewshed}

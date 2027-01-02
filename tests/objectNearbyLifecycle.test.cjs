@@ -18,3 +18,7 @@ test('a superseded Nearby click cannot rotate the replacement image',async()=>{c
 test('alternate navigation rejects disabled sources before any request starts',async()=>{const member=method('_handleSelectAlternateImage'),Guarded=new Function(compile('class Guarded{'+method('selectedMapFeatureEnabled')+'\n'+member+'};return Guarded;'))(),w=new Guarded();w.state={trafficSignsActive:false,objectsActive:false};w._selectedMapFeatureKind='signs';w.fetchMapillaryJson=()=>assert.fail('disabled source issued a request');await w._handleSelectAlternateImage({id:'A'})});
 
 test('late selected-object responses cannot repopulate UI after its source is disabled',async()=>{const {w}=fixture(),requests=[];w._selectedMapFeature={layer:{id:'signs'},graphic:{attributes:{id:'selected',value:'stop'}}};w._objectDetailsCache=new Map();w.showSelectedObjectPopup=w.updateSelectedObjectPopup=()=>{};w.fetchMapillaryJson=()=>{const task=deferred();requests.push(task);return task.promise};const pending=w.fetchAlternateImages('selected',1,2);assert.equal(requests.length,2);await w.toggleMapillaryTrafficSigns();for(const request of requests)request.resolve({id:'selected',data:[]});await pending;assert.equal(w.state.selectedFeatureMetadata,null);assert.deepEqual(w.state.alternateImages,[]);assert.equal(w.state.nearbyStripOpen,false)});
+test('native asset popups keep associated images without cloud estimates',()=>{
+ assert.match(method('updateSelectedObjectPopup'),/Associated images/)
+ assert.doesNotMatch(source,/addTrafficEstimate|Estimate from point cloud|associatedCamera/)
+})

@@ -19,6 +19,7 @@ type Places = Pick<PlacesCoordinator, 'hit' | 'setHover' | 'setMapHover' | 'hove
 
 /** Live hover-only capabilities; no widget state/props or transport ownership is transferred. */
 export interface MapHoverHost {
+  hoverForms?(x:number,y:number):boolean;
   readonly suppressScenePointer?: boolean;
   readonly suppressMapPointer?: boolean;
   readonly currentView: HoverView | undefined;
@@ -317,6 +318,8 @@ export function createMapHoverHandler(view: HoverView, host: MapHoverHost): (poi
     if (hoverHitTestTimeout) {
       clearTimeout(hoverHitTestTimeout);
     }
+
+    if(host.hoverForms?.(evt.x,evt.y))return;
 
     // Capture exact screen coordinates for the deferred hitTest
     const rect = evt.native?.clientX != null && evt.native?.clientY != null ? undefined : (view.container as HTMLElement)?.getBoundingClientRect();

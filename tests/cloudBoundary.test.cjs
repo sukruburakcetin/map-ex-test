@@ -70,3 +70,35 @@ test('backwards playback predicts earlier frames and drops a prediction on rever
  h.calls[0].finish('I');await flush()
  h.frame('I');await flush();assert.deepEqual(h.commits,[]);assert.equal(h.calls[1].s.imageId,'I')
 })
+test('pausing on a re-anchored capture schedules the actual source even with matching display ID',async()=>{
+ const h=fixture()
+ h.frame('B');await flush()
+ h.owner.retain({imageId:'B',sourceImageId:'A',shots:'BC'})
+ h.a.playing=false;h.owner.settlePlayback()
+ h.calls[0].finish();await flush()
+ const next=[...h.timers].find(([,ms])=>ms===250)
+ assert.ok(next);next[0]();await flush()
+ assert.equal(h.calls[1].s.imageId,'B')
+ h.calls[1].finish();await flush()
+ assert.deepEqual(h.commits,['B'])
+})
+test('follow restores area coverage after stepping or playing an exact preview',async()=>{
+ for(const playing of [false,true]){
+  const h=fixture()
+  h.a.playing=playing
+  h.owner.retain({imageId:'A',scope:'area',shots:''})
+  h.frame('D')
+  await flush()
+  if(playing){
+   h.calls[0].finish()
+   await flush()
+   h.a.playing=false
+   h.owner.settlePlayback()
+  }
+  ;[...h.timers].find(([,ms])=>ms===250)[0]()
+  await flush()
+  assert.equal(h.calls.at(-1).s.scope,'area')
+  h.calls.at(-1).finish()
+  await flush()
+ }
+})

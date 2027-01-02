@@ -146,7 +146,7 @@ import { nativeCoverageStyle, type CoverageQualityBand } from "../features/cover
 import { nativeHighlightIndex, orderCoverageLayers, replaceNativeCoverage } from "../features/coverage/nativeCoverageLayers";
 import { organizationFilterId } from "../utils/organizationFilter";
 import { OrganizationNameLookup } from "../features/coverage/organizationNameLookup";
-import { ChaseCamera, FollowPoses, cameraFrame, alignedView, type LivePose } from '../features/point-cloud/livePhotoFocus';
+import { ChaseCamera, FollowPoses, cameraFrame, sectorHeading, alignedView, type LivePose } from '../features/point-cloud/livePhotoFocus';
 import { followCenter, pointCloudNeighbors, sourceCameraPath, enuToWgs84, discoverPointCloudCatalog, clusterKey, loadPointCloud, PointCloudClusterCache, diffPointCloudFeatures, summarizePointCloud, pointCloudDisplayExpression, buildPointCloudPly, buildPointCloudLas } from "../utils/pointCloudUtils";
 import { PointCloudAdaptiveDisplay } from '../features/point-cloud/PointCloudAdaptiveDisplay';
 import { NativeTileHighlightCache } from "../features/coverage/NativeTileHighlightCache";
@@ -195,6 +195,7 @@ import { ScanReveal, readScanMode, saveScanMode } from '../features/point-cloud/
 import { ObstacleAnalysis } from '../features/point-cloud/obstacleAnalysis';
 import { SemanticController } from '../features/point-cloud/semanticController';
 import {Tomography} from '../features/point-cloud/tomography';
+import { treeDiagnostics,ObjectForms,clipPoint,frameCenter,type MapLabelPoint,type DetectionFrame } from '../features/point-cloud/objectForms';
 import { createEnhancedPass } from '../features/point-cloud/edlPostProcess';
 import { ENABLE_ENHANCED_POINT_CLOUD, CLOUD_DEFAULT, cloudRoles, distanceColor, styledCloudRenderer, pointCloudMapRenderer } from '../features/point-cloud/pointCloudMapPolicy';
 import { LocalNoteCollection } from '../features/field-notes/LocalNoteCollection';
@@ -228,7 +229,7 @@ import { startTrial, trialBuffers, prepareResident } from '../features/point-clo
 import { PointCloudMapLayer } from '../features/point-cloud/PointCloudMapLayer';
 import { PointCloudViewerRenderer } from '../features/point-cloud/PointCloudViewerRenderer';
 import type { PointCloudResult, PointCloudPoint } from "../utils/pointCloudUtils";
-import { decodeAndNormalizeGeometry, getDetectionColor } from "../utils/mapillaryDetections";
+import { decodeVegetationMasks, decodeAndNormalizeGeometry, getDetectionColor } from "../utils/mapillaryDetections";
 import { YEAR_COLOR_PALETTE } from "../utils/mapillaryRenderers";
 import { paintDetectionIcon, detailedDetectionIcon, loadSpriteMetadata, deferredSpriteThumbnails, resolveSpriteSheet, type SpriteThumbnail } from "../utils/spriteUtils";
 import { Viewer, OutlineTag, PolygonGeometry, geodeticToEnu, RenderPass, type ViewerImageEvent } from "mapillary-js";
@@ -1167,11 +1168,128 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     return objectDateNotice(this.state.selectedFeatureMetadata?.lastSeen, this.state.alternateImages);
   }
 
+  // Keep fetched image polygons independent of the visual tag lifecycle.
+  private objectDetections = new Map<string, {viewer:any; rows:any[]; partial?:boolean; frame?:DetectionFrame}>();
+  private pendingObjectImage?:object;
+
+  private rememberObjectDetections(imageId:string, viewer:any, rows:any[], image?:DetectionFrame['image'], partial=false){
+    if(!viewer || viewer!==this.mapillaryViewer)return;
+    const id=String(imageId);
+    if(partial && this.objectDetections.get(id)?.viewer===viewer && !this.objectDetections.get(id)?.partial)return;
+    this.objectDetections.delete(id);
+    this.objectDetections.set(id,{viewer,rows,partial,frame:image && this.objectDetectionFrame(image,rows)});
+    if(this.objectDetections.size>12)this.objectDetections.delete(this.objectDetections.keys().next().value!);
+    if(id===String(this.state.imageId))this.syncObjectDetections();
+  }
+
+  private objectDetectionFrame(image:DetectionFrame['image'],rows:any[]):DetectionFrame{
+    let cached:DetectionFrame['items']|undefined;
+    let masks:number[][][][]|undefined;
+    const vegetation=rows.filter(det=>typeof det?.value==='string' &&
+      /^(nature[ _-]+)?vegetation$/i.test(det.value.trim()));
+    return {image,detectionCount:rows.length,vegetationCount:vegetation.length,get vegetation(){
+      return masks ??= vegetation.flatMap(det=>det.geometry
+        ? decodeVegetationMasks(det.geometry) : []);
+    },get items(){
+      return cached ??= rows.flatMap(det=>{
+        if(typeof det?.value!=='string' || !det.geometry)return [];
+        try{
+          const bounds=detectionThumbnailBounds(decodeAndNormalizeGeometry(det.geometry));
+          return bounds ? [{value:det.value,...bounds}] : [];
+        }catch{return [];}
+      });
+    }};
+  }
+
+  private vegetationRequest?:{id:string;viewer:any;controller:AbortController};
+  private syncVegetationRequest(){
+    const forms=this.objectForms,viewer=this.mapillaryViewer,id=String(this.state.imageId);
+    const entry=this.objectDetections.get(id);
+    const needed=forms?.active && forms.selected && viewer && this.state.imageId &&
+      !this.state.imagePlaybackActive && !this._startupDisposed && (entry?.viewer!==viewer || entry?.partial);
+    const previous=this.vegetationRequest;
+    if(previous && (!needed || previous.id!==id || previous.viewer!==viewer)){
+      previous.controller.abort();
+      this.vegetationRequest=undefined;
+      if(forms)forms.vegetationStatus=undefined;
+    }
+    if(!needed || !forms || this.vegetationRequest || !this.accessToken || this.state.detectionSummary?.loading && this.state.detectionsActive)return;
+    const controller=new AbortController();
+    const request=this.vegetationRequest={id,viewer,controller};
+    forms.vegetationStatus='Loading detections…';
+    const current=()=>this.vegetationRequest===request && !controller.signal.aborted && !this._startupDisposed &&
+      viewer===this.mapillaryViewer && id===String(this.state.imageId) && forms===this.objectForms;
+    const token=this.accessToken;
+    const url=GRAPH_API.BASE+'/'+encodeURIComponent(id)+'/detections?fields=id,value,geometry';
+    // Use only the cursor from Graph, never forward credentials to a paging URL.
+    void this.runSequenceBackground(async signal=>{
+      const rows:any[]=[],seen=new Set<string>();
+      let cursor='';
+      for(let page=0;page<10;page++){
+        const data=await this.fetchMapillaryJson(url+'&limit=500'+(cursor?'&after='+encodeURIComponent(cursor):''),token,signal,'detections');
+        if(!current())return;
+        if(!Array.isArray(data?.data))throw new Error('Missing detection rows');
+        rows.push(...data.data);
+        if(!data.paging?.next)return {data:rows};
+        cursor=data.paging.cursors?.after ?? new URL(data.paging.next).searchParams.get('after');
+        if(!cursor || seen.has(cursor))break;
+        seen.add(cursor);
+      }
+      throw new Error('Incomplete detection pages');
+    },controller.signal)
+      .then(async data=>{
+        if(!current())return;
+        if(!data)return;
+        const image=await viewer.getImage();
+        if(!current())return;
+        if(String(image.id)!==id)throw new Error('Viewer moved');
+        this.rememberObjectDetections(id,viewer,data.data,image);
+      }).catch(()=>{
+        if(!current())return;
+        forms.vegetationStatus='Request failed · reselect to retry';
+        this.objectFormsRevision++;this.forceUpdate();
+      });
+    queueMicrotask(()=>{if(current()){this.objectFormsRevision++;this.forceUpdate();}});
+  }
+
+  private syncObjectDetections(){
+    this.syncVegetationRequest?.();
+    const forms=this.objectForms, viewer=this.mapillaryViewer, id=String(this.state.imageId);
+    const entry=this.objectDetections.get(id);
+    if(!forms || !viewer || !entry || entry.viewer!==viewer){
+      this.pendingObjectImage=undefined;
+      forms?.setDetections(undefined);
+      return;
+    }
+    forms.setDetections(entry.frame);
+    if(entry.frame || !forms.active || !entry.rows.length || this.pendingObjectImage===entry)return;
+    // Alternate capture lookups already fetched the polygons. Read only the viewer's current pose.
+    this.pendingObjectImage=entry;
+    void viewer.getImage().then((image:DetectionFrame["image"] & {id:string})=>{
+      if(this.pendingObjectImage!==entry || this._startupDisposed || viewer!==this.mapillaryViewer ||
+        this.objectDetections.get(id)!==entry || String(this.state.imageId)!==id || String(image.id)!==id)return;
+      entry.frame=this.objectDetectionFrame(image,entry.rows);
+      forms.setDetections(entry.frame);
+    }).catch(()=>{}).finally(()=>{
+      if(this.pendingObjectImage===entry)this.pendingObjectImage=undefined;
+    });
+  }
+
   private async findImageDetection(imageId: string, detectionId: string, signal: AbortSignal): Promise<any | null> {
-    return lookupImageDetection({
-      fetchJson: (url, token, requestSignal) => this.fetchMapillaryJson(url, token, requestSignal, 'background'),
+    const viewer=this.mapillaryViewer;
+    const rows:any[]=[];
+    let partial=false;
+    const result=await lookupImageDetection({
+      fetchJson: async (url, token, requestSignal) => {
+        const page=await this.fetchMapillaryJson(url, token, requestSignal, 'background');
+        partial=!!page?.paging?.next;
+        if(Array.isArray(page?.data))rows.push(...page.data);
+        return page;
+      },
       getToken: () => this.accessToken,
     }, imageId, detectionId, signal);
+    if(!signal.aborted && rows.length)this.rememberObjectDetections(imageId,viewer,rows,undefined,partial);
+    return result;
   }
 
   private async focusSelectedDetection(imageId: string, bounds: { x: number; y: number; width: number; height: number }) {
@@ -1223,6 +1341,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         }
         timeout.throwIfAborted();
         this._mapFeatureTiles.set(key, bytes);
+        this.objectForms?.scheduleLabels?.();
       }
       if (!bytes.byteLength) continue;
       const layer = new VectorTile(new Pbf(new Uint8Array(bytes))).layers[signs ? "traffic_sign" : "point"];
@@ -1279,6 +1398,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           else { if (!response.ok) throw new Error(`Export tile request failed (${response.status}). Try again.`); buffer = await response.arrayBuffer(); }
           if (signal.aborted) throw new DOMException("Export cancelled", "AbortError");
           this._mapFeatureTiles.set(key, buffer);
+          this.objectForms?.scheduleLabels?.();
         } finally { clearTimeout(timeout); signal.removeEventListener("abort", abort); }
       }
       if (!buffer.byteLength) continue;
@@ -1414,6 +1534,73 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   /** Scopes associated-capture navigation separately from feature-detail loading. */
   private _alternateNavigationRequest = 0;
   private _alternateNavigationAbort: AbortController | null = null;
+
+  // The SDK renders its own vector tiles independently of the widget's pick cache.
+  private iconTiles=new TurboTileCache(4*1024*1024);
+  private decodedIcons=new WeakMap<ArrayBuffer,MapLabelPoint[]>();
+  private releaseIconObserver?:()=>void;
+  private observeIconTiles(){
+    void loadArcGISJSAPIModules(['esri/config']).then(([config])=>{
+      const hooks=config?.request?.interceptors;
+      if(!hooks || this._startupDisposed || this.releaseIconObserver)return;
+      const urls=/^https:\/\/tiles\.mapillary\.com\/maps\/vtp\/mly_map_feature_(traffic_sign|point)\/2\/(\d+)\/(\d+)\/(\d+)/;
+      const hook={urls,after:(response:any)=>{
+        const match=urls.exec(response.url);
+        if(!match || !(response.data instanceof ArrayBuffer) || !response.data.byteLength)return;
+        const token=response.requestOptions?.query?.access_token ?? new URL(response.url).searchParams.get('access_token');
+        if(token!==this.accessToken)return;
+        const [,source,z,x,y]=match;
+        // Copy before ArcGIS transfers its buffer to a rendering worker.
+        if(response.data.byteLength>4*1024*1024)return;
+        this.iconTiles.set((source==='point'?'objects':'signs')+':'+z+'/'+x+'/'+y,response.data.slice(0));
+        this.objectForms?.scheduleLabels();
+      }};
+      hooks.push(hook);
+      this.releaseIconObserver=()=>{
+        const i=hooks.indexOf(hook);
+        if(i>=0)hooks.splice(i,1);
+      };
+    }).catch(()=>{}); // Widget tile cache and picked graphics remain available.
+  }
+
+  private *loadedMapLabels():Iterable<MapLabelPoint>{
+    const graphic=this._selectedMapFeature?.graphic;
+    if(typeof graphic?.attributes?.value==="string" && graphic.geometry)
+      yield {lon:graphic.geometry.longitude,lat:graphic.geometry.latitude,value:graphic.attributes.value};
+    const forms=this.objectForms,origin=forms?.rows[0];
+    if(!forms || !origin)return;
+    let radius=0;
+    for(let k=0;k<forms.boxes.length;k+=12){
+      const b=forms.boxes;
+      radius=Math.max(radius,Math.abs(b[k]),Math.abs(b[k+1]),Math.abs(b[k+3]),Math.abs(b[k+4]));
+    }
+    const dy=(radius+5)/111320,dx=dy/Math.cos(origin.lat*Math.PI/180);
+    for(const [key,buffer] of new Map([...this._mapFeatureTiles.snapshot(),...this.iconTiles.snapshot()])){
+      if(!buffer.byteLength)continue;
+      const [kind,address]=key.split(':');
+      const [z,x,y]=address.split('/').map(Number),n=2**z;
+      const latitude=(row:number)=>Math.atan(Math.sinh(Math.PI*(1-2*row/n)))*180/Math.PI;
+      if(x/n*360-180>origin.lon+dx || (x+1)/n*360-180<origin.lon-dx ||
+        latitude(y)<origin.lat-dy || latitude(y+1)>origin.lat+dy)continue;
+      let items=this.decodedIcons.get(buffer);
+      if(!items){
+        items=[];
+        try{
+          const source=new VectorTile(new Pbf(new Uint8Array(buffer))).layers[kind==='signs'?'traffic_sign':'point'];
+          for(let i=0;i<(source?.length??0);i++){
+            const feature=source.feature(i),value=feature.properties.value;
+            if(typeof value!=='string')continue;
+            const p=feature.loadGeometry()?.[0]?.[0],extent=Number(feature.extent)||4096;
+            if(!p)continue;
+            items.push({value,lon:(x+p.x/extent)/n*360-180,
+              lat:latitude(y+p.y/extent)});
+          }
+        }catch{ /* Ignore malformed tiles without affecting other labels. */ }
+        this.decodedIcons.set(buffer,items);
+      }
+      yield* items;
+    }
+  }
 
   private _mapFeatureTiles = new TurboTileCache(4 * 1024 * 1024);
   private readonly _mapFeatureRequests = new SharedTileRequests();
@@ -1874,6 +2061,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
   // Point Cloud Variables
   private _pointCloudCatalogController?: AbortController;
+  private loadingCoverage?:PointCloudScope;
   private pointCloudRequestedScope?: { imageId: string; scope: PointCloudScope };
   private _pointCloudCache = new PointCloudClusterCache();
   /** Bind lazy host adapters once; construction starts no network, timer or SDK work. */
@@ -1919,7 +2107,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     },
     onContext: (imageId, points) => { this._pointCloudSequenceContext = { imageId, points }; },
     onContextError: error => console.warn('[Mapillary cloud] Nearby sequence context unavailable; using known image positions:', error),
-    onStart: () => this.setState({ pointCloudLoading: true, pointCloudAvailable: undefined }),
+    onStart: scope => { this.loadingCoverage=scope; this.setState({ pointCloudLoading: true, pointCloudAvailable: undefined }); },
     onResult: (result, session) => this.acceptPointCloudResult(result, session),
     onProgress: (status, session) => this.showPointCloudProgress(status, session),
     onError: (error, session) => {
@@ -2093,7 +2281,37 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const role=this.cloudSourceLabel(source?.relation);
     const view=this.state.jimuMapView?.view;
     const local=this.state.pointCloudColorMode==='local' ? localGroundModel(result,this._baseAlt)(point) : undefined;
-    return <PointDetailsCard expand={expand} fullscreen={this.state.isFullscreen}
+    const details:Array<[string,string]>=[];
+    if(this.state.cloudDisplay?.enhancedMode){
+      const {r,g,b}=point;
+      if([r,g,b].every(Number.isFinite)){
+        details.push(['Original RGB',[r,g,b].join(', ')],['Excess green',((2*g-r-b)/(r+g+b+1)).toFixed(3)]);
+      }
+      const full=this.semanticController?.cached(result.points);
+      const rows=full?result.points:this._filteredPointCloudPoints;
+      const data=full ?? this.semanticController?.cached(rows);
+      const row=data?rows.indexOf(point):-1;
+      if(data && row>=0){
+        const cls=data.classIds[row],id=data.objectIds?.[row]??0,box=data.objectCatalog,k=(id-1)*12;
+        details.push(['Point class',this._owned(['Unknown','Ground','Buildings','Vegetation','Street Object'][cls]??'Noise')],
+          ['Local height',metres(data.hag[row])]);
+        if(id && box && k+11<box.length && box[k+6]===3){
+          details.push(['Object',this._owned(box[k+7]===1?'Tree':'Probable Tree')],
+            ['Cluster','#'+id+' · '+box[k+8]+' pts']);
+          const score=data.treeScores?.[id-1];
+          if(score)details.push(['Crown score',score+'/100']);
+        }else if(data.objectIds && cls===3){
+          details.push(['Object',this._owned(cls===3 && data.hag[row]<.85?'Below tree height cutoff':'No assigned object')]);
+        }
+        if(data.treeTrace){
+          const report=treeDiagnostics(data.treeTrace,row);
+          if(report.length)details.push(...report);
+          else details.push(['Tree checks',id && box?.[k+7]===2?'Reserved for pole':
+            data.hag[row]<.85?'Below 0.85 m':'Outside candidate passes']);
+        }
+      }
+    }
+    return <PointDetailsCard details={details} expand={expand} fullscreen={this.state.isFullscreen}
       localHeight={this.state.pointCloudColorMode==='local' ? (local==null ? this._owned('Unknown') : metres(local)) : undefined}
       sample={point} countNearby={() => {
         const counts = [0,0,0,0];
@@ -2192,7 +2410,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     setMeasurement: (points, callback) => this.setState({ measurePoints: points }, callback),
     updateMeasurement: () => this.updateMeasurementGraphics(),
     readSight: () => this._sight,
-    placeViewshed: (geometry,index) => this.ensureViewshedOwner().place(geometry,index==null?undefined:this._pointCloudAcquisition?.result?.points[index]),
+    placeViewshed: (geometry,index) => {
+      this.pendingImageObserver=false;
+      return this.ensureViewshedOwner().place(geometry,index==null?undefined:this._pointCloudAcquisition?.result?.points[index]);
+    },
     readRenderer: () => this._pointCloudViewerRenderer,
     readViewer: () => this.mapillaryViewer,
     notifyUpdating: () => this.showToast(this._t('appUpdatingPointCloudDisplaySelectThePointAgainIn'), 2000),
@@ -2271,6 +2492,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private _pointCloudResult = new PointCloudResultApplication({
     readState: () => this.state,
     readAcquisition: () => this._pointCloudAcquisition,
+    settledGpu: () => !!this.state.cloudGpu && !!this.state.cloudDisplay?.enhancedMode && !this.state.imagePlaybackActive && !this._pointCloudAcquisition.committingStream,
     clearMapSelection: () => this.highlightPointCloudMapSelection(null),
     readCamera: () => ({ lon: this._cameraLon, lat: this._cameraLat }),
     setCamera: (lon, lat) => { this._cameraLon = lon; this._cameraLat = lat; },
@@ -2423,6 +2645,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private readonly _currentImageBearing = new CurrentImageBearing<Viewer>((viewer, imageId, bearing) => {
     if (this.mapillaryViewer !== viewer || String(this.state.imageId) !== imageId) return;
     this._lastBearing = this._sharedStartupBearing ?? bearing;
+    if(this.state.isViewshedMode)this.updateSector?.();
     const view = this.state.jimuMapView?.view;
     if (view) this.requestConeRedraw(view);
   });
@@ -4131,6 +4354,9 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         } catch (err) {
           console.warn("Failed to remove Mapillary viewer", err);
         }
+        this.vegetationRequest?.controller.abort();this.vegetationRequest=undefined;
+        this.objectDetections?.clear();
+        this.pendingObjectImage=undefined;
         this.mapillaryViewer = null;
       }
 
@@ -4332,6 +4558,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         this._mapFeatureClickAbort?.abort();
         this._mapFeatureRequests?.clear();
         this._mapFeatureTiles.clear();
+        this.iconTiles?.clear();
+        this.objectForms?.scheduleLabels?.();
         this._mapFeatureIndexes.clear();
         this._selectedMapFeature = null;
       },
@@ -4878,6 +5106,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (controller.signal.aborted || request !== this._detectionLoadRequest || String(activeImage.id) !== String(imageId)) return;
 
       this._detectionImageData = { imageId: String(imageId), data, viewer };
+      this.rememberObjectDetections?.(imageId,viewer,Array.isArray(data.data)?data.data:[],activeImage,!!data.paging?.next);
       const options = this.state.detectionExplorer;
       const counts: DetectionSummary['counts'] = {};
       const detections = (Array.isArray(data.data) ? data.data : []).filter((det: any) => typeof det.value === 'string' && !!det.geometry);
@@ -5135,7 +5364,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
 
         } catch (error) {
           if (current()) this.setState({ alternateImagesError: this._owned("Images could not be loaded. Try again.") });
-        } finally { if (current()) this.setState({ isFetchingAlternates: false }); }
+        } finally { if (current() && !imagesOK) this.setState({ isFetchingAlternates: false },()=>this.updateSelectedObjectPopup()); }
       })(),
     ]);
     if (current() && metadataOK && imagesOK) this._objectDetailsCache.set(String(featureId), { metadata: resolvedMetadata, images: resolvedImages });
@@ -5574,6 +5803,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private openPickedMapDetection(feature: any) {
     if (feature.choices?.length > 1) { this.chooseMapDetection(feature); return; }
     this._selectedMapFeature = feature;
+    this.objectForms?.scheduleLabels?.();
     const attrs = feature.graphic.attributes, featureId = attrs.id || attrs.value;
     const geoPt = webMercatorUtils.webMercatorToGeographic(feature.graphic.geometry) as __esri.Point;
     this.drawPoint(geoPt.longitude, geoPt.latitude);
@@ -5712,6 +5942,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
           }, canHandoff);
           if (signal.aborted || this.accessToken !== token || this.state.jimuMapView?.view !== view) return null;
           this._mapFeatureTiles.set(key, buffer);
+          this.objectForms?.scheduleLabels?.();
         }
         if (!buffer.byteLength) continue;
         const retained = index && this._mapFeatureIndexes.reader(index);
@@ -7121,6 +7352,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         const geometry = new this.ArcGISModules.Point({ ...point, spatialReference: { wkid: 3857 } });
         this._coverageSelectionTargets.retain(this.coverageSelectionContext(), imageId, geometry, this.state.sequenceId || undefined);
         this.drawPulsingPoint(lon, lat, [0, 255, 0, 1], imageId);
+        this.refreshMarkerObserver?.(imageId);
         this.drawCone(lon, lat, this._lastBearing || 0, this.coneLengths[this.zoomStepIndex], this.coneSpreads[this.zoomStepIndex]);
         return;
       }
@@ -9214,7 +9446,12 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     const visible = this._filteredPointCloudPoints.length;
     const ticket = ++this.coverageRequest;
     const live = () => !this._startupDisposed && ticket === this.coverageRequest && this.state.imageId === image;
-    const local = scope === before.scope;
+    const catalog=this.state.pointCloudCatalog;
+    const retryArea=!restore && before.scope==='area' && !!(
+      before.diagnostics?.partial || this.state.pointCloudIncomplete || catalog?.partial ||
+      (catalog?.entries ?? before.reconstructions)?.some(entry=>entry.status!=='loaded' && entry.status!=='empty')
+    );
+    const local = scope === before.scope && !retryArea;
     this.coverageBusy = true;
     try {
       // Commit both axes before acquisition so the result draws only once.
@@ -9225,7 +9462,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       } else if (restore?.source) {
         await this._pointCloudAcquisition.load(false,false,scope,restore.source);
       } else {
-        await this.loadPointCloudLayer(false,scope==='area' && !!this.state.pointCloudCatalog?.partial,scope);
+        await this.loadPointCloudLayer(false,retryArea || (scope==='area' && !!catalog?.partial),scope);
       }
       const after = this._pointCloudAcquisition.result;
       if (!live() || !after || after.imageId !== image || after.scope !== scope || (!local && before === after)) return;
@@ -10470,6 +10707,27 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private cloudScan?:ScanReveal;
   private legacyScanCloud?:WeakSet<object>;
   private viewshedRadius=80;
+  private visibilityTarget='ground';
+  private customHeight=2;
+  private bridgeTrees=false;
+  private showSector=true;
+  private showObserverLabel=true;
+  private sectorUpdate?:(values?:number[])=>void;
+  private photoAngles?:{id:string;heading:number;half:number};
+  private writeSector=(values?:number[])=>this.sectorUpdate?.(values);
+  private bindSector=(update?:(values?:number[])=>void)=>{
+    this.sectorUpdate=update;
+    update?.(this.obstacleAnalysis?.sector);
+  };
+  private updateSector=()=>{
+    const a=this.photoAngles,s=this.state;
+    if(this.showSector && s.isViewshedMode && !s.pointCloudPrevious && !s.pointCloudLoading && a && a.id===s.imageId){
+      const confirmed=this.mapillaryViewer?this._currentImageBearing?.read(this.mapillaryViewer,s.imageId):undefined;
+      const heading=sectorHeading(a.heading,this._sharedStartupBearing??confirmed);
+      this.obstacleAnalysis?.camera(heading,a.half);
+    }
+    else this.obstacleAnalysis?.camera();
+  };
   private observerPin=React.createRef<HTMLDivElement>();
   private projectObserver=()=>{
     const pin=this.observerPin.current;
@@ -10526,14 +10784,17 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.obstacleAnalysis?.dispose();return;
     }
     const owner=this.obstacleAnalysis??=new ObstacleAnalysis(async()=>await loadArcGISJSAPIModules([
-      'esri/layers/GraphicsLayer','esri/Graphic','esri/geometry/Point','esri/core/reactiveUtils'
+      'esri/layers/GraphicsLayer','esri/Graphic','esri/geometry/Point','esri/core/reactiveUtils','esri/geometry/Mesh'
     ]) as any,this.refreshObstacles);
     if(s.cloudDisplay.enhancedMode && owner.enabled)this.semanticController??=new SemanticController(
       ()=>this.state.sequenceImages??[],()=>this._baseAlt-this._nudgeZ,()=>this.tomography?.classificationReady(),this.nearUnavailable);
-    owner.sync({view,rows,radius:this.viewshedRadius,model:s.isSightMode?this._sight?.sdkModel:null,shed:s.isViewshedMode?this._viewshed?.sdkAnalysis:null,
+    owner.onSector=this.writeSector;
+    const targetHeight=this.visibilityTarget==='ground' ? .12 : this.visibilityTarget==='eye'?1.5:this.customHeight;
+    owner.sync({view,rows,radius:this.viewshedRadius,targetHeight,bridgeTrees:this.bridgeTrees,model:s.isSightMode?this._sight?.sdkModel:null,shed:s.isViewshedMode?this._viewshed?.sdkAnalysis:null,
       classifier:s.cloudDisplay.enhancedMode?this.semanticController:undefined,
       floor:this._baseAlt-this._nudgeZ,east:this._nudgeX/(111320*Math.cos(this._cameraLat*Math.PI/180)),
       north:this._nudgeY/111320,offset:s.cloudDisplay.enhancedMode?this.obstacleOffset():0,ground:this.obstacleGround});
+    this.updateSector();
   }
   private semanticController?:SemanticController;
   private nearUnavailable=()=>{
@@ -10546,6 +10807,51 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     });
   };
 
+  private objectForms?:ObjectForms;
+  private objectFormsRevision=0;
+  private getObjectForms(){
+    return this.objectForms??=new ObjectForms(()=>{
+      const s=this.state,d=s.cloudDisplay;
+      return !!(!s.routePickMode && !s.isAnnotationMode && this.props.state!=="CLOSED" && this.props.visible!==false && d.enhancedMode && s.cloudGpu && s.pointCloudVisible && d.target!=='photo' &&
+        !d.comparing && !s.pointCloudPrevious && !s.pointCloudLoading && !s.isLassoMode &&
+        !s.isSightMode && !s.isMeasureMode && !s.isViewshedMode && !this._startupDisposed);
+    },ui=>{
+      if(this._startupDisposed)return;
+      this.gpuSession?.node?.refreshEnhancement?.();
+      this.mapillaryViewer?.triggerRerender?.();
+      if(ui){this.objectFormsRevision++;this.projectObject();this.forceUpdate();}
+    },()=>this.loadedMapLabels());
+  }
+  private projectObject=()=>{
+    const forms=this.objectForms;
+    if(!forms?.selected){forms?.photo(null);return;}
+    const frame=this._pointCloudViewerRenderer?.getProjection();
+    if(!frame || this.state.cloudDisplay.target!=='both' ||
+       (frame.photoSource!=null && forms.rows[forms.boxes[(forms.selected-1)*12+11]]?.sourceCluster!==frame.photoSource)){
+      forms.photo(null);return;
+    }
+    const r=frame.reference,o=frame.offset;
+    forms.frame=this.frameObject;
+    forms.photo(this.viewerContainer.current?.parentElement??null,([lon,lat,alt])=>{
+      const v=geodeticToEnu(lon,lat,alt,r.lng,r.lat,r.alt);
+      return clipPoint(frame.viewMatrix,frame.projectionMatrix,[v[0]+(o?.east??0),v[1]+(o?.north??0),v[2]+(o?.shift??0)]);
+    },this._pointCloudViewerRenderer?.objectSamples(forms));
+  };
+  private frameObject=async()=>{
+    const viewer=this.mapillaryViewer,forms=this.objectForms;
+    if(!viewer || !forms?.selected)return;
+    try{
+      const image=await viewer.getImage();
+      if(viewer!==this.mapillaryViewer || !forms.active || !forms.selected || String(image.id)!==String(this.state.imageId))return;
+      const [lon,lat,alt]=forms.geo(-1),r=image.computedLngLat;
+      const center=frameCenter(image,geodeticToEnu(lon,lat,alt,r.lng,r.lat,image.computedAltitude));
+      if(center){
+        if(this.state.cloudDisplay.target==='scene')this.changeCloudDisplay({target:'both'});
+        viewer.setCenter(center);return;
+      }
+    }catch{/* Camera metadata is optional. */}
+    this.showToast(this._owned('Cannot frame this object in the current photo. Try another image.'),3000);
+  };
   private enhancedCloudPass(){
     this.semanticController ??= new SemanticController(()=>this.state.sequenceImages ?? [],()=>this._baseAlt-this._nudgeZ,()=>this.tomography?.classificationReady(),this.nearUnavailable);
     this.cloudScan ??= new ScanReveal(()=>{
@@ -10575,7 +10881,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     });
     return createEnhancedPass(this.semanticController,this.cloudScan,()=>this.livePose,
       ()=>this.state.pointCloudFollowImages && !this._userPaused ?
-        {image:this.state.imageId,time:this.streamSwap}:undefined,this.getTomography(),this.nearUnavailable);
+        {image:this.state.imageId,time:this.streamSwap}:undefined,this.getTomography(),this.nearUnavailable,this.getObjectForms?.());
   }
 
   private enableLiveFocus = () => {
@@ -10886,7 +11192,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       if (measuring) this._pointCloudHits.measurePoint(point,{longitude,latitude,z});
       else if (sightReady && sight?.ready) {
         sight.place(new this.ArcGISModules.Point({longitude,latitude,z,spatialReference:{wkid:4326}}));
-      } else if (viewshed) void viewshed.place({longitude,latitude,z},point);
+      } else if (viewshed) {
+        this.pendingImageObserver=false;
+        void viewshed.place({longitude,latitude,z},point);
+      }
     } else {
       node.mark(point ? index : -1,true);
       if (!point) this.dismissCloudPoint?.();
@@ -10933,6 +11242,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   };
 
   private stopGpu = () => {
+    this.objectForms?.reset();
     clearTimeout(this.gpuRetryTimer);
     this.gpuRetryTimer=undefined;
     const session=this.gpuSession;
@@ -11386,11 +11696,24 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   private addViewerPointCloudRenderer(result: PointCloudResult, _imageId: string) {
     if (!this.mapillaryViewer) return;
     const owner = this._pointCloudViewerRenderer ?? new PointCloudViewerRenderer({
+      sectorFrame:(v,p,r)=>{
+        const s=this.state;
+        if(!s.isViewshedMode || !s.imageId || this._startupDisposed)return;
+        const lens=cameraFrame(v,p,r);
+        if(lens && Math.hypot(lens.dir[0],lens.dir[1])>.001){
+          const heading=Math.atan2(lens.dir[1],lens.dir[0])*180/Math.PI;
+          const half=Math.acos(lens.cos)*180/Math.PI;
+          const last=this.photoAngles;
+          if(last && last.id===s.imageId && Math.abs(last.heading-heading)<.05 && Math.abs(last.half-half)<.05)return;
+          this.photoAngles={id:s.imageId,heading,half};
+        }else this.photoAngles=undefined;
+        this.updateSector();
+      },
       syncFrame:(v,p,r)=>this.syncPhotoFrame?.(v,p,r),
       cameraHeightChanged: this.photoCameraMoved,
       makePass:()=>ENABLE_ENHANCED_POINT_CLOUD ? this.enhancedCloudPass() : undefined,
       redraw:()=>this.mapillaryViewer?.triggerRerender?.(),
-      projectionChanged:()=>{ this.depthPickToken=undefined; this.photoOutlineWatch?.schedule();this.projectObserver?.(); },
+      projectionChanged:()=>{ this.depthPickToken=undefined; this.photoOutlineWatch?.schedule();this.projectObserver?.();this.projectObject?.(); },
       readResident: () => {
         const session=this.gpuSession;
         if (session?.resident && session.node && session.resident.result===this._pointCloudAcquisition.result)
@@ -11469,12 +11792,40 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   /**
    * Toggles the 3D Viewshed Analysis Mode on and off.
    */
+  // One placement per activation. A manual pick or Clear always wins.
+  private pendingImageObserver = false;
+  private syncInitialObserver(wasActive:boolean) {
+    const s=this.state;
+    if(!s.isViewshedMode || this._startupDisposed){
+      this.pendingImageObserver=false;
+      return;
+    }
+    if(!wasActive)this.pendingImageObserver=true;
+    if(!this.pendingImageObserver || s.pointCloudLoading || s.pointCloudPrevious)return;
+    this.pendingImageObserver=false;
+    if(s.imageId && s.jimuMapView?.view?.type==='3d')this.useImageObserver();
+  }
+
   private toggleViewshedMode = async () => this._pointCloudTools.toggleViewshed();
   /** Bind SDK construction once; the feature owns observer policy and analysis lifetime. */
+  // Native tile anchors can arrive after both marker placement and SDK loading.
+  private markerAnchorRevision=0;
+  private refreshMarkerObserver = (id:string) => {
+    ++this.markerAnchorRevision;
+    if(this._viewshed?.markerImageId!==id || String(this.state.imageId)!==id ||
+       !this.state.isViewshedMode || this._startupDisposed)return;
+    this.useImageObserver();
+  };
   private useImageObserver = () => {
     const s=this.state;
     if(!s.isViewshedMode || this._startupDisposed)return;
-    const target=selectedImageZoomTarget(this._zoomToImagesTargetHost);
+    const graphic=this.currentGreenGraphic;
+    const marker=graphic && this._selectionPulse?.view===s.jimuMapView?.view &&
+      String(graphic.attributes?.image_id)===String(s.imageId) && graphic.geometry?.type==='point'
+      ? graphic.geometry as __esri.Point : undefined;
+    const target=marker && Number.isFinite(marker.longitude) && Number.isFinite(marker.latitude) &&
+      Math.abs(marker.longitude!)<=180 && Math.abs(marker.latitude!)<=90 ?
+      marker : selectedImageZoomTarget(this._zoomToImagesTargetHost);
     const longitude=Array.isArray(target)?target[0]:target?.longitude;
     const latitude=Array.isArray(target)?target[1]:target?.latitude;
     if(longitude==null || latitude==null || !Number.isFinite(longitude) || !Number.isFinite(latitude) ||
@@ -11484,7 +11835,15 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     }
     // The owner adds eye height. analysisPoint adds terrain and the cloud
     // display offset, which does not apply to a sequence marker.
-    void this.ensureViewshedOwner().place({longitude,latitude,z:-this.obstacleOffset()});
+    const id=String(s.imageId),owner=this.ensureViewshedOwner(),revision=this.markerAnchorRevision;
+    const previous=owner.sdkAnalysis?.viewsheds.getItemAt(0)?.observer;
+    if(previous && owner.markerImageId===id && Math.abs(previous.longitude!-longitude)<1e-8 &&
+       Math.abs(previous.latitude!-latitude)<1e-8)return;
+    void owner.place({longitude,latitude,z:-this.obstacleOffset()},undefined,id).then(()=>{
+      // Recheck once if the marker moved during construction.
+      if(revision!==this.markerAnchorRevision && owner.markerImageId===id && owner.sdkAnalysis && String(this.state.imageId)===id)
+        this.useImageObserver();
+    });
   };
 
   private ensureViewshedOwner() {
@@ -11506,7 +11865,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
   }
 
   /** Cancel pending creation and release the original view's analysis without changing mode. */
-  private clearViewshed = () => { this._viewshed?.clear(); if(this.obstacleAnalysis && this.refreshObstacles)queueMicrotask(this.refreshObstacles); };
+  private clearViewshed = () => { this.pendingImageObserver=false; this._viewshed?.clear(); if(this.obstacleAnalysis && this.refreshObstacles)queueMicrotask(this.refreshObstacles); };
 
   /**
    * Toggles the 3D Measurement Mode on and off.
@@ -12699,6 +13058,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       }),
       readBearing: () => this.getStreetBearing(),
       attachLayer: (map, layer) => {
+        if(this.state.isViewshedMode)layer.opacity=.45;
         if (this.ArcGISModules?.GroupLayer) this.attachPointCloudLayer(map, layer);
         else if (!map.layers.includes(layer)) map.add(layer);
       },
@@ -13537,6 +13897,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    */
   async componentDidMount() {
     if (this._sceneTrial === 'sceneOnly') { this.syncSequenceDiagnostics(); return; }
+    this.observeIconTiles?.();
     const startup = mountWidget(this.widgetStartupHost());
     const revision = this._startupRevision;
     await startup;
@@ -13642,8 +14003,21 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       this.changeCloudDisplay({liveFocus:false});
     if(prevState.imagePlaybackActive && !this.state.imagePlaybackActive)
       this._pointCloudAcquisition?.settlePlayback?.();
+    if(prevState.isViewshedMode!==this.state.isViewshedMode)
+      this._rings?.setSubdued?.(!!this.state.isViewshedMode);
+    if(this.pendingImageObserver || (this.state.isViewshedMode && !prevState.isViewshedMode))
+      this.syncInitialObserver(!!prevState.isViewshedMode);
+    if(prevState.isViewshedMode!==this.state.isViewshedMode || prevState.imageId!==this.state.imageId){
+      this.photoAngles=undefined;
+      if(this.state.isViewshedMode)this.redrawPhoto?.();
+    }
+    if(this.objectForms?.enabled && !this.objectForms.active){
+      this.objectForms.reset();
+      if(!this.state.cloudDisplay.enhancedMode)this.objectForms.enabled=false;
+    }
     this.syncObstacles?.();
-    this.projectObserver?.();
+    this.syncObjectDetections?.();
+    this.projectObserver?.();this.projectObject?.();
     this.syncLassoPopup();
     this.syncSceneOutlines();
     this.syncPhotoOutlines();
@@ -13819,6 +14193,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
    * This is the final teardown path; minimize/close cleanup is handled separately.
    */
   componentWillUnmount() {
+    this.vegetationRequest?.controller.abort();
     this.obstacleAnalysis?.dispose();
     this.poses?.clear();this.chase?.stop();
     this.tomography?.reset();
@@ -13836,6 +14211,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
     this._tileWorker?.clear();
     if (this._sceneTrial === 'sceneOnly') { this.clearSequenceDiagnostics(); return; }
     this.disposeStartupResources();
+    this.releaseIconObserver?.();
     this._minimapRequested = false;
     if (this._minimapMount || this.minimapView) this.destroyMinimap(false);
     this._directionDiscovery?.cancel();
@@ -14303,7 +14679,13 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         seconds: Math.max(1, Math.ceil((retryAt - Date.now()) / 1000))
       }), 4000),
       view,
-      prepare: evt => this.prepareMapClick(view, evt),
+      prepare: evt => {
+        const prepared=this.prepareMapClick(view,evt);
+        if(prepared && view.type==='3d' && this.objectForms?.pointer(view.container as HTMLElement,evt.x,evt.y,true)){
+          evt.stopPropagation();return;
+        }
+        return prepared;
+      },
       measureSync: this._sequenceDiagnostics?.measureSync,
       beginPick: start => this._sequenceDiagnostics?.beginPick?.(start),
       reportPick: this._sequenceDiagnostics?.reportPick,
@@ -14389,6 +14771,10 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
       get currentView() { return widget.state.jimuMapView?.view; },
       get closed() { return widget.props.state === "CLOSED"; },
       get turboModeActive() { return widget.state.turboModeActive; },
+      hoverForms:(x,y)=>{
+        const view=widget.state.jimuMapView?.view;
+        return !!(view?.type==='3d' && widget.objectForms?.pointer(view.container as HTMLElement,x,y));
+      },
       get touchHover() { return widget._coverageTouchHover; },
       set touchHover(value) { widget._coverageTouchHover = value; },
       get workspaceLocation() { return widget._workspaceNoteLocation; },
@@ -15453,7 +15839,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         preparing={this.state.showIntro && !this.state.filtersLoaded}
         guidance={mapWidgetId && !this.state.imageId ? coveragePresentation : undefined}
         onGuideAction={action => void this.handleTurboWarningAction(action)}
-        observerRef={this.state.isViewshedMode?this.observerPin:undefined} observerLabel={this._owned('Observer')}
+        observerRef={this.state.isViewshedMode?this.observerPin:undefined} observerLabel={this.showObserverLabel?this._owned('Observer'):undefined}
         viewerRef={this.viewerContainer} measurementRef={this.measureLabelRef}
         t={this._t} imageId={this.state.imageId} isLoading={this.state.isLoading}
         turboLoading={this.state.turboLoading} featuresLoading={this.state.featuresLoading}
@@ -15560,7 +15946,8 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
         )}
         {this.state.pointCloudLoading ? (
           <PointCloudProgressToast cancelLabel={this._t('uiCancel')} onCancel={this.togglePointCloud}>
-            {this.state.toastMessage || <OwnedMessage source={"Loading point cloud…"} />}
+            {this.state.toastMessage || <OwnedMessage source={this.loadingCoverage==='street'?'Loading street sequence…':
+              this.loadingCoverage==='area'?(this.state.cloudArea?.mode==='all'?'Loading max coverage…':'Loading surrounding area…'):'Loading point cloud…'} />}
           </PointCloudProgressToast>
         ) : this.state.toastMessage && (
           <div className="mly-toast" role="status" aria-atomic="true" style={widgetLayout.toastContainer}>
@@ -16028,6 +16415,7 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             changeCloudGpu={this.selectCloudRenderer}
             sampleCloudMotion={this.sampleCloudMotion}
             frameCloud={()=>this.frameCloud()}
+            objectFormsRevision={this.objectFormsRevision} objectForms={this.getObjectForms?.()} frameObject={this.frameObject}
             tomography={this.getTomography?.()}
             replayScan={()=>this.cloudScan?.replay()}
             scanPaused={this._userPaused===false || !!(this.state.isMeasureMode || this.state.isLassoMode ||
@@ -16080,7 +16468,16 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
             onDownloadPointCloud={this.downloadPointCloud}
             obstacles={{
               progress:this._viewshed?.sdkAnalysis && this.state.isViewshedMode ? this.obstacleAnalysis?.progress : undefined,
-              useImageObserver:this.state.imageId && !this.state.pointCloudLoading && !this.state.pointCloudPrevious &&
+              observerAtCurrentImage:!!this._viewshed?.sdkAnalysis && this.state.imageId!=null &&
+                this._viewshed.markerImageId===String(this.state.imageId),
+              observerLabel:this._viewshed?.sdkAnalysis ? this._owned(
+                this._viewshed.markerImageId==null?'Manual point':
+                this._viewshed.markerImageId===String(this.state.imageId)?'Current image marker':'Previous image marker') : undefined,
+              coverageMode:this.obstacleAnalysis?.coverageMode,
+              setCoverageMode:this.obstacleAnalysis?.hasCoverage ?
+                active=>this.obstacleAnalysis?.setCoverageMode(active):undefined,
+              visibleGapPercent:this._viewshed?.sdkAnalysis?this.obstacleAnalysis?.visibleGapPercent:undefined,
+              useImageObserver:this._viewshed?.markerImageId!==String(this.state.imageId) && this.state.imageId && !this.state.pointCloudLoading && !this.state.pointCloudPrevious &&
                 this.state.jimuMapView?.view?.type==='3d' ? this.useImageObserver : undefined,
               buildingPercent:this.obstacleAnalysis?.buildingPercent,
               inspect:this.obstacleAnalysis?.inspect,
@@ -16090,6 +16487,17 @@ export default class Widget extends React.PureComponent<AllWidgetProps<any>, Sta
               },
               retry:()=>this.obstacleAnalysis?.retry(),
               radius:this.viewshedRadius,
+              target:this.visibilityTarget,customHeight:this.customHeight,
+              setTarget:(mode,height)=>{
+                this.visibilityTarget=mode;
+                if(height!=null && Number.isFinite(height))this.customHeight=Math.max(.1,Math.min(10,height));
+                this.forceUpdate();
+              },
+              bridgeTrees:this.bridgeTrees,toggleTrees:()=>{this.bridgeTrees=!this.bridgeTrees;this.forceUpdate();},
+              showSector:this.showSector,toggleSector:()=>{this.showSector=!this.showSector;this.updateSector();this.forceUpdate();},
+              showObserverLabel:this.showObserverLabel,
+              toggleObserverLabel:()=>{this.showObserverLabel=!this.showObserverLabel;this.forceUpdate();},
+              sectorRef:this.bindSector,
               setRadius:radius=>{this.viewshedRadius=radius;this.forceUpdate();},
               percent:this._viewshed?.sdkAnalysis && this.state.isViewshedMode ? this.obstacleAnalysis?.visiblePercent : undefined,
               groundCoverage:this._viewshed?.sdkAnalysis && this.state.isViewshedMode ? this.obstacleAnalysis?.groundCoverage : undefined,

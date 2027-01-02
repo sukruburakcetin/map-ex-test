@@ -40,3 +40,16 @@ test('current module failure warns/retries while late rejection after clear stay
 test('failed SDK attachment removes and destroys partially attached analysis before retry',async()=>{const h=setup('working'),c=h.views[0].analyses,add=c.add;h.w.state.isViewshedMode=true;c.add=function(a){add.call(this,a);throw Error('add failed')};h.hit(point());await h.settle();assert(h.analyses[0].destroyed);assert.equal(c.items.length,0);assert.equal(h.warnings.length,1);c.add=add;h.hit(point());await h.settle();assert.equal(c.items.length,1)});
 test('collection removal failure cannot prevent destruction or reusable clear',async()=>{const h=setup('working');h.w.state.isViewshedMode=true;h.hit(point());await h.settle();h.views[0].analyses.remove=()=>{throw Error('old view disposed')};h.clear();h.clear();assert(h.analyses[0].destroyed);assert.equal(h.warnings.length,1);assert.equal(h.trace.filter(x=>x[0]==='destroy').length,1)});
 test('constructor failure can retry and constructor-triggered replacement destroys unattached analysis',async()=>{for(const mode of ['throw','switch']){const h=setup('working',{hold:true});h.w.state.isViewshedMode=true;h.hit(point());class Analysis extends h.Analysis{constructor(properties){if(mode==='throw')throw Error('constructor failed');super(properties);h.w.state.jimuMapView={view:h.view()}}}h.loads[0].resolve([Analysis,h.Viewshed,h.Point]);await h.settle();if(mode==='switch'){assert(h.analyses[0].destroyed);assert(!h.trace.some(x=>x[0]==='add'))}else assert.equal(h.warnings.length,1);h.hit(point());h.loads[1].resolve([h.Analysis,h.Viewshed,h.Point]);await h.settle();assert.equal(h.w.state.jimuMapView.view.analyses.items.length,1)}});
+
+test('observer remembers image identity only for an explicit marker placement',async()=>{
+ const h=setup('working')
+ h.w.state.isViewshedMode=true
+ const owner=h.owner()
+ await owner.place(point(),undefined,'image-1')
+ assert.equal(owner.markerImageId,'image-1')
+ await owner.place(point())
+ assert.equal(owner.markerImageId,undefined)
+ await owner.place(point(),undefined,'image-2')
+ owner.clear()
+ assert.equal(owner.markerImageId,undefined)
+})

@@ -19,6 +19,7 @@ export interface PointCloudRendererDependencies {
   readResident?(): {points: readonly PointCloudPoint[]; originalIndex(index:number):number} | undefined;
   readDisplay?(): import('./pointCloudMapPolicy').CloudDisplay;
   projectionChanged?():void;
+  sectorFrame?(v:number[]|Float32Array,p:number[]|Float32Array,ref:PointCloudReference):void;
   syncFrame?(v:number[]|Float32Array,p:number[]|Float32Array,ref:PointCloudReference):Float32Array|null|undefined;
   cameraHeightChanged?(eye:number,east:number,north:number,reference:PointCloudReference):void;
   readPixelRatio(): number;
@@ -115,6 +116,35 @@ export class PointCloudViewerRenderer {
   get ready(): boolean { return !!(this.active && this.renderer?._gl && this.renderer._currentReference); }
 
   /** Current index in the filtered viewer point array; -1 clears the highlight. */
+  private memberCache?:{ids:Uint16Array;id:number;indices:number[]};
+  objectSamples(forms:import('./objectForms').ObjectForms){
+    const r=this.renderer,xyz=r?._hoverPositions,v=r?._lastViewMatrix,p=r?._lastProjMatrix;
+    if(!r || !xyz || !v || !p || !forms.selected || !this.ready)return [];
+    const ids=forms.idsFor(r._points);
+    if(!ids)return [];
+    if(this.memberCache?.ids!==ids || this.memberCache.id!==forms.selected){
+      const indices:number[]=[];
+      for(let i=0;i<ids.length;i++)if(ids[i]===forms.selected)indices.push(i);
+      this.memberCache={ids,id:forms.selected,indices};
+    }
+    // Same crop indices and aligned positions as photoHover. Only transform
+    // selected rows when the camera moves.
+    const m=new Float64Array(16),samples:Float64Array[]=[];
+    for(let col=0;col<16;col+=4)for(let row=0;row<4;row++){
+      for(let k=0;k<4;k++)m[col+row]+=p[k*4+row]*v[col+k];
+    }
+    for(const index of this.memberCache.indices){
+      const point=r._points[index];
+      if(r._nearMask?.(index) || r._heightMask?.(point.alt) || r._excluded?.has(point.sourceCluster??-1) ||
+        (r._focus && !r._focus.has(point)) || (r._photoSource!=null && point.sourceCluster!==r._photoSource))continue;
+      const i=(r._photoIndices?.[index]??index)*3;
+      const a=xyz[i]+r._modelMatrix[12],b=xyz[i+1]+r._modelMatrix[13],c=xyz[i+2]+r._modelMatrix[14];
+      const clip=new Float64Array(4);
+      for(let j=0;j<4;j++)clip[j]=m[j]*a+m[4+j]*b+m[8+j]*c+m[12+j];
+      samples.push(clip);
+    }
+    return samples;
+  }
   /** Pick in the same aligned ENU buffer used for the photo draw. */
   photoHover(x:number,y:number,width:number,height:number,radius=6, eligible?:(point:PointCloudPoint,index:number)=>boolean,
       assist?:{smart:boolean; outcome?:(value:'moved'|'confirmed'|'fallback')=>void; preview?:(dx:number,dy:number,selected:boolean)=>void}):number {
@@ -980,6 +1010,7 @@ export class PointCloudViewerRenderer {
       /** Snapshot camera matrices and draw points/highlight with the original depth and attribute order. */
       render(context: PointCloudGL, viewMatrix: number[] | Float32Array, projectionMatrix: number[] | Float32Array) {
         if (this._gl!==context) return;
+        if(this._currentReference)dependencies.sectorFrame?.(viewMatrix,projectionMatrix,this._currentReference);
         const aligned=this._currentReference && this._photoSource===undefined
           ? dependencies.syncFrame?.(viewMatrix,projectionMatrix,this._currentReference) : undefined;
         if(aligned===null){this._lastViewMatrix=null;return;}

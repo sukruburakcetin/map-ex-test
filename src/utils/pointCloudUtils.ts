@@ -86,18 +86,19 @@ export interface PointCloudDiagnostics {
 
 /** Conservative retained-data estimate, not an exact JavaScript heap measurement. */
 export class PointCloudClusterCache {
-    private entries = new Map<string, { data: ParsedReconstruction[]; bytes: number }>();
+    private entries = new Map<string, { data: ParsedReconstruction[]; bytes: number; captureId?:string }>();
     private discovery = new Map<string, { expires: number; value: ClusterDiscovery }>();
     private retainedBytes = 0;
     constructor(readonly maxBytes: number = POINT_CLOUD_LIMITS.cacheBytes) {}
     get bytes(): number { return this.retainedBytes; }
     get size(): number { return this.entries.size; }
-    get(url: string): ParsedReconstruction[] | undefined {
+    get(url: string, captureId?:string): ParsedReconstruction[] | undefined {
         const key = clusterKey(url), item = this.entries.get(key);
-        if (!item) return undefined;
+        // Signed paths can be shared. An exact image load requires matching provenance.
+        if (!item || (captureId!==undefined && item.captureId!==captureId)) return undefined;
         this.entries.delete(key); this.entries.set(key, item); return item.data;
     }
-    put(url: string, data: ParsedReconstruction[]) {
+    put(url: string, data: ParsedReconstruction[], captureId?:string) {
         const key = clusterKey(url);
         const bytes = data.reduce((sum, rec) => sum + rec.rawPoints.length * 160 + rec.shotIds.reduce((size, id) => size + id.length * 2 + 256, 0) + 256, 0);
         const previous = this.entries.get(key); if (previous) { this.retainedBytes -= previous.bytes; this.entries.delete(key); }
@@ -105,7 +106,7 @@ export class PointCloudClusterCache {
         while (this.retainedBytes + bytes > this.maxBytes && this.entries.size) {
             const oldest = this.entries.keys().next().value as string; this.retainedBytes -= this.entries.get(oldest)!.bytes; this.entries.delete(oldest);
         }
-        this.entries.set(key, { data, bytes }); this.retainedBytes += bytes; return true;
+        this.entries.set(key, { data, bytes, captureId }); this.retainedBytes += bytes; return true;
     }
     getDiscovery(key: string): ClusterDiscovery | undefined {
         const item = this.discovery.get(key); return item && item.expires > Date.now() ? { ...item.value, urls: [...item.value.urls] } : undefined;
@@ -891,10 +892,11 @@ export async function loadPointCloud(
             checkAbort(signal);
             onProgress?.("Loading capture reconstruction…");
             try {
-                let records = cache?.get(source.url);
+                const captureId=scope==='capture'?imageId:undefined;
+                let records = forceDiscovery && captureId ? undefined : cache?.get(source.url,captureId);
                 if (!records) {
                     records = await downloadAndDecompress(source.url, signal, true);
-                    cache?.put(source.url, records);
+                    cache?.put(source.url, records,captureId);
                 }
                 const totalPoints = records.reduce((sum, record) => sum + record.rawPoints.length, 0);
                 if (totalPoints > POINT_CLOUD_LIMITS.maxRawPoints) throw new Error('Capture reconstruction exceeds the point budget.');

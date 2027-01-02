@@ -477,6 +477,69 @@ function NoiseReview({scan,selection,review,pick,sceneOnly}:{pick:InfoBoxProps['
   </React.Fragment>;
 }
 
+const shareColors=['#21be98','#ef6578','#ae95e5','#8796a1'];
+function VisibilitySummary({title,values,bind,note}:{title:string;note?:string;values?:number[];bind?:NonNullable<InfoBoxProps['obstacles']>['sectorRef']}){
+  const {owned}=React.useContext(WidgetLocaleContext);
+  const root=React.useRef<HTMLDivElement>(null);
+  const gap=React.useRef<HTMLDivElement>(null);
+  const limited=React.useRef<HTMLSpanElement>(null);
+  const gapValue=React.useRef<HTMLElement>(null);
+  // Camera motion updates just the four widths and labels, without widget renders.
+  React.useLayoutEffect(()=>{
+    const bars=root.current!.querySelectorAll<HTMLElement>('[data-share]');
+    const labels=root.current!.querySelectorAll<HTMLElement>('[data-value]');
+    const paint=(shares?:number[])=>{
+      const missing=shares?.[4];
+      if(gap.current && gapValue.current){
+        if(gap.current.hidden!==(missing==null))gap.current.hidden=missing==null;
+        const value=gapValue.current;
+        const coverage=missing==null?undefined:Math.max(0,Math.min(100,100-missing));
+        const low=coverage!=null && Number(coverage.toFixed(1))<50;
+        if(limited.current && limited.current.hidden===low)limited.current.hidden=!low;
+        const text=coverage==null?'':coverage>0 && coverage<.05?'<0.1%':
+          coverage>99.95 && coverage<100?'>99.9%':Number(coverage.toFixed(1))+'%';
+        if(value.textContent!==text)value.textContent=text;
+      }
+      for(let i=0;i<4;i++){
+        const v=Math.max(0,Math.min(100,shares?.[i]??0));
+        const label=!shares?'—':v>0 && v<.05?'<0.1%':v>99.95 && v<100?'>99.9%':Number(v.toFixed(1))+'%';
+        const width=v.toFixed(2)+'%';
+        if(labels[i].textContent!==label)labels[i].textContent=label;
+        if(bars[i].dataset.share!==width){
+          bars[i].dataset.share=width;
+          bars[i].style.width=width;
+        }
+      }
+    };
+    paint(values);
+    bind?.(paint);
+    return ()=>bind?.();
+  },[values,bind]);
+  return <div ref={root} role="group" aria-label={title} style={{display:'grid',gap:4,minWidth:0,paddingBlock:2,fontSize:12,lineHeight:1.4,fontVariantNumeric:'tabular-nums'}}>
+    <div style={{display:"flex",alignItems:"center",gap:4}}><strong>{title}</strong>{note && <CloudHelp note={note}/>}</div>
+    <div aria-hidden="true" style={{height:7,borderRadius:4,overflow:'hidden',display:'flex',background:'var(--mly-theme-control)'}}>
+      {shareColors.map(color=><span key={color} data-share="" style={{background:color}}/>)}
+    </div>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,114px),1fr))',gap:'4px 8px'}}>
+      {['Visible','Blocked','Buildings','Unknown'].map((label,i)=>
+        <span key={label} style={{display:'grid',gridTemplateColumns:'7px minmax(0,1fr) max-content',alignItems:'center',gap:3}}>
+          <span aria-hidden="true" style={{width:7,height:7,borderRadius:2,background:shareColors[i]}}/>
+          <span style={{overflowWrap:'anywhere'}}>{owned(label)} </span><strong data-value="" style={{whiteSpace:'nowrap',textAlign:'right'}}/>
+        </span>)}
+    </div>
+    <div ref={gap} hidden>
+      <span style={{display:'flex',alignItems:'center',gap:4}}>
+        {owned('SfM sample coverage')}
+        <CloudHelp note={owned('Share of modeled visible ground in 2 m cells with at least one non-noise point at any height. Amber marks coverage below 50%. A sample cannot confirm a clear path. The coverage map also includes blocked ground.')}/>
+        <span style={{marginInlineStart:'auto',whiteSpace:'nowrap'}}>
+          <span ref={limited} hidden role="img" aria-label={owned('Limited sample coverage')} style={{color:'#efb548',marginInlineEnd:4}}>●</span>
+          <strong ref={gapValue} data-sfm-gap=""/>
+        </span>
+      </span>
+    </div>
+  </div>;
+}
+
 type ViewshedWork=NonNullable<NonNullable<InfoBoxProps['obstacles']>['progress']>;
 function ViewshedProgress({work}:{work:ViewshedWork}){
   const {owned}=React.useContext(WidgetLocaleContext);
@@ -1020,10 +1083,12 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
  declare context: React.ContextType<typeof WidgetLocaleContext>;
 
   private taskBackRef = React.createRef<HTMLButtonElement>();
+  private coverageParent: 'cloud-area'|'cloud' = 'cloud';
   private toolsParent: 'home'|'cloud' = 'cloud';
   private routeParent: 'home'|'coverage' = 'coverage';
   private pageScroll: Partial<Record<InfoBoxPage, number>> = {};
   private showPage = (page: InfoBoxPage, returnTo?: InfoBoxPage, revealPanel = false) => {
+    if (page === 'cloud-coverage') this.coverageParent = this.state.page === 'cloud-area' ? 'cloud-area' : 'cloud';
     if (page === 'cloud-tools') this.toolsParent = this.state.page === 'home' ? 'home' : 'cloud';
     if (page === 'route') this.routeParent = this.state.page === 'home' ? 'home' : 'coverage';
     if (this.state.page === 'cloud-sources' && page !== 'cloud-sources') this.props.onPreviewSourceHeight?.(true);
@@ -1371,14 +1436,14 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
       Object.prototype.hasOwnProperty.call(imageInformationPageLabels, target);
     if (isImageInformationPage(page) && !hasImageInfo) page = 'home';
     const imageInformationPage = isImageInformationPage(page) ? page : null;
-    const parentPage = page === 'cloud-tools' ? this.toolsParent : isCloudToolPage(page) ? 'cloud' : page === 'route' ? this.routeParent : page === 'image-info' ? 'home' : imageInformationPage ? 'image-info' : 'home';
+    const parentPage = page === 'cloud-coverage' ? this.coverageParent : page === 'cloud-tools' ? this.toolsParent : isCloudToolPage(page) ? 'cloud' : page === 'route' ? this.routeParent : page === 'image-info' ? 'home' : imageInformationPage ? 'image-info' : 'home';
     const labels = {
       home: this.context.t('uiImageTools'),
       details: this.context.owned('Detections'),
       coverage: this.context.t('uiStreetCoverage'),
       route: this.context.t('appPlanRoute'),
       cloud: this.context.t('appInfoPointCloud'),
-      'cloud-coverage': this.context.t('cloudExpand'),
+      'cloud-coverage': this.context.owned('Data Coverage'),
       'cloud-sources': this.context.owned('Inspect sources'),
       'cloud-display': this.context.t('cloudDisplay'),
       'cloud-area': this.context.owned('Visible Area'),
@@ -1430,19 +1495,15 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     const completeArea=areaLoaded && !this.props.pointCloudLoading && !this.props.pointCloudIncomplete &&
       !catalog?.partial && !catalog?.entries.some(e=>e.status!=='loaded' && e.status!=='empty');
     const maximum=completeArea && unlimited;
-    const coverageShortcut = !this.props.pointCloudPrevious && this.props.pointCloudScope &&
-      <div className={page==='cloud-coverage'?'mx-coverage-actions':'mly-cloud-display'}>
-        {page === 'cloud-area' && (completeArea
-          ? <button type="button" className="mly-text-action mx-tier" disabled aria-pressed="true">{owned('Surrounding area loaded ✓')}</button>
-          : <button className="mly-text-action" type="button" disabled={this.props.pointCloudLoading || !this.props.onLoadRemainingPointCloud}
-              onClick={this.props.onLoadRemainingPointCloud}>{this.context.t('cloudLoadArea')}</button>)}
-        {this.props.onMaxCoverage && page==='cloud-coverage' &&
-          <div className="mx-help-row"><button className="mly-text-action mx-tier" type="button" aria-pressed={maximum}
+    const coverageShortcut = page==='cloud-coverage' && !this.props.pointCloudPrevious && this.props.pointCloudScope &&
+      <div className="mx-coverage-actions">
+        {this.props.onMaxCoverage &&
+          <div className="mx-help-row" style={{borderBlockStart:'1px solid var(--mly-theme-border)',paddingBlockStart:6}}><button className="mly-text-action mx-tier" type="button" data-max-coverage=""
             disabled={this.props.pointCloudLoading || maximum || this.props.canRestoreCoverage}
             onClick={this.props.onMaxCoverage}>
             <span>{this.context.t('cloudMaxArea')}</span>
-            <small>{owned('All sources')} {catalog?.entries.length}</small>
-          </button><CloudHelp note={owned('Loads all available sources and removes the horizontal extent limit.')}/></div>}
+            <small>{owned(maximum?'Already at max':completeArea?'Remove crop':'Load + show all')}</small>
+          </button><CloudHelp note={owned('Surrounding area keeps your current extent. Max coverage also sets the extent to All. Other filters still apply.')}/></div>}
         {this.props.onMaxCoverage && this.props.canRestoreCoverage &&
           <button type="button" className="mly-text-action" disabled={this.props.pointCloudLoading}
             onClick={this.props.onMaxCoverage}>{this.context.t('cloudRestoreArea')}</button>}
@@ -1469,10 +1530,8 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
     const caption = inCloud ? resumeLabel || labels.cloud :
       !hideInfoBox && address ? address : labels.home;
     const title = resumeLasso ? caption : page==='cloud-settings' ? owned('Settings') : pageLabel(page);
-    const coverageLabel=(value:number)=>value>99.9 && value<100?'>99.9':
-      value>0 && value<.1?'<0.1':Number(value.toFixed(1));
     const options=this.props.obstacles;
-    const obstacleRow=options && <div style={{display:'grid',gap:5,paddingBlock:'4px 8px'}}>
+    const obstacleControls=options && <>
       <button type="button" className="mly-text-action" aria-pressed={options.enabled}
         disabled={!display.enhancedMode} onClick={()=>options.toggle(false)}>
         {owned('SfM obstacles')} · {owned(options.enabled?'On':'Off')}
@@ -1484,35 +1543,116 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
         </button>
         <CloudHelp note={owned('Include transient street objects such as parked vehicles from capture date')}/>
       </div>
-      {isViewshedMode && options.setRadius && <React.Fragment>
+    </>;
+    const obstacleRow=options && <div style={{display:'grid',gap:5,paddingBlock:isViewshedMode?'4px 0':'4px 8px'}}>
+      {isViewshedMode && options.setRadius && <>
+        {options.observerLabel && <small style={{display:'flex',justifyContent:'space-between',gap:6,flexWrap:'wrap'}}>
+          <span>{owned('Observer')}</span><strong>{options.observerLabel}</strong>
+        </small>}
         <button className="mly-text-action" type="button" disabled={!options.useImageObserver}
           onClick={options.useImageObserver} title={owned('Place observer 1.5 m above ground at the selected image')}>
           {owned('Use current image marker')}
         </button>
-        <small>{owned('Radius')}</small>
+      </>}
+      {isViewshedMode && options.setRadius ? <>
+      <details open className="mx-visibility-settings">
+        <summary style={{cursor:'pointer',paddingBlock:8,fontWeight:600}}>{owned('Analysis settings')}</summary>
+        <div style={{display:'grid',gap:5}}>
+        {options.setTarget && <>
+          <small>{owned('Visibility target')}</small>
+          <div role="group" aria-label={owned('Visibility target')} style={{display:'flex',gap:4}}>
+            {['ground','eye','custom'].map((mode,i)=><button key={mode} type="button" className="mly-text-action"
+              style={{flex:1,paddingInline:3}} aria-pressed={options.target===mode}
+              onClick={()=>options.setTarget?.(mode)}>{owned(['Ground','Eye level','Custom'][i])}</button>)}
+          </div>
+          {options.target==='custom'?<label style={{display:'flex',alignItems:'center',justifyContent:'space-between'}}>
+            {owned('Height (m)')}
+            <input type="number" min={0.1} max={10} step={0.1} style={{width:76}}
+              defaultValue={options.customHeight} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}}
+              onBlur={e=>{
+                const el=e.currentTarget;
+                const h=Number.isFinite(el.valueAsNumber)?Math.min(10,Math.max(.1,el.valueAsNumber)):options.customHeight;
+                el.value=String(h);options.setTarget?.('custom',h);
+              }}/>
+          </label>:<small>{options.target==='eye'?'1.5':'0.12'} m {owned('above ground')}</small>}
+        </>}
+        <div style={{display:'flex',alignItems:'center',gap:4}}><small>{owned('Radius')}</small><CloudHelp note={owned('The dashed blue line marks the viewshed radius.')}/></div>
         <div role="group" aria-label={owned('Radius')} style={{display:'flex',gap:4}}>
           {[50,80,120].map(radius=><button className="mly-text-action" type="button" key={radius} style={{flex:1}}
             aria-pressed={options.radius===radius} onClick={()=>options.setRadius?.(radius)}>{radius} m</button>)}
         </div>
-        <small>{owned('Dashed blue line · Viewshed radius')} {options.radius} m</small>
-        {options.groundCoverage!=null && options.groundCoverage>0 && <div role="status" style={{display:'grid',gap:5,fontSize:12,fontVariantNumeric:'tabular-nums'}}>
-          <strong>{owned('Visibility estimate for the full circle')}</strong>
-          {options.percent!=null && <React.Fragment>
-            <span><b style={{color:'#14bd91'}}>●</b> {owned('Visible')} {coverageLabel(options.percent)}%</span>
-            <span><b style={{color:'#ed5669'}}>●</b> {owned('Blocked')} {coverageLabel(Math.max(0,options.groundCoverage-options.percent-(options.buildingPercent??0)))}%</span>
-          </React.Fragment>}
-          <span>▧ {owned('Building area')} {coverageLabel(options.buildingPercent??0)}%</span>
-          <span>○ {owned('Unknown')} {coverageLabel(100-options.groundCoverage)}%</span>
-          {options.groundCoverage<100 && <span>{owned('Uncolored areas have insufficient elevation data.')}</span>}
-        </div>}
-        {options.toggleInspect && options.groundCoverage!=null && <button type="button" className="mly-text-action"
-          aria-pressed={!!options.inspect} onClick={options.toggleInspect}>{owned('Inspect building geometry')}</button>}
-        {options.inspect && <small>{owned('Purple shows projected meshes and footprints. Orange shows approximate bounds.')}</small>}
-      </React.Fragment>}
-      {options.progress ? <ViewshedProgress work={options.progress}/> : options.message && <small role="status" style={{background:'var(--mly-theme-control)',borderRadius:8,padding:'5px 8px',
-        fontVariantNumeric:'tabular-nums',lineHeight:1.35}}>{options.message}</small>}
-      {isViewshedMode && options.groundCoverage!=null && !options.progress && options.retry &&
-        <button className="mly-text-action" type="button" onClick={options.retry}>{owned('Refresh terrain and buildings')}</button>}
+        {obstacleControls}
+        {options.setTarget && <>
+          {options.enabled && <button type="button" className="mly-text-action" aria-pressed={!!options.bridgeTrees}
+            title={owned('Bridge one metre gaps between tree voxels at the same height')} onClick={options.toggleTrees}>
+            {owned('Vegetation')} · {owned(options.bridgeTrees?'Conservative':'Standard')}</button>}
+        </>}
+        </div>
+      </details>
+      <details open className="mx-visibility-results">
+        <summary style={{cursor:'pointer',paddingBlock:8,fontWeight:600}}>{owned('Visibility results')}</summary>
+        <div style={{display:'grid',gap:6}}>
+        {!!options.groundCoverage && options.setCoverageMode && <>
+          <div role="group" aria-label={owned('Ground overlay')} style={{display:'flex',gap:4}}>
+            {[false,true].map(coverage=><button type="button" key={String(coverage)}
+              className="mly-text-action" style={{flex:1}} aria-pressed={!!options.coverageMode===coverage}
+              onClick={()=>options.setCoverageMode?.(coverage)}>
+              {owned(coverage?'Coverage':'Visibility')}
+            </button>)}
+          </div>
+          {options.coverageMode ?
+            <small>{owned('Teal shows sampled ground, including blocked areas. Blue-gray marks gaps.')}</small> :
+            <div className="mx-sfm-legend">
+              <span aria-hidden="true" style={{width:9,height:9,borderRadius:2,background:'#7594ad'}}/>
+              <small>{owned('No SfM samples')}</small>
+              <CloudHelp note={owned('Blue-gray marks modeled visible ground with no local SfM samples. Unrecorded obstacles may block the view.')}/>
+            </div>}
+        </>}
+        {!!options.groundCoverage && <VisibilitySummary title={owned('360° visibility')}
+          values={[options.percent??0,options.groundCoverage-(options.percent??0)-(options.buildingPercent??0),
+            options.buildingPercent??0,100-options.groundCoverage,...(options.visibleGapPercent==null?[]:[options.visibleGapPercent])]}/>}
+        {options.toggleSector && <>
+          <button type="button" className="mly-text-action" aria-pressed={!!options.showSector}
+            onClick={options.toggleSector}>{owned(options.observerAtCurrentImage?'Show camera FOV':'Show viewing direction')} · {owned(options.showSector?'On':'Off')}</button>
+        </>}
+        {options.showSector && !!options.groundCoverage && <>
+          <VisibilitySummary title={owned(options.observerAtCurrentImage?'Camera field of view':'Viewing direction')} bind={options.sectorRef}
+            note={owned(options.observerAtCurrentImage
+              ? 'Percentages describe the amber sector from the current image marker.'
+              : 'The amber sector starts at the selected observer and follows the photo heading. Percentages are measured from the observer.')}/>
+        </>}
+        {!!options.groundCoverage && options.groundCoverage<100 && <small>{owned('Uncolored areas have insufficient elevation data.')}</small>}
+        </div>
+      </details>
+
+      </> : obstacleControls}
+      {options.progress ? <ViewshedProgress work={options.progress}/> :
+        options.message && (!isViewshedMode || !options.groundCoverage) &&
+        <small role="status" style={{background:'var(--mly-theme-control)',borderRadius:8,padding:'5px 8px',
+          fontVariantNumeric:'tabular-nums',lineHeight:1.35}}>{options.message}</small>}
+      {isViewshedMode && <details className="mx-viewshed-diagnostics" style={{borderTop:'1px solid var(--mly-theme-control)',marginTop:4}}>
+        <summary style={{cursor:'pointer',paddingBlock:9,fontWeight:600}}>
+          {owned('Advanced diagnostics')}
+          {options.inspect && <small style={{marginInlineStart:8}}>{owned('Buildings on')}</small>}
+        </summary>
+        <div style={{display:'grid',gap:7,paddingBottom:5}}>
+          {options.toggleInspect && <button type="button" className="mly-text-action"
+            disabled={options.groundCoverage==null || !!options.progress}
+            aria-pressed={!!options.inspect} onClick={options.toggleInspect}>{owned('Show analyzed buildings')}</button>}
+          {options.inspect && <small style={{lineHeight:1.45}}>
+            {owned('Scene highlights show whole buildings intersecting the radius. Purple shows modeled geometry. Orange shows approximate bounds.')}
+          </small>}
+          {options.toggleObserverLabel && <button type="button" className="mly-text-action" aria-pressed={options.showObserverLabel}
+            onClick={options.toggleObserverLabel}>{owned('Photo observer label')} · {owned(options.showObserverLabel?'On':'Off')}</button>}
+          {options.retry && <button className="mly-text-action" type="button"
+            disabled={options.groundCoverage==null || !!options.progress}
+            onClick={options.retry}>{owned('Refresh terrain and buildings')}</button>}
+          {!!options.groundCoverage && options.message && !options.progress && <div style={{display:'grid',gap:3,lineHeight:1.4}}>
+            <strong>{owned('Analysis data sources')}</strong>
+            <small>{options.message}</small>
+          </div>}
+        </div>
+      </details>}
     </div>;
 
     const togglePanel = () => this.setState(previous => ({detailsOpen:!previous.detailsOpen}),
@@ -1747,15 +1887,71 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                 <input type="range" min={10} max={100} step={5} value={display.opacity}
                   onChange={e=>change({opacity:e.currentTarget.valueAsNumber})}/>
               </label>
+              {ENABLE_ENHANCED_POINT_CLOUD && this.props.objectForms && <>
+                <div className="mx-help-row">
+                  <button type="button" className="mly-text-action" role="switch"
+                    disabled={!display.enhancedMode || !this.props.cloudGpu || display.target==='photo'}
+                    aria-checked={this.props.objectForms.enabled && !!display.enhancedMode}
+                    style={{...getCloudAdaptiveButtonStyle(this.props.objectForms.enabled),width:'100%'}}
+                    onClick={()=>this.props.objectForms?.toggle()}>
+                    {this.context.owned('Tree crowns (3D)')}
+                    <span>{this.context.owned(this.props.objectForms.enabled && display.enhancedMode?'On':'Off')}</span>
+                  </button>
+                  <CloudHelp note={owned('Select a crown to inspect its estimated height. Full, Dim and Hide control points in both the scene and the photo.')}/>
+                </div>
+                {this.props.objectForms.active && <div role="group" aria-label={this.context.owned('Cloud visibility in the scene and photo')}
+                  style={{display:'flex',alignItems:'center',gap:4,marginBottom:4}}>
+                  <small>{owned('Cloud')}</small>
+                  {(['full','dim','hide'] as const).map(mode=>{
+                    const pressed=this.props.objectForms?.cloudMode===mode;
+                    return <button key={mode} type="button" aria-pressed={pressed} className="mly-text-action"
+                      style={{...getCloudAdaptiveButtonStyle(pressed),flex:1,width:'auto',justifyContent:'center'}}
+                      onClick={()=>this.props.objectForms?.setCloudMode(mode)}>
+                      {owned(mode==='full'?'Full':mode==='dim'?'Dim':'Hide')}
+                    </button>;
+                  })}
+                </div>}
+                <small>{!display.enhancedMode || !this.props.cloudGpu || display.target==='photo'
+                  ?this.context.owned('Requires enhanced 3D GPU rendering.')
+                  :this.props.objectForms.enabled && (!this.props.objectForms.active?this.context.owned('Paused'):
+                    this.props.objectForms.selected?this.props.objectForms.label(this.props.objectForms.selected):
+                    this.props.objectForms.rows.length?this.props.objectForms.boxes.length/12+' '+this.context.owned('tree candidates'):
+                    this.context.owned('Waiting for 3D classification'))}</small>
+                {this.props.objectForms.active && !!this.props.objectForms.rows.length && <details style={{marginBlock:6,fontSize:'0.85em'}}>
+                  <summary style={{cursor:'pointer'}}>{owned('Cloud source')}</summary>
+                  <div>{owned('Photo ID')} · {this.props.imageId}</div>
+                  <div>{owned('Source ID')} · {this.props.pointCloudSourceImageId ?? '—'}</div>
+                  <div>{owned('Coverage')} · {this.props.pointCloudScope ?? '—'}</div>
+                  <div>{owned('Corridor points')} · {this.props.pointCloudCorridorPointCount}</div>
+                  <div>{owned('Classification rows')} · {this.props.objectForms.rows.length}</div>
+                  <div>{owned('Tree candidates')} · {this.props.objectForms.boxes.length/12}</div>
+                  {this.props.pointCloudScope==='capture' && this.props.onRetryPointCloud &&
+                    <button type="button" className="mly-text-action" onClick={this.props.onRetryPointCloud}>{owned('Reload current capture')}</button>}
+                </details>}
+                {!!this.props.objectForms.selected && this.props.objectForms.active && (() => {
+                  const checks=this.props.objectForms?.diagnostics?.();
+                  return checks?.length ? <details style={{marginBlock:6,fontSize:'0.85em'}}>
+                    <summary style={{cursor:'pointer'}}>{this.context.owned('Advanced diagnostics')}</summary>
+                    {checks.map(([name,value])=><div key={name} style={{display:'grid',gridTemplateColumns:'1fr 1.25fr',gap:6,marginTop:4,overflowWrap:'anywhere'}}>
+                      <span>{this.context.owned(name)}</span><bdi style={{textAlign:'end'}}>{value}</bdi>
+                    </div>)}
+                  </details> : null;
+                })()}
+                {!!this.props.objectForms.selected && this.props.objectForms.active &&
+                  <button type="button" className="mly-text-action" onClick={this.props.frameObject}>{this.context.owned('Frame in photo')}</button>}
+              </>}
               {ENABLE_ENHANCED_POINT_CLOUD && !!display.enhancedMode && display.target!=='scene' && <>
-                <button type="button" className="mly-text-action" role="switch" aria-checked={!!display.photoContrast}
-                  style={{...getCloudAdaptiveButtonStyle(display.photoContrast),width:'100%'}}
-                  onClick={()=>change({photoContrast:!display.photoContrast})}>
-                  {this.context.owned('Photo contrast')}
-                  <span aria-hidden="true" style={getCloudAdaptiveTrackStyle(display.photoContrast)}>
-                    <span style={getCloudAdaptiveThumbStyle(display.photoContrast)}/>
-                  </span>
-                </button>
+                <div className="mx-help-row">
+                  <button type="button" className="mly-text-action" role="switch" aria-checked={!!display.photoContrast}
+                    style={{...getCloudAdaptiveButtonStyle(display.photoContrast),width:'100%'}}
+                    onClick={()=>change({photoContrast:!display.photoContrast})}>
+                    {this.context.owned('Photo contrast')}
+                    <span aria-hidden="true" style={getCloudAdaptiveTrackStyle(display.photoContrast)}>
+                      <span style={getCloudAdaptiveThumbStyle(display.photoContrast)}/>
+                    </span>
+                  </button>
+                  <CloudHelp note={owned('Dims the photo behind the points to make them easier to see. Use Background dimming to adjust the effect.')}/>
+                </div>
                 {display.photoContrast && <label>{this.context.owned('Background dimming')} <bdi>{display.photoDim ?? 25}%</bdi>
                   <input type="range" min={0} max={70} step={5} value={display.photoDim ?? 25}
                     onChange={e=>change({photoDim:e.currentTarget.valueAsNumber})}/>
@@ -1783,7 +1979,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
               <button className="mly-text-action" type="button" aria-pressed={display.comparing} onClick={()=>change({comparing:!display.comparing})}>
                 {display.comparing ? this.context.t('cloudRestore') : this.context.t('cloudCompare')}
               </button>
-              <button className="mly-text-action" type="button" onClick={()=>{this.props.tomography?.reset();change({...CLOUD_DEFAULT,scanOnModeChange:false,nearGround:false,enhancedMode:ENABLE_ENHANCED_POINT_CLOUD ? 1 : 0,photoContrast:false,photoDim:25,hiddenClasses:0,dimGround:false,hideSky:true,hagRange:undefined,edlStrength:1.5,edlRadius:2},'rgb');this.props.onPointCloudAdaptiveChange?.(false);}}>
+              <button className="mly-text-action" type="button" onClick={()=>{if(this.props.objectForms?.enabled)this.props.objectForms.toggle();this.props.tomography?.reset();change({...CLOUD_DEFAULT,scanOnModeChange:false,nearGround:false,enhancedMode:ENABLE_ENHANCED_POINT_CLOUD ? 1 : 0,photoContrast:false,photoDim:25,hiddenClasses:0,dimGround:false,hideSky:true,hagRange:undefined,edlStrength:1.5,edlRadius:2},'rgb');this.props.onPointCloudAdaptiveChange?.(false);}}>
                 {this.context.t('cloudReset')}
               </button>
               </div>
@@ -1854,18 +2050,6 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
           </section>}
 
           {page === 'cloud-area' && <section className="mly-task-content mly-info-point-cloud mly-cloud-compact" aria-label={labels['cloud-area']}>
-            {this.props.onToggleCloudGround && <div className="mx-help-row">
-              <button type="button" className="mly-text-action mly-cloud-shortcut-switch" role="switch"
-                aria-checked={groundOn} disabled={groundBlocked && !groundOn}
-                aria-keyshortcuts={this.props.cloudShortcutsDisabled ? undefined : 'X'} onClick={this.props.onToggleCloudGround}>
-                <span>{groundName}</span><bdi>{owned(groundOn?'On':'Off')}</bdi>
-              </button>
-              <CloudHelp note={owned(groundBlocked?'Choose Photo or enable GPU under Performance.':display.enhancedMode ?
-                'Shows points below 1.5 m above estimated local ground. Other filters still apply.' :
-                'Shows points below 1.5 m relative to the estimated cloud floor.')}/>
-            </div>}
-            {change && <CloudHeightFilter key={display.heightRange?.join(':') ?? 'all'} range={display.heightRange}
-              change={change} ground={this.props.pointCloudGroundMode}/>}
             <PointCloudCorridorControls
               cloudArea={area}
               onCloudAreaChange={this.props.onCloudAreaChange}
@@ -1889,7 +2073,23 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                 this.props.onGuidePreview?.('width',value);
               }}
             />
-            {coverageShortcut}
+            {change && <CloudHeightFilter key={display.heightRange?.join(':') ?? 'all'} range={display.heightRange}
+              change={change} ground={this.props.pointCloudGroundMode}/>}
+            {this.props.onToggleCloudGround && <div className="mx-help-row">
+              <button type="button" className="mly-text-action mly-cloud-shortcut-switch" role="switch"
+                aria-checked={groundOn} disabled={groundBlocked && !groundOn}
+                aria-keyshortcuts={this.props.cloudShortcutsDisabled ? undefined : 'X'} onClick={this.props.onToggleCloudGround}>
+                <span>{groundName}</span><bdi>{owned(groundOn?'On':'Off')}</bdi>
+              </button>
+              <CloudHelp note={owned(groundBlocked?'Choose Photo or enable GPU under Performance.':display.enhancedMode ?
+                'Shows points below 1.5 m above estimated local ground. Other filters still apply.' :
+                'Shows points below 1.5 m relative to the estimated cloud floor.')}/>
+            </div>}
+            {this.props.pointCloudSummary && !this.props.pointCloudPrevious &&
+              <div className="mx-area-coverage-link" style={{paddingBlockStart:10}}>
+                {taskButton('cloud-coverage',catalog?.entries.length ?
+                  <bdi>{catalog.entries.filter(entry=>entry.status==='loaded').length}/{catalog.entries.length}</bdi> : undefined)}
+              </div>}
           </section>}
 
           {page === 'cloud-focus' && <section className="mly-task-content mly-info-point-cloud mly-cloud-compact" aria-label={labels['cloud-focus']}>
@@ -1966,7 +2166,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                   </PointCloudMeasureTools>
                   <PointCloudSightTools isSightMode={isSightMode} sightObserver={sightObserver} sightTargets={sightTargets} onToggleSightMode={switchPointer(onToggleSightMode)} onClearSight={onClearSight} />
                   {isSightMode && obstacleRow}
-                  <PointCloudViewshedTools isViewshedMode={isViewshedMode} onToggleViewshedMode={onToggleViewshedMode} onClearViewshed={onClearViewshed}>{obstacleRow}</PointCloudViewshedTools>
+                  <PointCloudViewshedTools placed={!!options?.observerLabel || options?.groundCoverage!=null} isViewshedMode={isViewshedMode} onToggleViewshedMode={onToggleViewshedMode} onClearViewshed={onClearViewshed}>{obstacleRow}</PointCloudViewshedTools>
             {ENABLE_ENHANCED_POINT_CLOUD && change && !activeCloudTool && !isLassoMode &&
               <SpatialSlicing control={this.props.tomography} height={!!display.hagRange}>
               {ENABLE_ENHANCED_POINT_CLOUD && this.props.tomography &&
@@ -2052,7 +2252,7 @@ export class InfoBox extends React.PureComponent<InfoBoxProps, InfoBoxState> {
                   {!!this.props.onFocusPointCloudScene && taskButton('cloud-focus',owned(liveOn ?
                     display.focusStyle==='isolate'?'Live Isolate':'Live Spotlight' : focus?.mode==='photo'?'Snapshot':'Off'))}
                   {taskButton('cloud-area',area?.mode==='radius' ? this.context.t('cloudRadius')+' · '+area.radius+' m' :
-                    this.context.t(unlimited?'uiAll':'cloudStreetMode'))}
+                    unlimited ? this.context.t('uiAll') : owned('Corridor'))}
                   <div className="mx-engineering">{owned('Engineering & Diagnostics')}</div>
                   {taskButton('cloud-tools',<ActiveToolBadge control={display.enhancedMode?this.props.tomography:undefined}
                     enabled={!!activeCloudTool || !!(display.enhancedMode && display.hagRange)}/>)}

@@ -1,3 +1,4 @@
+import {createFormsRenderer,type ObjectForms} from './objectForms';
 import {beamVertex,beamFragment} from './fovBeam';
 import { scanBasis } from './scanReveal';
 import { splatVertex,splatFragment,quadVertex,edlFragment } from './enhancedPointShaders';
@@ -77,7 +78,13 @@ function save(g:GL){
 export function createEnhancedPass(controller?:import('./semanticController').SemanticController,scan?:import('./scanReveal').ScanReveal,
   readFocus?:()=>import('./livePhotoFocus').LivePose|undefined,
   readSwap?:()=>{image:string|null|undefined;time:number}|undefined,
-  tomo?:import('./tomography').Tomography, nearUnavailable?:()=>void){
+  tomo?:import('./tomography').Tomography, nearUnavailable?:()=>void,forms?:ObjectForms){
+  let renderer:ReturnType<typeof createFormsRenderer>|undefined,formsFailed=false;
+  let objects:import('./semanticWorker').Classification|undefined,ids:WebGLBuffer|null=null;
+  let sceneOwner=false,photoIds:Uint16Array|undefined;
+  // Reduce per-point filters once on upload. Repainting or moving the pointer
+  // must never walk the cloud. Each row holds HAG, source and crop extrema.
+  let bounds:Float32Array|undefined;
   let history:{color:WebGLTexture;depth:WebGLTexture}|undefined;
   let lastSwap=-Infinity,fadeStart=-Infinity,lastPhoto:string|null|undefined,lastRef:unknown;
   const matrices=new Float64Array(48);
@@ -96,6 +103,10 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
   const locations=new Map<string,WebGLUniformLocation|null>();
   let localHag:Float32Array|undefined;
   function dispose(){
+    if(sceneOwner && forms?.boxes===objects?.objectCatalog)forms?.reset();
+    renderer?.dispose();renderer=undefined;formsFailed=false;
+    if(ids)gl?.deleteBuffer(ids);
+    ids=null;photoIds=undefined;objects=undefined;bounds=undefined;
     unsubscribe?.();unsubscribe=undefined;pending=undefined;localHag=undefined;ready=false;
     if(gl){
       if(history){gl.deleteTexture(history.color);gl.deleteTexture(history.depth);history=undefined;}
@@ -193,6 +204,8 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
         const data=pointSamples(f.rows,f.indices);
         g.bufferData(g.ARRAY_BUFFER,data,g.STATIC_DRAW);
         if(g.getBufferParameter(g.ARRAY_BUFFER,g.BUFFER_SIZE)!==data.byteLength) throw Error('Incomplete point attributes');
+        if(sceneOwner && forms?.boxes===objects?.objectCatalog)forms?.reset();
+        sceneOwner=!!f.metrics;objects=undefined;bounds=undefined;
         rows=f.rows;indices=f.indices;
         unsubscribe?.();pending=undefined;localHag=undefined;ready=false;mode=0;
         const redraw=f.redraw;
@@ -205,11 +218,41 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
           g.bindBuffer(g.ARRAY_BUFFER,buffer);g.bufferData(g.ARRAY_BUFFER,values,g.STATIC_DRAW);
           if(g.getBufferParameter(g.ARRAY_BUFFER,g.BUFFER_SIZE)!==values.byteLength)throw Error('Incomplete semantic upload');
         }
+        if(pending.objectIds && forms){
+          ids??=g.createBuffer();
+          if(ids){
+            g.bindBuffer(g.ARRAY_BUFFER,ids);g.bufferData(g.ARRAY_BUFFER,pending.objectIds,g.STATIC_DRAW);
+            if(g.getBufferParameter(g.ARRAY_BUFFER,g.BUFFER_SIZE)===pending.objectIds.byteLength)objects=pending;
+            photoIds=pending.objectIds;
+          }
+        }
+        if(f.metrics && objects?.objectCatalog && objects.objectIds && f.space && 'origin' in f.space){
+          const space=f.space as typeof f.space & {clip?:Uint16Array;metrics?:Float32Array};
+          bounds=new Float32Array(objects.objectCatalog.length/12*7);
+          for(let i=0;i<bounds.length;i+=7)bounds[i]=bounds[i+2]=Infinity;
+          for(let i=0;i<objects.objectIds.length;i++){
+            const id:number=objects.objectIds[i];if(!id)continue;
+            const k=(id-1)*7,h=objects.hag[i];
+            bounds[k]=Math.min(bounds[k],h);bounds[k+1]=Math.max(bounds[k+1],h);
+            const source=space.metrics?Math.floor(space.metrics[i*4+2]/4):0;
+            bounds[k+2]=Math.min(bounds[k+2],source);bounds[k+3]=Math.max(bounds[k+3],source);
+            if(space.clip)for(let j=0;j<3;j++)bounds[k+4+j]=Math.max(bounds[k+4+j],space.clip[3*i+j]);
+          }
+        }
         localHag=pending.hag;pending=undefined;ready=true;
       }
       attr(5,ready?labels:null,1,g.UNSIGNED_BYTE);attr(6,ready?heights:null,1,g.FLOAT);
       attr(7,ready?confidence:null,1,g.UNSIGNED_BYTE,true);
+      const mapped=!f.metrics && forms?.active && objects ? forms.idsFor(f.rows):undefined;
+      if(mapped && ids && mapped!==photoIds){
+        g.bindBuffer(g.ARRAY_BUFFER,ids);g.bufferData(g.ARRAY_BUFFER,mapped,g.STATIC_DRAW);
+        photoIds=mapped;
+      }
+      attr(8,objects?ids:null,1,g.UNSIGNED_SHORT);
       g.useProgram(points);
+      const linked=forms?.active && objects && (mapped || objects.objectCatalog===forms.boxes);
+      g.uniform1f(uniform('u_selectedObjectId'),linked?forms!.selected:0);
+      g.uniform1f(uniform('u_hoveredObjectId'),linked?forms!.hovered:0);
       const pose=f.metrics && f.display.liveFocus ? readFocus?.() : undefined;
       if(pose && f.space && 'origin' in f.space){
         const {lon,lat}=pose;
@@ -313,8 +356,12 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
       g.useProgram(quad);
       const u=(s:string)=>uniform(s,true),p=f.projection;
       g.uniform1i(u('cloudColor'),0);g.uniform1i(u('cloudDepth'),1);
+      // The scene owns the crowns. Photo classification may use a different row set.
+      const hasCrowns=f.metrics ? objects?.objectCatalog?.length && f.space && 'origin' in f.space && !formsFailed
+        : forms?.boxes.length;
+      const factor=forms?.active && hasCrowns && !wave ? forms.cloudFactor : 1;
       // Shade the photograph once, before either cloud in a stream crossfade.
-      const dim=contrast ? Math.max(0,Math.min(70,f.display.photoDim ?? 25)) : 0;
+      const dim=contrast ? Math.max(0,Math.min(70,f.display.photoDim ?? 25))*factor : 0;
       if(dim>0){
         g.disable(g.DEPTH_TEST);
         g.uniform1f(u('photoShade'),dim/100);
@@ -328,19 +375,62 @@ export function createEnhancedPass(controller?:import('./semanticController').Se
       const sign=reversed ? -1 : 1;
       g.uniform1i(u('reverseZ'),Number(reversed));
       g.uniform4f(u('depthTerms'),p[14]-sign*p[15],sign*p[11]-p[10],2*sign*p[15],-2*sign*p[11]);
-      if(history){
-        g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,history.color);
-        g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,history.depth);
-        g.uniform1f(u('opacity'),f.opacity*(1-blend));
-        g.uniform1f(u('u_edlStrength'),0);
+      const pointOpacity=f.opacity*factor;
+      if(factor<1)g.depthMask(false);
+      if(factor>0){
+        if(history){
+          g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,history.color);
+          g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,history.depth);
+          g.uniform1f(u('opacity'),pointOpacity*(1-blend));
+          g.uniform1f(u('u_edlStrength'),0);
+          g.drawArrays(g.TRIANGLE_STRIP,0,4);
+          g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,color);
+          g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,depth);
+        }
+        g.uniform1f(u('opacity'),pointOpacity*(history?blend:0.55+0.45*blend));
+        g.uniform1f(u('u_edlStrength'),f.metrics ? (f.display.edlStrength ?? 1.5) : 0);
+        g.uniform1f(u('u_edlRadius'),f.display.edlRadius ?? 2);
         g.drawArrays(g.TRIANGLE_STRIP,0,4);
-        g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,color);
-        g.activeTexture(g.TEXTURE1);g.bindTexture(g.TEXTURE_2D,depth);
       }
-      g.uniform1f(u('opacity'),f.opacity*(history?blend:0.55+0.45*blend));
-      g.uniform1f(u('u_edlStrength'),f.metrics ? (f.display.edlStrength ?? 1.5) : 0);
-      g.uniform1f(u('u_edlRadius'),f.display.edlRadius ?? 2);
-      g.drawArrays(g.TRIANGLE_STRIP,0,4);
+      if(f.metrics && forms?.active && objects?.objectCatalog && f.space && 'origin' in f.space && !wave && !formsFailed){
+        const space=f.space,extrema=bounds;
+        const boxes=objects.objectCatalog,display=f.display;
+        const key=[display.hiddenClasses,display.nearGround,display.hagRange,f.filters,f.limits,
+          slice?.dir,slice?.basis.origin,tomo?.offset,tomo?.thickness,pose?.dir,pose?.cos,eye,display.focusStyle].join('|');
+        try{
+          renderer??=createFormsRenderer(g,program);
+          renderer.draw(forms,objects,f.rows,space,f.view,f.projection,reversed,f.opacity,key,(k,m)=>{
+            const c=boxes[k+6],z=boxes[k+2],top=boxes[k+5],ground=boxes[k+10];
+            const index=k/12*7,filters=f.filters;
+            if((display.hiddenClasses??0)&(1<<c))return false;
+            if(extrema){
+              if(display.nearGround && extrema[index+1]>=1.5)return false;
+              if(display.hagRange && (extrema[index]<display.hagRange[0] || extrema[index+1]>display.hagRange[1]))return false;
+              if(filters?.[0] && (extrema[index+2]!==filters[0] || extrema[index+3]!==filters[0]))return false;
+              if(f.limits?.some((limit,j)=>extrema[index+4+j]>limit))return false;
+            }
+            if(filters && (top>=filters[1] || z<filters[2] || top>filters[3]))return false;
+            if(!slice && !(pose && basis && display.focusStyle==='isolate'))return true;
+            // Suppress a proxy if a clipping plane cuts its volume.
+            const dot=(a:ArrayLike<number>,b:ArrayLike<number>)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+            for(let i=0;i<8;i++){
+              const x=boxes[k+(i&1?3:0)],y=boxes[k+(i&2?4:1)],h=i&4?top:boxes[k+7]===2?ground:z;
+              const pos=[0,1,2].map(j=>m[j]*x+m[4+j]*y+m[8+j]*h+m[12+j]);
+              if(slice && tomo){
+                const b=slice.basis,v=pos.map((n,j)=>n-b.origin[j]);
+                if(Math.abs(dot(v,b.east)*slice.dir[0]+dot(v,b.north)*slice.dir[1]-tomo.offset)>tomo.thickness*.5)return false;
+              }
+              if(pose && basis && display.focusStyle==='isolate'){
+                const v=pos.map((n,j)=>n-eye[j]),b=basis;
+                const ray=[dot(v,b.east),dot(v,b.north),dot(v,b.up)/dot(b.up,b.up)];
+                const length=Math.hypot(...ray);
+                if(length>150 || dot(ray,pose.dir)<length*pose.cos)return false;
+              }
+            }
+            return true;
+          });
+        }catch(error){formsFailed=true;forms.reset();console.warn('Object forms unavailable',error);}
+      }
       if(progress>=1)previous=mode;
       if(progress<1 || blend<1)f.redraw();
       return true;

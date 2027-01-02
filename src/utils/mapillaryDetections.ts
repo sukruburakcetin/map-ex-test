@@ -69,3 +69,21 @@ export function getDetectionColor(value: string): number {
 
     return 0x37d582; // default Mapillary green
 }
+
+// Preserve every ring for point-in-polygon checks. The viewer outline helper
+// intentionally returns only the first ring of the first feature.
+export function decodeVegetationMasks(encoded:string):number[][][][] {
+    try {
+        const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+        const layer=new VectorTile(new Pbf(bytes)).layers['mpy-or'];
+        if(!layer || !(layer.extent>0))return [];
+        const masks:number[][][][]=[];
+        for(let i=0;i<layer.length;i++){
+            const feature=layer.feature(i);
+            if(feature.type!==3)continue;
+            const rings=feature.loadGeometry().map(ring=>ring.map(p=>[p.x/layer.extent,p.y/layer.extent]));
+            if(rings.length && rings.every(r=>r.length>=3 && r.every(([x,y])=>Number.isFinite(x) && Number.isFinite(y))))masks.push(rings);
+        }
+        return masks;
+    }catch{return [];}
+}

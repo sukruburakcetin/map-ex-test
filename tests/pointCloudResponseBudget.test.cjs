@@ -77,3 +77,21 @@ test('source action loads only the requested cluster using the current photo as 
  await assert.rejects(cloud.loadPointCloud('1','',{scope:'nearby',source:{key:'wrong',imageId:'2',relation:'nearby'}}),/Source changed/);
  assert.deepEqual(calls.filter(url=>url.startsWith('https://cloud.test')),['https://cloud.test/1?signed','https://cloud.test/2?signed']);
 });
+
+test('exact captures with the same URL path do not borrow each other’s reconstruction',async()=>{
+ let downloads=0
+ const cloud=fixture(async url=>{
+  if(url.startsWith('https://graph.test/'))return Response.json({geometry:{coordinates:[10,20]},
+    sfm_cluster:{url:'https://cloud.test/data?file='+new URL(url).pathname.slice(1)}})
+  downloads++
+  return new Response(pako.gzip(JSON.stringify({reference_lla:{longitude:10,latitude:20,altitude:0},
+    points:{a:{coordinates:[1,2,3],color:[1,2,3]},...(url.endsWith('2')?{b:{coordinates:[4,5,6],color:[1,2,3]}}:{})}})))
+ })
+ cloud.POINT_CLOUD_LIMITS.maxDecodedBytes=2048
+ const cache=new cloud.PointCloudClusterCache()
+ for(const [id,forceDiscovery,n] of [['1',false,1],['2',false,2],['2',false,2],['2',true,2]]){
+  const result=await cloud.loadPointCloud(id,'',{cache,scope:'capture',forceDiscovery})
+  assert.equal(result.points.length,n)
+ }
+ assert.equal(downloads,3)
+})

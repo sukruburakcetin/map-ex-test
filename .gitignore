@@ -31,6 +31,7 @@ node_modules/
 
 # Superseded development delivery artifacts
 /cjs/
+/backup.json.gz/
 
 # Reversible source-cleanup installer and local recovery state
 /.repository-cleanup-backups/

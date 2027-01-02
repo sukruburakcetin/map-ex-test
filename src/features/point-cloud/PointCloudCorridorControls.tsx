@@ -103,7 +103,7 @@ export const PointCloudCorridorControls: React.FC<PointCloudCorridorControlsProp
   const area = props.cloudArea ?? {mode: 'street', radius: 50, guides: true};
   const change = props.onCloudAreaChange;
   const modes = ['radius', 'street', 'all'] as const;
-  const labels = {radius: t('cloudRadius'), street: t('cloudStreetMode'), all: t('uiAll')};
+  const labels = {radius: t('cloudRadius'), street: owned('Corridor'), all: t('uiAll')};
   return (<div
                   style={cloudCorridorPanelStyle} role="group" aria-labelledby={titleId}
                 >
@@ -112,7 +112,7 @@ export const PointCloudCorridorControls: React.FC<PointCloudCorridorControlsProp
                       <div id={titleId} style={cloudCorridorTitleStyle}>{owned('Spatial extent')}</div>
                       {props.pointCloudCorridorPointCount !== undefined && (
                         <div style={cloudCorridorHintStyle}>
-                          {owned('{count} points', { count: presentation.number(props.pointCloudCorridorPointCount) })}
+                          {owned('{count} points in extent', { count: presentation.number(props.pointCloudCorridorPointCount) })}
                         </div>
                       )}
                     </div>

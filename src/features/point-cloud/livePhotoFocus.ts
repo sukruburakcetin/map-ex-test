@@ -99,3 +99,10 @@ export class ChaseCamera {
     this.raf=requestAnimationFrame(tick);
   }
 }
+
+// Compass bearings increase clockwise from north. Rays run CCW from east.
+export function sectorHeading(fallback:number,bearing?:number){
+  if(bearing==null || !Number.isFinite(bearing))return fallback;
+  const angle=(90-bearing)%360;
+  return angle< -180?angle+360:angle>180?angle-360:angle;
+}

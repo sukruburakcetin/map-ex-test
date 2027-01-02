@@ -25,15 +25,17 @@ export class SemanticController {
     const current=job;
     let timer:ReturnType<typeof setTimeout>|undefined;
     const deliver=(data:Classification)=>{
+      clearTimeout(timer);
       if(!indices){receive(data);return;}
       const classIds=new Uint8Array(indices.length),hag=new Float32Array(indices.length),confidence=new Uint8Array(indices.length);
+      const objectIds=data.objectIds && new Uint16Array(indices.length);
       let i=0;
       const reorder=()=>{
-        if(!current.listeners.has(deliver))return;
+        if(!current.listeners.has(deliver) || current.result!==data)return;
         const end=Math.min(indices.length,i+65536);
-        for(;i<end;i++){classIds[i]=data.classIds[indices[i]];hag[i]=data.hag[indices[i]];confidence[i]=data.confidence[indices[i]];}
+        for(;i<end;i++){if(objectIds)objectIds[i]=data.objectIds![indices[i]];classIds[i]=data.classIds[indices[i]];hag[i]=data.hag[indices[i]];confidence[i]=data.confidence[indices[i]];}
         if(i<indices.length)timer=setTimeout(reorder,0);
-        else receive({classIds,hag,confidence});
+        else receive({...data,classIds,hag,confidence,rowIds:data.objectIds,objectIds});
       };
       timer=setTimeout(reorder,0);
     };

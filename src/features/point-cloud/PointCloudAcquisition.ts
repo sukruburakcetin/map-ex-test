@@ -40,7 +40,7 @@ export interface PointCloudAcquisitionDependencies<V, R> {
   loadTransport(session: PointCloudLoadSession<V>, corridor: PointCloudSequencePosition[], progress: (status: string) => void): Promise<R | null>;
   onContext(imageId: string, corridor: PointCloudSequencePosition[]): void;
   onContextError(error: unknown): void;
-  onStart(): void;
+  onStart(scope:PointCloudScope): void;
   /** Synchronous commit: do not defer result retention/UI work into another promise. */
   onResult(result: R | null, session: PointCloudLoadSession<V>): void;
   onProgress(status: string, session: PointCloudLoadSession<V>): void;
@@ -60,7 +60,7 @@ export type PointCloudCancellation = 'clear' | 'cleanup' | 'fullscreen' | 'view-
  * UI/geometry commits remain synchronous host callbacks. Layer edits, GL rendering,
  * cluster caching and geometry policy keep their existing independent owners.
  */
-export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extends { imageId: string }> {
+export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extends { imageId: string; sourceImageId?:string; scope?:PointCloudScope }> {
   private controller: AbortController | null = null;
   private request = 0;
   private queueVersion = 0;
@@ -83,13 +83,18 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
   get following(): boolean { return !!this.followTimer; }
 
   /** Accept only where the host previously assigned its validated result, without copying points. */
-  retain(result: R): void { this.retained = result; }
+  private expandedScope?: 'area'|'street';
+  retain(result: R): void {
+    this.retained = result;
+    // Playback previews must leave the last successful coverage choice intact.
+    if(!this.streaming)this.expandedScope=result.scope==='street'||result.scope==='area'?result.scope:undefined;
+  }
 
   /** Drop retained data after map teardown; callers keep the established clear ordering. */
-  releaseResult(): void { this.retained = null; }
+  releaseResult(): void { this.retained = null; this.expandedScope=undefined; }
 
   /** Reset activation/failure intent at the beginning of cloud clear, before SDK teardown. */
-  stopMode(): void { this.modeActive = false; this.failures = 0; }
+  stopMode(): void { this.expandedScope=undefined; this.modeActive = false; this.failures = 0; }
 
   /** Manual retry or a successful complete load starts a fresh automatic-failure count. */
   resetFailures(): void { this.failures = 0; }
@@ -216,7 +221,11 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
     if(!this.stream)return;
     this.stopStream();
     const a=this.dependencies.read();
-    if(a.imageId && a.follow && !a.paused && !a.fullscreen && this.retained?.imageId!==a.imageId)
+    // A predicted reconstruction can carry the displayed ID after re-anchoring.
+    // On pause compare the original acquisition as well as the displayed ID.
+    const source=this.retained?.sourceImageId ?? this.retained?.imageId;
+    if(a.imageId && a.follow && !a.paused && !a.fullscreen &&
+       (this.retained?.imageId!==a.imageId || source!==a.imageId || (this.expandedScope && this.retained?.scope!==this.expandedScope)))
       this.onImage(a.imageId);
   }
   /** Stop speculative playback and delayed follow, leaving explicit loads alone. */
@@ -263,7 +272,7 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
     this.followTimer = this.dependencies.schedule(() => {
       this.followTimer = null;
       const live = this.dependencies.read();
-      if (!live.fullscreen && !live.paused && live.follow && live.imageId === imageId && (this.modeActive || live.visible || live.loading)) void this.load(true);
+      if (!live.fullscreen && !live.paused && live.follow && live.imageId === imageId && (this.modeActive || live.visible || live.loading)) void this.load(true,false,this.expandedScope);
     }, 250);
   }
 
@@ -272,7 +281,7 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
    * a replacement is never allowed to overlap the previous map-edit barrier.
    */
   async load(automatic = false, forceDiscovery = false, scope = this.dependencies.defaultScope ?? 'street', source?: PointCloudLoadSession<V>['source']): Promise<void> {
-    this.stopStream();
+    this.cancelFollow();
     const { imageId, view } = this.dependencies.read();
     const version = this.queueVersion = (this.queueVersion || 0) + 1;
     const previous = this.task;
@@ -308,7 +317,7 @@ export class PointCloudAcquisition<V extends PointCloudAcquisitionView, R extend
     };
     const deadline = this.dependencies.schedule(() => controller.abort(), 90000);
     this.modeActive = true;
-    this.dependencies.onStart();
+    this.dependencies.onStart(scope);
     try {
       const sequence = this.dependencies.readSequence();
       let corridor = sequence.complete || sequenceImages;

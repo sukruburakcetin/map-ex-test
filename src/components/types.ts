@@ -162,7 +162,12 @@ export interface InfoBoxProps {
   onRunSmallerCoverageAnalysis?: () => void;
   onDismissCoverageResult: () => void;
   isSightMode?: boolean;
-  obstacles?: {buildingPercent?:number;inspect?:boolean;toggleInspect?:()=>void;retry?:()=>void;useImageObserver?:()=>void;progress?:import('../features/point-cloud/obstacleAnalysis').ViewshedWork;radius?:number;setRadius?:(radius:number)=>void;percent?:number;groundCoverage?:number;enabled:boolean;objects:boolean;message?:string;toggle:(objects:boolean)=>void};
+  obstacles?: {
+    target?:string;customHeight?:number;setTarget?:(mode:string,height?:number)=>void;
+    bridgeTrees?:boolean;toggleTrees?:()=>void;showSector?:boolean;toggleSector?:()=>void;
+    showObserverLabel?:boolean;toggleObserverLabel?:()=>void;
+    sectorRef?:(update?: (values?:number[])=>void)=>void;
+    observerAtCurrentImage?:boolean;observerLabel?:string;buildingPercent?:number;inspect?:boolean;toggleInspect?:()=>void;retry?:()=>void;useImageObserver?:()=>void;progress?:import('../features/point-cloud/obstacleAnalysis').ViewshedWork;radius?:number;setRadius?:(radius:number)=>void;percent?:number;groundCoverage?:number;coverageMode?:boolean;setCoverageMode?:(active:boolean)=>void;visibleGapPercent?:number;enabled:boolean;objects:boolean;message?:string;toggle:(objects:boolean)=>void};
   sightObserver?: any | null;
   sightTargets?: any[];
   isViewshedMode?: boolean;
@@ -292,6 +297,9 @@ export interface InfoBoxProps {
   changeCloudGpu?: (mode:'auto'|'layer'|'gpu')=>void;
   sampleCloudMotion?: (done:(report:string)=>void, hidden?:boolean) => () => void;
   frameCloud?: () => void;
+  objectForms?:import('../features/point-cloud/objectForms').ObjectForms;
+  objectFormsRevision?:number;
+  frameObject?:()=>void;
   tomography?:import('../features/point-cloud/tomography').Tomography;
   replayScan?: () => void;
   scanPaused?: boolean;

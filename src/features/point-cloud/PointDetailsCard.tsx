@@ -2,6 +2,7 @@ import { React } from 'jimu-core';
 import { WidgetLocaleContext } from '../../i18n/WidgetLocale';
 
 interface Props {
+  details?:Array<[string,string]>;
   expand?:()=>void;
   fullscreen?:boolean;
   sample?:object;
@@ -109,6 +110,10 @@ export function PointDetailsCard(props:Props) {
       </div>
       <div className={open?"pc-more":"pc-more pc-folded"}>
         <div className="pc-line"><span>{t('appSource')}</span><bdi>{props.source}</bdi></div>
+        {!!props.details?.length && <details className="pc-density">
+          <summary>{owned('Classification')}</summary>
+          {props.details.map(([name,value])=><div key={name} className="pc-line"><span>{owned(name)}</span><bdi>{value}</bdi></div>)}
+        </details>}
         {props.localHeight != null && <div className="pc-line"><span>{owned('Height from cloud reference')}</span><b>{props.height}</b></div>}
         <div className="pc-line"><span>{props.altitudeLabel}</span><b>{props.altitude}</b></div>
         {props.sample && props.countNearby && (nearby && nearby.sample===props.sample
